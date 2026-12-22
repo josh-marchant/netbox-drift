@@ -298,6 +298,40 @@ def record_all(detections, source=None):
     return result, set(unique)
 
 
+def link_dependents(detections):
+    """
+    Point each deviation whose fix builds on an object another fix creates (a new device's interface, a new interface's
+    IP) at that fix's deviation, and unlink those whose parent is in NetBox now.
+    """
+    wanted = {}
+    for detection in detections:
+        wanted.setdefault(detection.fingerprint, detection.depends_on or "")
+    fingerprints = set(wanted) | {fp for fp in wanted.values() if fp}
+    pks = {}
+    for chunk in _chunks(sorted(fingerprints), 5000):
+        pks.update(Deviation.objects.filter(fingerprint__in=chunk).values_list("fingerprint", "pk"))
+    current = {}
+    for chunk in _chunks(sorted(wanted), 5000):
+        current.update(Deviation.objects.filter(fingerprint__in=chunk).values_list("fingerprint", "depends_on_id"))
+    changes = []
+    for fingerprint, parent in wanted.items():
+        pk = pks.get(fingerprint)
+        if pk is None:
+            continue
+        parent_pk = pks.get(parent) if parent else None
+        if parent_pk == pk:
+            parent_pk = None
+        if current.get(fingerprint) != parent_pk:
+            changes.append(Deviation(pk=pk, depends_on_id=parent_pk))
+    if changes:
+        Deviation.objects.bulk_update(changes, ["depends_on"], batch_size=1000)
+
+
+def _chunks(items, size):
+    for start in range(0, len(items), size):
+        yield items[start:start + size]
+
+
 def refresh_suppressions():
     """Apply new suppressions to existing deviations and release deviations whose suppression ended."""
     result = LifecycleResult()

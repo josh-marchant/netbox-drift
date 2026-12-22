@@ -91,7 +91,7 @@ class ProcessingTests(TestCase):
         model = by_check("device-fields", field="model").get()
         self.assertEqual(model.proposed_change["fields"], {"device_type": fx.device_type_2.pk})
 
-        new_if = by_check("interface-undocumented").get()
+        new_if = by_check("interface-undocumented", device=fx.sw1).get()
         self.assertEqual(new_if.proposed_change["fields"]["name"], "ethernet1/1/9")
         self.assertEqual(new_if.proposed_change["fields"]["type"], "1000base-t")
         self.assertTrue(new_if.message.startswith("Not in NetBox: interface ethernet1/1/9"), new_if.message)
@@ -119,7 +119,11 @@ class ProcessingTests(TestCase):
         inputs = {i["name"]: i for i in rogue.proposed_change["required_inputs"]}
         self.assertEqual(inputs["site"]["default"], fx.site.pk)  # single-site scope
         self.assertEqual(inputs["device_type"]["default"], fx.device_type.pk)
-        # Children of an undocumented device are covered by the device's own deviation.
+        # Children of a device Drift creates are checked too: their fixes refer to it and depend on its fix.
+        rogue_if = by_check("interface-undocumented", depends_on=rogue).get()
+        self.assertEqual(rogue_if.proposed_change["fields"]["device"],
+                         {"pending": {"model": "dcim.device", "filter": {"serial__iexact": "ZZZ999"},
+                                      "name": "rogue-sw"}})
         self.assertFalse(active(name__startswith="rogue-sw /").exists())
         self.assertFalse(active(kind="missing").exists())
         _ = e1

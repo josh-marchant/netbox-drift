@@ -132,16 +132,20 @@ class MerakiProcessingTests(TestCase):
         return api
 
     def test_management_interface_created_with_mac_ip_and_primary(self):
-        from ..remediation.apply import apply_proposal
+        from ..remediation.apply import create_run, execute_run
 
         self.collect(self.with_lan_ip(dashboard()))
         new = by_check("interface-undocumented").get()
         self.assertEqual(new.name, "Management")
         self.assertTrue(new.proposed_change["fields"]["mgmt_only"])
-        self.assertEqual(new.proposed_change["post"], {
-            "create_mac": "e0:55:3d:00:00:01",
-            "create_ip": {"address": "10.1.10.5/24", "primary_of": {"type": "dcim.device", "id": self.fx.ms.pk}}})
-        apply_proposal(new.proposed_change, self.admin())
+        self.assertEqual(new.proposed_change["post"], {"create_mac": "e0:55:3d:00:00:01"})
+        # The address is its own fix, on the interface the first one creates, applied after it in the same run.
+        ip = by_check("ip-undocumented").get()
+        self.assertEqual(ip.depends_on, new)
+        self.assertEqual(ip.proposed_change["post"], {"primary_of": {"type": "dcim.device", "id": self.fx.ms.pk}})
+        run = create_run(self.admin(), [ip, new])
+        execute_run(run)
+        self.assertEqual(run.status, "completed", run.error)
         ms = Device.objects.get(pk=self.fx.ms.pk)
         self.assertEqual(str(ms.primary_ip4.address), "10.1.10.5/24")
         mgmt = ms.interfaces.get(name="Management")

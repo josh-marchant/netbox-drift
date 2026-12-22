@@ -21,6 +21,9 @@ TOP_LEVEL = {"device", "cluster", "virtual_machine"}
 PARENTLESS = {"ip_address", "arp_entry", "dns_record", "scan_host", "mac_address", "prefix", "vlan",
               "wireless_lan"}
 ORDER = {t: i for i, t in enumerate(ObservationTypeChoices.ORDER)}
+# Children checked even though their parent isn't in NetBox, when a fix in the same snapshot creates the parent: their
+# fixes refer to it (engine/proposals.Pending) and are applied after it, so one collection lists everything.
+PENDING_CHILDREN = {"interface", "ip_address", "neighbor", "module", "inventory_item"}
 
 
 def _previous_matches_factory(snapshot):
@@ -81,6 +84,7 @@ def process_snapshot(snapshot, logger_=None):
             # its adapters' MACs.
             parent = by_pk[o.parent_id]
             parent._children = [*getattr(parent, "_children", []), o]
+            o._parent_obs = parent
             mac = normalise.mac((o.data or {}).get("mac")) if o.obs_type == "vm_interface" else None
             if mac:
                 parent._child_macs = {*getattr(parent, "_child_macs", set()), mac}
@@ -114,8 +118,14 @@ def process_snapshot(snapshot, logger_=None):
         elif parent_unmatched:
             match = MatchResult()
             obs._match = match
-            evaluator.evaluated_keys.add(obs.key_str)
-            continue  # children of an undocumented parent are covered by the parent's deviation
+            pending = getattr(by_pk.get(obs.parent_id), "_pending", None) if obs.parent_id else None
+            if pending is None or obs.obs_type not in PENDING_CHILDREN:
+                evaluator.evaluated_keys.add(obs.key_str)
+                continue  # children of an undocumented parent Drift won't create are covered by the parent's deviation
+            obs.matched_type, obs.matched_id, obs.match_method = None, None, ""
+            match_updates.append(obs)
+            evaluator.evaluate(obs, match, pending)  # e.g. a new device's interfaces, a new interface's IPs
+            continue
         elif obs.obs_type in PARENTLESS:
             match = matcher.match_top_level(obs)
         else:
@@ -140,8 +150,10 @@ def process_snapshot(snapshot, logger_=None):
     evaluator.evaluate_missing(_previous_matches_factory(snapshot))
 
     evaluator.fold_contained_fixes()  # the same change is never raised twice
+    evaluator.link_late_dependents()
     with drift_events.collecting():
         result, produced = lifecycle.record_all(evaluator.detections, source=source)
+        lifecycle.link_dependents(evaluator.detections)
         resolved = lifecycle.resolve_unseen(snapshot, evaluator.evaluated_keys, produced, observed_keys,
                                             deferred=evaluator.deferred, covered=evaluator.covered)
         result.merge(resolved)

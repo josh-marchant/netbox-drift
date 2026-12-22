@@ -127,3 +127,102 @@ class PendingReferenceTests(TestCase):
         self.assertEqual(IPAddress.objects.get(address="10.10.0.50/24").assigned_object, port)
         member = deviations[2]
         self.assertIn("filled in", run.results[str(member.pk)]["note"])
+
+
+@drift_settings()
+class NewDeviceInOneCollectionTests(TestCase):
+    """A switch NetBox doesn't have: one snapshot lists every fix, one run applies them all."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.fx = Fixtures()
+
+    def setUp(self):
+        super().setUp()
+        from dcim.models import ModuleBayTemplate, ModuleType
+
+        from .utils import make_source
+
+        self.user.is_superuser = True
+        self.user.save()
+        fx = self.fx
+        ModuleBayTemplate.objects.create(device_type=fx.device_type, name="PSU1")
+        self.psu = ModuleType.objects.create(manufacturer=fx.manufacturer, model="PWR-500")
+        self.far = Interface.objects.create(device=fx.sw2, name="ethernet1/1/30", type="1000base-t")
+        self.source = make_source()
+
+    def mutate(self, obs):
+        obs.append({"type": "device", "ref": "new", "key": {"serial": "NEW123"},
+                    "data": {"hostname": "new-sw", "model": self.fx.device_type.model}})
+        # The member is listed before its LAG.
+        obs.append({"type": "interface", "ref": "new-e5", "parent": "new", "key": {"name": "ethernet1/1/5"},
+                    "data": {"enabled": True, "speed_kbps": 1000000, "mode": "access", "untagged_vlan": 10,
+                             "lag": "port-channel1", "mac": "aa:bb:cc:00:00:05", "description": "uplink"}})
+        obs.append({"type": "interface", "ref": "new-po1", "parent": "new", "key": {"name": "port-channel1"},
+                    "data": {"enabled": True, "mode": "tagged", "tagged_vlans": [10, 20]}})
+        obs.append({"type": "interface", "ref": "new-mgmt", "parent": "new", "key": {"name": "mgmt1/1/1"},
+                    "data": {"enabled": True, "mgmt_only": True, "mac": "aa:bb:cc:00:00:01"}})
+        obs.append({"type": "ip_address", "parent": "new-mgmt", "key": {"address": "10.10.0.60/24"},
+                    "data": {"primary": True}})
+        obs.append({"type": "neighbor", "parent": "new", "key": {"local_interface": "ethernet1/1/5"},
+                    "data": {"remote_system": str(self.fx.sw2), "remote_port": "ethernet1/1/30"}})
+        obs.append({"type": "module", "parent": "new", "key": {"bay": "PSU1"},
+                    "data": {"model": "PWR-500", "serial": "psu-1"}})
+        obs.append({"type": "inventory_item", "parent": "new", "key": {"name": "Fan 1"},
+                    "data": {"serial": "FAN1"}})
+
+    def collect(self, key):
+        from .utils import device_envelope, ingest_and_process
+
+        types = ["device", "interface", "ip_address", "vlan", "neighbor", "module", "inventory_item"]
+        ingest_and_process(self.source, device_envelope(self.fx, key=key, mutate=self.mutate, object_types=types))
+
+    def test_everything_listed_once_and_applied_in_one_run(self):
+        from ..choices import DeviationStatusChoices as S
+
+        self.collect("first")
+        device = Deviation.objects.get(check_definition__slug="device-undocumented")
+        interfaces = {d.name: d for d in Deviation.objects.filter(check_definition__slug="interface-undocumented")}
+        self.assertEqual(set(interfaces), {"ethernet1/1/5", "port-channel1", "mgmt1/1/1"})
+        member, lag, mgmt = interfaces["ethernet1/1/5"], interfaces["port-channel1"], interfaces["mgmt1/1/1"]
+        self.assertEqual(lag.depends_on, device)
+        self.assertEqual(mgmt.depends_on, device)
+        self.assertEqual(member.depends_on, lag)  # through its LAG, which needs the device
+        self.assertEqual(member.proposed_change["fields"]["untagged_vlan"], self.fx.vlan10.pk)
+        self.assertEqual(lag.proposed_change["m2m"], {"tagged_vlans": [self.fx.vlan10.pk, self.fx.vlan20.pk]})
+        self.assertEqual(member.proposed_change["post"], {"create_mac": "aa:bb:cc:00:00:05"})
+        ip = Deviation.objects.get(check_definition__slug="ip-undocumented")
+        self.assertEqual(ip.depends_on, mgmt)
+        cable = Deviation.objects.get(check_definition__slug="cable-missing")
+        self.assertEqual(cable.depends_on, member)
+        module = Deviation.objects.get(check_definition__slug="module-undocumented")
+        item = Deviation.objects.get(check_definition__slug="inventoryitem-undocumented")
+        self.assertEqual((module.depends_on, item.depends_on), (device, device))
+        fixes = [device, member, lag, mgmt, ip, cable, module, item]
+        self.assertTrue(all(d.proposed_change for d in fixes))
+
+        inputs = {str(device.pk): {"role": self.fx.role.pk},
+                  str(cable.pk): {"type": "cat6"}}
+        run = create_run(self.user, fixes, inputs=inputs)
+        execute_run(run)
+        self.assertEqual(run.status, "completed", run.error)
+        new = Device.objects.get(serial="NEW123")
+        port = new.interfaces.get(name="ethernet1/1/5")
+        self.assertEqual((port.lag.name, port.untagged_vlan, port.description),
+                         ("port-channel1", self.fx.vlan10, "uplink"))
+        self.assertEqual(set(new.interfaces.get(name="port-channel1").tagged_vlans.all()),
+                         {self.fx.vlan10, self.fx.vlan20})
+        self.assertEqual(str(new.primary_ip4.address), "10.10.0.60/24")
+        self.assertEqual(new.primary_ip4.assigned_object.name, "mgmt1/1/1")
+        self.far.refresh_from_db()
+        self.assertEqual(self.far.cable_id, port.cable_id)
+        self.assertEqual(new.modules.get().module_type, self.psu)
+        self.assertTrue(new.inventoryitems.filter(name="Fan 1").exists())
+
+        # The confirming collection finds nothing left to fix for it.
+        self.collect("second")
+        left = Deviation.objects.filter(status__in=S.ACTIVE, device=new).exclude(proposed_change=None)
+        self.assertFalse(left.exists(), [(d.check_definition.slug, d.message) for d in left])
+        dependent = Deviation.objects.filter(status__in=S.ACTIVE, depends_on__isnull=False)
+        self.assertFalse(dependent.exists(), [(d.check_definition.slug, d.name, d.status, d.message, d.depends_on.status)
+                                              for d in dependent])

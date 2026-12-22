@@ -153,6 +153,7 @@ class Detection:
     observation: object = None
     context: dict = dataclasses.field(default_factory=dict)
     parts: dict = None  # the problem laid out (engine/messages.py); the plain message is built from it
+    depends_on: str = ""  # fingerprint of the detection whose fix creates the object this one's fix builds on
 
     def __post_init__(self):
         if self.parts and not self.message:
@@ -192,6 +193,8 @@ class Evaluator:
         self._multi_source = None
         self._prefix_cache = {}
         self._links = set()
+        self._new_interfaces = {}  # (device pk, or id() of a new device's stand-in; name) -> Pending interface
+        self._late_links = []  # (detection, interface key): depends on a fix found later in the snapshot (its LAG)
         from .ownership import Ownership
 
         self.ownership = Ownership(self.source)
@@ -276,6 +279,8 @@ class Evaluator:
     @staticmethod
     def where(obj):
         """'HQ-ACCESS-01_2 Gi2/0/31' for proposal summaries (which stand alone in run results and emails)."""
+        if isinstance(obj, proposals.Pending):
+            return obj.described
         root = root_of(obj)
         return f"{root} {display_name(obj)}" if root is not None and root is not obj else display_name(obj)
 
@@ -628,19 +633,21 @@ class Evaluator:
                                 unique={"model": "dcim.macaddress", "filter": {"mac_address": mac}},
                                 post={"set_primary_mac": proposals.gfk(interface)} if set_primary else None)
 
-    def undocumented(self, slug, obs, parent, proposal, parts=None, name=None):
+    def undocumented(self, slug, obs, parent, proposal, parts=None, name=None, depends_on=None):
         check = self.check(slug)
         if check is None:
             return None
         if parent is not None and check.scope_filter and not self.in_scope(check, parent, parent):
             return None
+        if depends_on is None:
+            depends_on = parent.fingerprint if isinstance(parent, proposals.Pending) else ""
         return self.add(Detection(
             kind=check.kind, object_type=obs.obs_type, key_str=obs.key_str, name=name or self.label(obs, None, parent),
             check=check, severity=check.default_severity, observed_key=obs.natural_key, observation=obs,
             field_diffs={"_object": {"label": "Object", "observed": display(obs.data), "documented": None}},
             proposed_change=proposal,
             parts=parts or msg.not_in_netbox(obs.get_obs_type_display().lower(), name or self.label(obs, None, parent)),
-            context=context_for(parent),
+            context=context_for(parent), depends_on=depends_on or "",
         ))
 
     # Dispatch ------------------------------------------------------------------------------------------------------
@@ -719,9 +726,13 @@ class Evaluator:
                                     post=self.identity_post(data.get("external_id")))
         mgmt = normalise.ip_host(data.get("management_ip"))
         detail = ", ".join(str(data[k]) for k in ("model", "serial", "management_ip") if data.get(k))
-        self.undocumented("device-undocumented", obs, parent, proposal,
-                          parts=msg.not_in_netbox("device", hostname or mgmt or fields["serial"], detail),
-                          name=hostname or mgmt or fields["serial"])
+        detection = self.undocumented("device-undocumented", obs, parent, proposal,
+                                      parts=msg.not_in_netbox("device", hostname or mgmt or fields["serial"], detail),
+                                      name=hostname or mgmt or fields["serial"])
+        if detection is not None:
+            # Its interfaces, modules and inventory are checked too, with fixes that refer to it (applied after it).
+            obs._pending = proposals.Pending("dcim.device", unique["filter"], hostname or fields["serial"],
+                                             fingerprint=detection.fingerprint, site=site, device_type=device_type)
 
     def guess_site(self, obs, parent):
         from dcim.models import Site
@@ -775,6 +786,8 @@ class Evaluator:
             self.run_fields("module-fields", obs, obj, parent, skip=("model",))
             self.module_type_check(obs, obj, parent, data)
             return
+        if isinstance(parent, proposals.Pending):
+            return self.pending_module(obs, parent, data)
         if data.get("bay_kind"):
             return self.undocumented_hinted_module(obs, parent, data)
         proposal, note = None, ""
@@ -796,6 +809,38 @@ class Evaluator:
                                                   data.get("serial") and f"serial {data['serial']}", note,
                                                   label="Seen with"),
                           name=f"{data.get('bay') or data.get('model') or '?'}")
+
+    def pending_module(self, obs, device, data):
+        """
+        A module in a device Drift creates: installed in the bay the device type gives it, by the same run. Parts
+        reported by kind of bay (iDRAC) need the device's bays to choose from: they're checked once it exists.
+        """
+        from dcim.models import ModuleBayTemplate, ModuleType
+
+        bay_name = data.get("bay") or data.get("name") or ""
+        device_type = getattr(device, "device_type", None)
+        if data.get("bay_kind") or device_type is None or not bay_name:
+            return
+        template = ModuleBayTemplate.objects.filter(device_type=device_type, name__iexact=bay_name).first()
+        module_type = ModuleType.objects.filter(model__iexact=data.get("model") or "").first() if data.get("model") \
+            else None
+        proposal, note = None, ""
+        if template is not None and module_type is not None:
+            bay = proposals.Pending("dcim.modulebay", {"device": device, "name": template.name}, template.name,
+                                    device=device)
+            proposal = proposals.create("dcim.module", {"device": proposals.ref(device), "module_bay": bay.ref(),
+                                                        "module_type": module_type.pk,
+                                                        "serial": str(data.get("serial") or "").upper(),
+                                                        "status": "active"},
+                                        f"{device} {template.name}: install {module_type}",
+                                        unique={"model": "dcim.module", "filter": {"module_bay": bay.ref()}})
+        else:
+            note = "the bay or module type isn't in NetBox"
+        self.undocumented("module-undocumented", obs, device, proposal,
+                          parts=msg.not_in_netbox("module", f"{data.get('model') or '?'} in {bay_name}",
+                                                  data.get("serial") and f"serial {data['serial']}", note,
+                                                  label="Seen with"),
+                          name=bay_name)
 
     def undocumented_hinted_module(self, obs, parent, data):
         """
@@ -954,7 +999,7 @@ class Evaluator:
         from dcim.models import Manufacturer
 
         data = {**(obs.data or {}), **(obs.natural_key or {})}
-        fields = {"device": parent.pk, "name": (data.get("name") or data.get("serial"))[:64],
+        fields = {"device": proposals.ref(parent), "name": (data.get("name") or data.get("serial"))[:64],
                   "serial": str(data.get("serial") or "").upper(), "part_id": data.get("part_id") or "",
                   "description": (data.get("description") or "")[:200]}
         manufacturer = Manufacturer.objects.filter(name__iexact=data.get("manufacturer") or "").first() \
@@ -963,7 +1008,7 @@ class Evaluator:
             fields["manufacturer"] = manufacturer.pk
         proposal = proposals.create("dcim.inventoryitem", fields, f"{parent}: add inventory item {fields['name']}",
                                     unique={"model": "dcim.inventoryitem",
-                                            "filter": {"device": parent.pk, "name": fields["name"]}})
+                                            "filter": {"device": proposals.ref(parent), "name": fields["name"]}})
         self.undocumented("inventoryitem-undocumented", obs, parent, proposal)
 
     # Interfaces ---------------------------------------------------------------------------------------------------
@@ -975,6 +1020,11 @@ class Evaluator:
             if obj is not None:
                 self.interfaces_observed.add(obj.pk)  # listed by the device (e.g. a detached port): not missing
             return  # nothing else is known about a port that is not present
+        if isinstance(parent, proposals.Pending):
+            if data.get("alias") and not data.get("names"):
+                return  # an OS name (vmnicN) for a port of a device Drift creates: nothing to tie it to
+            self.new_interface(obs, parent)
+            return
         if data.get("alias") and self.matcher.port_candidates(parent):
             self.eval_alias_port(obs, obj, parent)
             return
@@ -982,31 +1032,7 @@ class Evaluator:
             self.eval_hardware_port(obs, obj, parent)
             return
         if obj is None:
-            name = (obs.natural_key or {}).get("name")
-            fields = {"device": parent.pk, "name": name, "type": self.interface_type(name, data),
-                      "enabled": bool(data.get("enabled", True))}
-            for src, dst in (("mtu", "mtu"), ("speed_kbps", "speed")):
-                if data.get(src) not in (None, ""):
-                    try:
-                        fields[dst] = int(data[src])
-                    except (TypeError, ValueError):
-                        pass
-            if data.get("description"):
-                fields["description"] = str(data["description"])[:200]
-            mode = INTERFACE_MODES.get(str(data.get("mode") or "").lower())
-            if mode:
-                fields["mode"] = mode
-            post = self.management_post(obs, parent) if data.get("mgmt_only") else None
-            if data.get("mgmt_only"):
-                fields["mgmt_only"] = True
-            proposal = proposals.create("dcim.interface", fields, f"{parent}: add interface {name}",
-                                        unique={"model": "dcim.interface",
-                                                "filter": {"device": parent.pk, "name": name}}, post=post)
-            detail = ", ".join(x for x in (msg.format_speed(fields["speed"]) if fields.get("speed") else "",
-                                           "up" if data.get("oper_status") in ("up", True) else "",
-                                           "disabled" if not fields["enabled"] else "") if x)
-            self.undocumented("interface-undocumented", obs, parent, proposal,
-                              parts=msg.not_in_netbox("interface", name, detail), name=name)
+            self.new_interface(obs, parent)
             return
         self.interfaces_observed.add(obj.pk)
         self.run_fields("interface-fields", obs, obj, parent)
@@ -1016,34 +1042,135 @@ class Evaluator:
         if mac:
             self.check_interface_mac(obs, obj, mac)
 
-    @staticmethod
-    def management_post(obs, device):
+    def new_interface(self, obs, device):
         """
-        What a new management interface is created with: its MAC (as its primary MAC) and its address, made the
-        device's primary IP when the source says it is. A MAC or address already recorded elsewhere is left to the
-        MAC and IP checks on the next run.
+        An interface the source reports that NetBox doesn't have: one fix creates it with everything known about it
+        (mode, VLANs, LAG, MAC, MTU, speed, description). Its addresses and cable are separate fixes that refer to it
+        (obs._pending), applied after it in the same run. `device` is a NetBox device, or the stand-in (Pending) for
+        one a fix creates.
         """
         from dcim.models import MACAddress
-        from ipam.models import IPAddress
 
+        data = obs.data or {}
+        names = data.get("names") or []
+        reported = str((obs.natural_key or {}).get("name") or "")
+        name = str(data.get("preferred_name") or names[0] or reported)[:64] if names else reported
+        new_device = isinstance(device, proposals.Pending)
+        if not new_device and names:
+            self.alias_devices.add(device.pk)
+        fields = {"device": proposals.ref(device), "name": name, "type": self.interface_type(name, data),
+                  "enabled": True if names else bool(data.get("enabled", True))}
+        for src, dst in (("mtu", "mtu"), ("speed_kbps", "speed")):
+            if data.get(src) not in (None, ""):
+                try:
+                    fields[dst] = int(data[src])
+                except (TypeError, ValueError):
+                    pass
+        if data.get("description"):
+            fields["description"] = str(data["description"])[:200]
+        mode = INTERFACE_MODES.get(str(data.get("mode") or "").lower())
+        if mode:
+            fields["mode"] = mode
+        if data.get("mgmt_only"):
+            fields["mgmt_only"] = True
+        m2m, unresolved = {}, []
+        if mode in ("access", "tagged") and data.get("untagged_vlan") not in (None, ""):
+            vlan = self.vlan_for(device, data["untagged_vlan"])
+            if vlan is not None:
+                fields["untagged_vlan"] = vlan
+            else:
+                unresolved.append(f"untagged VLAN {data['untagged_vlan']}")
+        if mode == "tagged" and data.get("tagged_vlans"):
+            tagged = [(vid, self.vlan_for(device, vid)) for vid in data["tagged_vlans"]]
+            if tagged and all(pk is not None for _, pk in tagged):
+                m2m["tagged_vlans"] = [pk for _, pk in tagged]
+            else:
+                unresolved.append("tagged VLANs " + ", ".join(str(vid) for vid, pk in tagged if pk is None))
+        depends_on = device.fingerprint if new_device else ""
+        lag = self.lag_for(obs, device, data.get("lag")) if data.get("lag") and fields["type"] != "lag" else None
+        if isinstance(lag, proposals.Pending):
+            fields["lag"] = lag.ref()
+            depends_on = lag.fingerprint or depends_on
+        elif lag is not None:
+            fields["lag"] = lag.pk
+        elif data.get("lag") and fields["type"] != "lag":
+            unresolved.append(f"LAG {data['lag']}")
         post = {}
-        mac = normalise.mac((obs.data or {}).get("mac"))
+        mac = normalise.mac(data.get("mac"))
         if mac and not MACAddress.objects.filter(mac_address=mac).exists():
             post["create_mac"] = mac
-        for child in getattr(obs, "_children", []):
-            if child.obs_type != "ip_address":
-                continue
-            address = normalise.ip_interface((child.natural_key or {}).get("address"))
-            if not address:
-                continue
-            existing = IPAddress.objects.filter(address__net_host=normalise.ip_host(address)).first()
-            if existing is not None and existing.assigned_object_id is not None:
-                continue
-            post["create_ip"] = {"address": address}
-            if (child.data or {}).get("primary"):
-                post["create_ip"]["primary_of"] = proposals.gfk(device)
-            break
-        return post or None
+        unique_filter = {"device": device, "name": name}
+        proposal = proposals.create("dcim.interface", fields, f"{self.where(device)}: add interface {name}",
+                                    unique={"model": "dcim.interface",
+                                            "filter": {k: proposals.ref(v) for k, v in unique_filter.items()}},
+                                    m2m=m2m or None, post=post or None)
+        detail = ", ".join(x for x in (
+            reported if names and reported != name else "",
+            msg.format_speed(fields["speed"]) if fields.get("speed") else "",
+            "up" if data.get("oper_status") in ("up", True) else "",
+            "disabled" if not fields["enabled"] else "",
+            f"MAC {mac}" if names and mac else "", data.get("nic") or "") if x)
+        parts = msg.not_in_netbox("interface", name, detail)
+        if unresolved:
+            parts = msg.not_in_netbox("interface", name, detail, note=msg.next_step(
+                "add " + "; ".join(unresolved) + " in NetBox: the fix creates the interface without them"))
+        detection = self.undocumented("interface-undocumented", obs, device, proposal, parts=parts, name=name,
+                                      depends_on=depends_on)
+        if detection is not None and isinstance(lag, proposals.Pending) and not lag.fingerprint:
+            self._late_links.append((detection, (id(device) if new_device else device.pk,
+                                                 normalise.interface_name(lag.name))))
+        if detection is not None:
+            obs._pending = proposals.Pending("dcim.interface", unique_filter, name, fingerprint=detection.fingerprint,
+                                             device=device, type=fields["type"], media=data.get("media"),
+                                             cable_id=None)
+            self._new_interfaces[(id(device) if new_device else device.pk, normalise.interface_name(name))] = \
+                obs._pending
+            if reported and reported != name:
+                self._new_interfaces[(id(device) if new_device else device.pk,
+                                      normalise.interface_name(reported))] = obs._pending
+
+    def link_late_dependents(self):
+        """A LAG member found before its LAG: it depends on the LAG's fix, now that it is known."""
+        for detection, key in self._late_links:
+            lag = self._new_interfaces.get(key)
+            if lag is not None and lag.fingerprint:
+                detection.depends_on = lag.fingerprint
+
+    def new_interface_ref(self, device, name):
+        """The stand-in for an interface this snapshot proposes creating on the device, or None."""
+        if device is None or not name:
+            return None
+        key = id(device) if isinstance(device, proposals.Pending) else device.pk
+        return self._new_interfaces.get((key, normalise.interface_name(name)))
+
+    def vlan_for(self, device, vid):
+        """The primary key of the one VLAN with this ID available to the device (a new one: at its site)."""
+        if isinstance(device, proposals.Pending):
+            vlan = site_vlan(vid, getattr(device, "site", None))
+            return vlan.pk if vlan else None
+        pk, ok = self.transform("vlan", vid, None, device)
+        return pk if ok else None
+
+    def lag_for(self, obs, device, lag_name):
+        """
+        The LAG a new interface belongs to: the device's interface of that name, or the stand-in for one this snapshot
+        reports and proposes creating (a LAG listed after its members is looked up among the reported siblings).
+        """
+        if not isinstance(device, proposals.Pending):
+            lag = self.matcher.device_interfaces(device).get(normalise.interface_name(lag_name))
+            if lag is not None:
+                return lag
+        pending = self.new_interface_ref(device, lag_name)
+        if pending is not None:
+            return pending
+        parent_obs = getattr(obs, "_parent_obs", None)
+        for sibling in getattr(parent_obs, "_children", []):
+            if sibling.obs_type == "interface" and normalise.interface_name(
+                    (sibling.natural_key or {}).get("name")) == normalise.interface_name(lag_name):
+                # Reported, not evaluated yet: its own fix creates it, and is found by this filter.
+                return proposals.Pending("dcim.interface", {"device": device, "name": (sibling.natural_key or {})["name"]},
+                                         (sibling.natural_key or {})["name"], device=device)
+        return None
 
     @staticmethod
     def interface_type(name, data):
@@ -1083,19 +1210,7 @@ class Evaluator:
                 self.partial_devices.add(device.pk)
                 self._unidentified.append((obs, device))
                 return
-            name = str(data.get("preferred_name") or (names[0] if names else reported))[:64]
-            fields = {"device": device.pk, "name": name, "type": self.interface_type(name, data), "enabled": True}
-            if data.get("mgmt_only"):
-                fields["mgmt_only"] = True
-            mac = normalise.mac(data.get("mac"))
-            proposal = proposals.create("dcim.interface", fields, f"{device}: add interface {name}",
-                                        unique={"model": "dcim.interface", "filter": {"device": device.pk,
-                                                                                      "name": name}},
-                                        post={"create_mac": mac} if mac else None)
-            detail = ", ".join(x for x in (reported if reported != name else "", f"MAC {mac}" if mac else "",
-                                           data.get("nic") or "") if x)
-            self.undocumented("interface-undocumented", obs, device, proposal,
-                              parts=msg.not_in_netbox("interface", name, detail), name=name)
+            self.new_interface(obs, device)
             return
         self.interfaces_observed.add(port.pk)
         if not is_port_candidate(port) and not port.mgmt_only:
@@ -1623,6 +1738,8 @@ class Evaluator:
         host = normalise.ip_host(address)
         if not host:
             return
+        if isinstance(parent, proposals.Pending):
+            return self.ip_on_new_interface(obs, parent, address, host)
         interface = parent if isinstance(parent, (Interface, VMInterface)) else None
         root = root_of(interface)
         if root is not None:
@@ -1709,6 +1826,45 @@ class Evaluator:
             self.run_fields("ip-vrf", obs, obj, interface)
         if normalise.dns_name((obs.data or {}).get("dns_name")):
             self.run_fields("ip-dns-name", obs, obj, interface)
+
+    def ip_on_new_interface(self, obs, interface, address, host):
+        """
+        An address on an interface a fix creates: put on it by the same run, after it (and made the device's primary IP
+        when the source says it is). An address NetBox has on another interface is left to the next collection.
+        """
+        from ipam.models import VRF, IPAddress
+
+        key = obs.natural_key or {}
+        device = interface.device
+        existing = list(IPAddress.objects.filter(address__net_host=host)[:2])
+        if len(existing) > 1 or (existing and existing[0].assigned_object_id is not None):
+            return
+        post = None
+        if (obs.data or {}).get("primary") and device is not None:
+            version = ipaddress.ip_interface(address).version
+            current = None if isinstance(device, proposals.Pending) else \
+                (device.primary_ip6 if version == 6 else device.primary_ip4)
+            if current is None or str(current.address.ip) != host:
+                post = {"primary_of": proposals.gfk(device)}
+        where = f"{interface.described}: "
+        primary = " (primary IP)" if post else ""
+        if existing:
+            proposal = proposals.update(existing[0], {"assigned_object": proposals.gfk(interface)},
+                                        f"{where}assign existing IP {address}{primary}",
+                                        extra={"post": post} if post else None)
+        else:
+            vrf = VRF.objects.filter(name__iexact=key["vrf"]).first() if key.get("vrf") else None
+            fields = {"address": address, "status": "active", "assigned_object": proposals.gfk(interface)}
+            if vrf:
+                fields["vrf"] = vrf.pk
+            dns = (obs.data or {}).get("dns_name")
+            if dns:
+                fields["dns_name"] = str(dns)[:255]
+            proposal = proposals.create("ipam.ipaddress", fields, f"{where}add IP {address}{primary}",
+                                        unique={"model": "ipam.ipaddress", "filter": {"address__net_host": host}},
+                                        post=post)
+        self.undocumented("ip-undocumented", obs, interface, proposal,
+                          parts=msg.not_in_netbox("IP", address, interface.described, label="Seen on"), name=address)
 
     def eval_arp_entry(self, obs, obj, parent):
         if obj is not None:
@@ -1907,6 +2063,33 @@ class Evaluator:
                                            *(self.dns_lines(ptr, names, candidates) if "ptr" in data else [])]))
 
     # Cabling ------------------------------------------------------------------------------------------------------
+    def cable_from_new_interface(self, obs, local):
+        """A neighbour seen from an interface a fix creates: cable it, in the same run, when the far port is free."""
+        check = self.check("cable-missing")
+        if check is None:
+            return
+        data = obs.data or {}
+        found = self.resolve_neighbor(data)
+        remote = found.interface
+        protocol = str(data.get("protocol") or "LLDP").upper()
+        remote_label = " ".join(str(x) for x in (data.get("remote_system") or data.get("remote_chassis_id"),
+                                                 data.get("remote_port")) if x) or "unknown"
+        proposal, cable_line, note = None, None, None
+        if remote is not None and not remote.cable_id:
+            proposal, cable_line, note = self.cable_proposal(local, remote)
+        else:
+            note = msg.no_fix("that port already has a cable in NetBox: check which cable is right"
+                              if remote is not None else found.no_fix)
+        sees = self.where(remote) if remote is not None else (found.sees or remote_label)
+        self.add(Detection(
+            kind=check.kind, object_type="neighbor", key_str=obs.key_str, field="cable", name=local.name,
+            check=check, severity=check.default_severity, observed_key=obs.natural_key, observation=obs,
+            field_diffs={"cable": {"label": "Cable peer", "observed": sees, "documented": None}},
+            proposed_change=proposal,
+            parts=msg.parts("No cable in NetBox", [msg.line(f"{protocol} sees", sees), cable_line], note),
+            context=context_for(local.device if not isinstance(local.device, proposals.Pending) else None),
+            depends_on=local.fingerprint))
+
     def cable_proposal(self, a, b):
         """
         The connect fix with its cable type: set when a module identifies it, otherwise a guess to confirm. Returns
@@ -1914,7 +2097,10 @@ class Evaluator:
         """
         from . import cabling
 
-        guess = cabling.guess_cable(a, b, cabling.media_for(a), cabling.media_for(b))
+        def media(end):
+            return getattr(end, "media", None) if isinstance(end, proposals.Pending) else cabling.media_for(end)
+
+        guess = cabling.guess_cable(a, b, media(a), media(b))
         labels = cabling.type_labels()
         fields = {}
         if guess["type"] and guess["certain"]:
@@ -1936,7 +2122,11 @@ class Evaluator:
         return proposal, None, msg.next_step("choose the cable type when applying")
 
     def eval_neighbor(self, obs, local, parent):
-        if local is None or parent is None:
+        if local is None and parent is not None:
+            pending = self.new_interface_ref(parent, (obs.natural_key or {}).get("local_interface"))
+            if pending is not None:
+                return self.cable_from_new_interface(obs, pending)
+        if local is None or parent is None or isinstance(parent, proposals.Pending):
             return
         data = obs.data or {}
         found = self.resolve_neighbor(data)
