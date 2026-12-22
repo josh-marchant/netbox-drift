@@ -6,7 +6,7 @@ from .types import (
     DriftCredentialAssignmentType, DriftCredentialType, DriftDataSourceType, DriftDeviationEventType,
     DriftDeviationType, DriftEmailSettingsType, DriftNotificationLogType, DriftObservationType,
     DriftDnsDomainRuleType, DriftObjectIdentityType, DriftRelationRuleType, DriftRemediationRunType, DriftSettingsType,
-    DriftOnboardingType, DriftSiteMappingType, DriftSnapshotType,
+    DriftSiteMappingType, DriftSnapshotType,
     DriftSuppressionType, DriftSystemAlertIssueType,
 )
 
@@ -55,8 +55,6 @@ class DriftQuery:
     drift_settings_list: list[DriftSettingsType] = strawberry_django.field()
     drift_remediation_run: DriftRemediationRunType = strawberry_django.field()
     drift_remediation_run_list: list[DriftRemediationRunType] = strawberry_django.field()
-    drift_onboarding: DriftOnboardingType = strawberry_django.field()
-    drift_onboarding_list: list[DriftOnboardingType] = strawberry_django.field()
 
 
 schema = [DriftQuery]

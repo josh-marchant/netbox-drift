@@ -147,35 +147,15 @@ class AssignmentScopeChoices(ChoiceSet):
 
 
 class SnapshotPurposeChoices(ChoiceSet):
-    """Full runs cover a source's whole scope; onboarding runs collect one device or VM and are never complete."""
+    """Full runs cover a source's whole scope; one-object runs (Collect now) collect one device or VM and are never
+    complete. The stored value stays "onboarding" for existing snapshots."""
     FULL = "full"
     ONBOARDING = "onboarding"
 
     CHOICES = [
         (FULL, "Full run", "blue"),
-        (ONBOARDING, "Onboarding", "purple"),
+        (ONBOARDING, "One object", "purple"),
     ]
-
-
-class OnboardingStatusChoices(ChoiceSet):
-    QUEUED = "queued"
-    COLLECTING = "collecting"
-    REVIEW = "review"
-    DONE = "done"
-    FAILED = "failed"
-    CLOSED = "closed"
-
-    CHOICES = [
-        (QUEUED, "Queued", "blue"),
-        (COLLECTING, "Collecting", "indigo"),
-        (REVIEW, "Ready to review", "orange"),
-        (DONE, "Done", "green"),
-        (FAILED, "Collection failed", "red"),
-        (CLOSED, "Closed", "gray"),
-    ]
-
-    # Sessions that still hold the object's alerts and block a second session for it. A failed round can be retried.
-    ACTIVE = (QUEUED, COLLECTING, REVIEW, FAILED)
 
 
 class SnapshotStatusChoices(ChoiceSet):

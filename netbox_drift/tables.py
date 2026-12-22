@@ -8,7 +8,7 @@ from netbox.tables import NetBoxTable, columns
 
 from .models import (
     AlertRecipient, AlertRule, CheckDefinition, ComplianceRule, Credential, CredentialAssignment, DataSource,
-    Deviation, DeviationEvent, DnsDomainRule, NotificationLog, ObjectIdentity, Observation, Onboarding,
+    Deviation, DeviationEvent, DnsDomainRule, NotificationLog, ObjectIdentity, Observation,
     RelationRule, RemediationRun,
     SiteMapping, Snapshot, SSHSession, Suppression, SystemAlertIssue,
 )
@@ -543,27 +543,3 @@ class RemediationRunTable(NetBoxTable):
 
     def render_deviation_count(self, record):
         return record.deviations.count()
-
-
-class OnboardingTable(NetBoxTable):
-    actions = columns.ActionsColumn(actions=("delete",))
-    id = tables.Column(linkify=True)
-    object = tables.Column(empty_values=(), orderable=False, verbose_name="Device / VM")
-    status = columns.ChoiceFieldColumn(linkify=True)
-    open_fixes = tables.Column(empty_values=(), orderable=False, verbose_name="Open fixes")
-    created_by = tables.Column(verbose_name="Started by")
-
-    class Meta(NetBoxTable.Meta):
-        model = Onboarding
-        fields = ("pk", "id", "object", "status", "round", "open_fixes", "hold_until", "created_by", "created",
-                  "finished", "error")
-        default_columns = ("id", "object", "status", "round", "open_fixes", "created_by", "created")
-
-    def render_object(self, record):
-        obj = record.object
-        if obj is None:
-            return "—"
-        return format_html('<a href="{}">{}</a>', obj.get_absolute_url(), obj)
-
-    def render_open_fixes(self, record):
-        return len([d for d in record.open_deviations() if d.can_apply])

@@ -14,7 +14,7 @@ from ..choices import RemediationStatusChoices, RemediationTargetChoices
 from ..models import (
     AlertRecipient, AlertRule, CheckDefinition, ComplianceRule, Credential, CredentialAssignment, DataSource,
     Deviation, DeviationEvent, DriftSettings, EmailSettings, NotificationLog, Observation, RemediationRun,
-    DnsDomainRule, ObjectIdentity, Onboarding,
+    DnsDomainRule, ObjectIdentity,
     RelationRule, SiteMapping, Snapshot, SourceOfTruth, SSHSession, Suppression,
     SystemAlertIssue,
 )
@@ -300,58 +300,6 @@ class RemediationRunViewSet(NetBoxReadOnlyModelViewSet):
     queryset = RemediationRun.objects.select_related("user")
     serializer_class = s.RemediationRunSerializer
     filterset_class = filtersets.RemediationRunFilterSet
-
-
-class OnboardingViewSet(NetBoxReadOnlyModelViewSet):
-    """
-    Onboarding sessions. Start one for a device or VM with POST start/; collect again or close with the actions.
-    Fixes are applied with the deviation endpoints (or remediation runs), as anywhere else.
-    """
-    queryset = Onboarding.objects.select_related("device", "virtual_machine", "created_by").prefetch_related(
-        "extra_sources", "snapshots", "tags")
-    serializer_class = s.OnboardingSerializer
-    filterset_class = filtersets.OnboardingFilterSet
-
-    def _respond(self, request, session, code=status.HTTP_202_ACCEPTED):
-        session.refresh_from_db()
-        return Response(s.OnboardingSerializer(session, context={"request": request}).data, status=code)
-
-    @action(detail=False, methods=["post"], permission_classes=[IsAuthenticated])
-    def start(self, request):
-        from dcim.models import Device
-        from virtualization.models import VirtualMachine
-
-        from ..engine import onboarding as engine
-
-        _require(request, "netbox_drift.add_onboarding")
-        payload = s.OnboardingStartSerializer(data=request.data)
-        payload.is_valid(raise_exception=True)
-        model, pk = (Device, payload.validated_data["device"]) if payload.validated_data.get("device") \
-            else (VirtualMachine, payload.validated_data["virtual_machine"])
-        obj = get_object_or_404(model.objects.restrict(request.user, "view"), pk=pk)
-        return self._respond(request, engine.start(obj, request.user))
-
-    @action(detail=True, methods=["post"], permission_classes=[IsAuthenticated])
-    def collect(self, request, pk):
-        from ..engine import onboarding as engine
-
-        _require(request, "netbox_drift.change_onboarding")
-        session = get_object_or_404(Onboarding.objects.restrict(request.user, "change"), pk=pk)
-        if session.is_running:
-            raise ValidationError("A collection is already running.")
-        if not session.is_active:
-            session.finished = None
-        engine.queue_round(session, request.user)
-        return self._respond(request, session)
-
-    @action(detail=True, methods=["post"], permission_classes=[IsAuthenticated])
-    def close(self, request, pk):
-        from ..engine import onboarding as engine
-
-        _require(request, "netbox_drift.change_onboarding")
-        session = get_object_or_404(Onboarding.objects.restrict(request.user, "change"), pk=pk)
-        engine.close(session, request.user)
-        return self._respond(request, session, status.HTTP_200_OK)
 
 
 class EmailSettingsViewSet(NetBoxModelViewSet):

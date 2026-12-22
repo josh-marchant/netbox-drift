@@ -209,13 +209,3 @@ class DriftSettingsType(NetBoxObjectType):
 class DriftRemediationRunType(NetBoxObjectType):
     deviations: list[Annotated["DriftDeviationType", strawberry.lazy(L)]]
 
-
-@strawberry_django.type(models.Onboarding, fields=[
-    "id", "status", "round", "results", "history", "error", "hold_until", "job_id", "finished"],
-    filters=_filter(models.Onboarding, ["status"]), pagination=True)
-class DriftOnboardingType(NetBoxObjectType):
-    device: Annotated["DeviceType", strawberry.lazy("dcim.graphql.types")] | None
-    virtual_machine: Annotated["VirtualMachineType", strawberry.lazy("virtualization.graphql.types")] | None
-    extra_sources: list[Annotated["DriftDataSourceType", strawberry.lazy(L)]]
-    snapshots: list[Annotated["DriftSnapshotType", strawberry.lazy(L)]]
-

@@ -102,37 +102,6 @@ class CollectJob(DriftJob):
         self.job.data = {"snapshot_id": snapshot.pk if snapshot else None}
 
 
-class OnboardJob(DriftJob):
-    """
-    One onboarding round: collect a device or VM now from each source covering it, and process the snapshots. Its
-    own name, so the scheduler never mistakes it for a source's full run (see SchedulerJob).
-    """
-
-    class Meta:
-        name = "Drift: onboard"
-
-    def run(self, onboarding_id=None, *args, **kwargs):
-        from .engine.onboarding import run_round
-        from .models import Onboarding
-
-        session = Onboarding.objects.filter(pk=onboarding_id).first()
-        if session is None or session.object is None:
-            self.logger.warning("Onboarding %s no longer exists; nothing to do.", onboarding_id)
-            return
-        if not session.is_active:
-            self.logger.warning("%s is %s; nothing to do.", session, session.get_status_display())
-            return
-        try:
-            run_round(session, self.logger)
-        except Exception as exc:
-            from .choices import OnboardingStatusChoices
-
-            session.status, session.error = OnboardingStatusChoices.FAILED, f"{type(exc).__name__}: {exc}"[:1000]
-            session.save(update_fields=["status", "error"])
-            raise
-        self.job.data = {"round": session.round, "status": session.status, "results": session.results}
-
-
 class CollectObjectJob(DriftJob):
     """
     Collect now: one device or VM, from each source covering it, processed at once (engine/collect_now.py). Its own
@@ -322,8 +291,8 @@ class RemediationJob(DriftJob):
         # Branch targets activate their own branch inside the run; do not force main here.
         return JobRunner.handle.__func__(cls, job, *args, **kwargs)
 
-    def run(self, run_id=None, onboarding_id=None, check_after=False, *args, **kwargs):
-        from .models import Onboarding, RemediationRun
+    def run(self, run_id=None, check_after=False, *args, **kwargs):
+        from .models import RemediationRun
         from .remediation.apply import execute_run
 
         run = RemediationRun.objects.get(pk=run_id)
@@ -334,14 +303,6 @@ class RemediationJob(DriftJob):
 
             with on_main():
                 check_result(run, run.user)
-        # Applied from an onboarding session: a live apply collects the object again (as the review page does for
-        # runs that don't go to the background).
-        session = Onboarding.objects.filter(pk=onboarding_id).first() if onboarding_id else None
-        if session is not None and session.is_active:
-            from .engine.onboarding import after_apply
-
-            with on_main():
-                after_apply(session, run, run.user)
 
 
 def queue_due_digests_filter(now):

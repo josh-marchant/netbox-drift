@@ -14,14 +14,14 @@ from ..filtersets import STATE_CHOICES
 
 from ..choices import (
     AlertModeChoices, CredentialTypeChoices, DataSourceTypeChoices, DeviationKindChoices, DeviationStatusChoices,
-    NotificationStatusChoices, ObservationTypeChoices, OnboardingStatusChoices, RemediationStatusChoices,
+    NotificationStatusChoices, ObservationTypeChoices, RemediationStatusChoices,
     RemediationTargetChoices,
     RelationFieldChoices, RelationMatchChoices, SecretBackendChoices, SeverityChoices, SnapshotStatusChoices,
     SSHSessionPurposeChoices, SSHSessionStatusChoices, SystemAlertCategoryChoices,
 )
 from ..models import (
     AlertRecipient, AlertRule, CheckDefinition, ComplianceRule, Credential, CredentialAssignment, DataSource,
-    Deviation, DnsDomainRule, NotificationLog, ObjectIdentity, Observation, Onboarding, RelationRule,
+    Deviation, DnsDomainRule, NotificationLog, ObjectIdentity, Observation, RelationRule,
     RemediationRun, SiteMapping, Snapshot,
     SSHSession, Suppression, SystemAlertIssue,
 )
@@ -225,13 +225,3 @@ class RemediationRunFilterForm(NetBoxModelFilterSetForm):
     target = forms.MultipleChoiceField(choices=RemediationTargetChoices, required=False)
     dry_run = _bool()
     fieldsets = (FieldSet("q", "filter_id"), FieldSet("status", "target", "dry_run"))
-
-
-class OnboardingFilterForm(NetBoxModelFilterSetForm):
-    model = Onboarding
-    status = forms.MultipleChoiceField(choices=OnboardingStatusChoices, required=False)
-    active = _bool()
-    device_id = DynamicModelMultipleChoiceField(queryset=Device.objects.all(), required=False, label="Device")
-    virtual_machine_id = DynamicModelMultipleChoiceField(queryset=VirtualMachine.objects.all(), required=False,
-                                                         label="Virtual machine")
-    fieldsets = (FieldSet("q", "filter_id"), FieldSet("status", "active", "device_id", "virtual_machine_id"))

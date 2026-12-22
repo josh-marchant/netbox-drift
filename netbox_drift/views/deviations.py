@@ -765,9 +765,6 @@ class DeviationReviewView(ConditionalLoginRequiredMixin, View):
             "return_url": request.POST.get("return_url") or request.GET.get("return_url") or
             reverse("plugins:netbox_drift:deviation_list"),
             "after_apply_url": request.POST.get("after_apply_url") or request.GET.get("after_apply_url") or "",
-            # Applied from onboarding: the session to return to, or "onboard what the fix creates".
-            "onboarding": request.POST.get("onboarding") or request.GET.get("onboarding") or "",
-            "onboard": request.POST.get("onboard") or request.GET.get("onboard") or "",
         })
 
     def post(self, request):
@@ -777,15 +774,12 @@ class DeviationReviewView(ConditionalLoginRequiredMixin, View):
         form = ApplyForm(request.POST, deviations=deviations)
         if not form.is_valid():
             return self._render(request, deviations, skipped, form)
-        run, error = start_run(request, deviations, form, onboarding_id=request.POST.get("onboarding"))
+        run, error = start_run(request, deviations, form)
         if error:
             messages.error(request, error)
             return self._render(request, deviations, skipped, form)
         if run.status == RemediationStatusChoices.PENDING:  # queued in the background
-            from .onboarding import session_for_request
-
-            session = session_for_request(request)  # applied from an onboarding session: back to it
-            return redirect(session.get_absolute_url() if session else run.get_absolute_url())
+            return redirect(run.get_absolute_url())
         if run.status == RemediationStatusChoices.FAILED:
             messages.error(request, f"Nothing was written. {run.error}")
             return self._render(request, deviations, skipped, form, run=run)
@@ -795,11 +789,6 @@ class DeviationReviewView(ConditionalLoginRequiredMixin, View):
         messages.success(request, f"Applied {len(deviations)} fix(es) in run #{run.pk}.")
         if run.error:
             messages.warning(request, run.error)
-        from .onboarding import after_review_apply
-
-        onboarding_page = after_review_apply(request, run, deviations)
-        if onboarding_page is not None:
-            return onboarding_page
         landing = after_apply_page(request, run)
         if landing:
             return redirect(landing)
@@ -950,10 +939,10 @@ def review_summary(deviations):
     return text + " (" + ", ".join(f"{n} × {k}" for k, n in kinds.most_common()) + ")"
 
 
-def start_run(request, deviations, form, onboarding_id=None):
+def start_run(request, deviations, form):
     """
-    Create and execute (or queue) a remediation run from a valid ApplyForm. Returns (run, error). With onboarding_id
-    (applied from an onboarding session), a background run starts the session's next round when it finishes.
+    Create and execute (or queue) a remediation run from a valid ApplyForm. Returns (run, error). With check_after
+    ticked, each device or VM the run touched is collected again once it has finished, to confirm the result.
     """
     from ..remediation.apply import ApplyError, create_run, execute_run, should_background
 
@@ -969,9 +958,7 @@ def start_run(request, deviations, form, onboarding_id=None):
     if should_background(run):
         from ..jobs import RemediationJob
 
-        extra = {"onboarding_id": int(onboarding_id)} if str(onboarding_id or "").isdigit() else {}
-        job = RemediationJob.enqueue(instance=run, user=request.user, run_id=run.pk, check_after=check_after,
-                                     **extra)
+        job = RemediationJob.enqueue(instance=run, user=request.user, run_id=run.pk, check_after=check_after)
         run.job_id = job.pk
         run.save(update_fields=["job_id"])
         messages.info(request, f"Remediation run #{run.pk} queued as a background job.")

@@ -28,7 +28,6 @@ router.register("system-alert-issues", views.SystemAlertIssueViewSet)
 router.register("ssh-sessions", views.SSHSessionViewSet)
 router.register("sources-of-truth", views.SourceOfTruthViewSet)
 router.register("remediation-runs", views.RemediationRunViewSet)
-router.register("onboarding", views.OnboardingViewSet)
 router.register("email-settings", views.EmailSettingsViewSet)
 router.register("settings", views.DriftSettingsViewSet)
 

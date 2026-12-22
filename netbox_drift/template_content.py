@@ -102,26 +102,4 @@ class ObjectCollection(PluginTemplateExtension):
                            extra_context=card_context(self.context["request"], self.context["object"]))
 
 
-class OnboardButton(PluginTemplateExtension):
-    """Onboard: collect this device or VM now and review its fixes. Links to the session when one is under way."""
-
-    models = ["dcim.device", "virtualization.virtualmachine"]
-
-    def buttons(self):
-        from .models import Onboarding
-
-        user = self.context["request"].user
-        obj = self.context["object"]
-        session = Onboarding.active_for(obj) if user.has_perm("netbox_drift.view_onboarding") else None
-        if session is None:
-            from .engine.onboarding import is_established
-
-            # Only something not yet onboarded: scheduled runs already collect the rest.
-            if not user.has_perm("netbox_drift.add_onboarding") or is_established(obj):
-                return ""
-        kind = "device" if obj._meta.model_name == "device" else "vm"
-        return self.render("netbox_drift/inc/onboard_button.html", extra_context={
-            "session": session, "kind": kind, "object_pk": obj.pk})
-
-
-template_extensions = [ObjectCollection, DeviceCredentials, OnboardButton, ObjectIdentities]
+template_extensions = [ObjectCollection, DeviceCredentials, ObjectIdentities]

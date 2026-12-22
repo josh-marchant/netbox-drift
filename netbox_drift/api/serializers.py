@@ -11,7 +11,7 @@ from ..choices import CredentialTypeChoices
 from ..models import (
     AlertRecipient, AlertRule, CheckDefinition, ComplianceRule, Credential, CredentialAssignment, DataSource,
     Deviation, DeviationEvent, DriftSettings, EmailSettings, NotificationLog, Observation, RemediationRun,
-    DnsDomainRule, ObjectIdentity, Onboarding,
+    DnsDomainRule, ObjectIdentity,
     RelationRule, SiteMapping, Snapshot, SourceOfTruth, SSHCommand, SSHSession, Suppression,
     SystemAlertIssue,
 )
@@ -471,35 +471,6 @@ class RemediationRunSerializer(NetBoxModelSerializer):
                   "status", "inputs", "results", "error", "request_id", "job_id", "started", "finished", "created")
         read_only_fields = fields
         brief_fields = ("id", "url", "display", "status")
-
-
-class OnboardingSerializer(NetBoxModelSerializer):
-    url = _url("onboarding")
-    device = DeviceSerializer(nested=True, read_only=True)
-    virtual_machine = VirtualMachineSerializer(nested=True, read_only=True)
-    holds_alerts = serializers.BooleanField(read_only=True)
-    open_fixes = serializers.SerializerMethodField()
-
-    class Meta:
-        model = Onboarding
-        fields = ("id", "url", "display", "device", "virtual_machine", "status", "round", "extra_sources",
-                  "snapshots", "results", "history", "error", "hold_until", "holds_alerts", "open_fixes",
-                  "created_by", "job_id", "finished", "tags", "custom_fields", "created", "last_updated")
-        read_only_fields = tuple(f for f in fields if f not in ("tags", "custom_fields"))
-        brief_fields = ("id", "url", "display", "status", "round")
-
-    def get_open_fixes(self, obj):
-        return sum(1 for d in obj.open_deviations() if d.can_apply)
-
-
-class OnboardingStartSerializer(serializers.Serializer):
-    device = serializers.IntegerField(required=False)
-    virtual_machine = serializers.IntegerField(required=False)
-
-    def validate(self, data):
-        if bool(data.get("device")) == bool(data.get("virtual_machine")):
-            raise serializers.ValidationError("Give either device or virtual_machine.")
-        return data
 
 
 # Action payloads ----------------------------------------------------------------------------------------------------

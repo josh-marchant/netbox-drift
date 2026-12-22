@@ -391,12 +391,6 @@ def _issue_context(request, instance):
     return {"notifications_table": tables.NotificationLogTable(limited(instance.notifications.all(), 20))}
 
 
-def _onboarding_context(request, instance):
-    from .onboarding import onboarding_context
-
-    return onboarding_context(request, instance)
-
-
 def _run_context(request, instance):
     deviations = {str(d.pk): d for d in instance.deviations.all()}
     rows = [{"deviation": deviations.get(pk), "pk": pk, **result} for pk, result in (instance.results or {}).items()]
@@ -465,13 +459,6 @@ VIEWS = {
                                 forms.SSHSessionFilterForm, list_actions=[BulkExport, BulkDelete],
                                 queryset=models.SSHSession.objects.select_related(
                                     "data_source", "device", "credential", "in_snapshot")),
-    # Started from a device or VM page, or the discovered list: no add, edit or import.
-    "onboarding": register_crud(models.Onboarding, tables.OnboardingTable, filtersets.OnboardingFilterSet,
-                                forms.OnboardingFilterForm, list_actions=[BulkExport, BulkDelete],
-                                detail_context=lambda request, instance: _onboarding_context(request, instance),
-                                list_template="netbox_drift/onboarding_list.html",
-                                queryset=models.Onboarding.objects.select_related(
-                                    "device", "virtual_machine", "created_by")),
     "remediationrun": register_crud(models.RemediationRun, tables.RemediationRunTable,
                                     filtersets.RemediationRunFilterSet, forms.RemediationRunFilterForm,
                                     detail_context=_run_context, list_actions=[BulkExport]),
@@ -487,12 +474,3 @@ def _suppression_alter(self, obj, request, url_args, url_kwargs):
 
 VIEWS["suppression"]["edit"].alter_object = _suppression_alter
 VIEWS["suppression"]["edit"].template_name = "netbox_drift/suppression_edit.html"
-
-
-def _onboarding_list_context(self, request):
-    from .onboarding import list_context
-
-    return list_context(request)
-
-
-VIEWS["onboarding"]["list"].get_extra_context = _onboarding_list_context  # the discovered list above the table

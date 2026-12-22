@@ -1,4 +1,4 @@
-"""Onboarding: collecting one device or VM now, without disturbing the source's full runs."""
+"""Collecting one device or VM now (Collect now), without disturbing the source's full runs."""
 from types import SimpleNamespace
 from unittest import mock
 
@@ -247,7 +247,9 @@ class ControllerOnboardingTests(TestCase):
 
 
 @drift_settings()
-class OnboardingRoundTests(TestCase):
+class CollectionTests(TestCase):
+    """engine/collect_now.run_collection: what CollectObjectJob does."""
+
     @classmethod
     def setUpTestData(cls):
         cls.fx = Fixtures()
@@ -259,272 +261,35 @@ class OnboardingRoundTests(TestCase):
         CredentialAssignment.objects.create(credential=credential("site"), scope=self.fx.site)
         self.sw1 = Device.objects.get(pk=self.fx.sw1.pk)
 
-    def start(self, obj=None, **kwargs):
-        from types import SimpleNamespace
-
-        from ..engine import onboarding
-
-        with mock.patch("netbox_drift.jobs.OnboardJob.enqueue", return_value=SimpleNamespace(pk=42)) as enqueue:
-            session = onboarding.start(obj or self.sw1, self.user, **kwargs)
-        return session, enqueue
-
-    def run_round(self, session):
-        from ..engine.onboarding import run_round
+    def collect(self, extra_source_ids=()):
+        from ..engine.collect_now import run_collection
 
         with mock.patch("netmiko.ConnectHandler", return_value=FakeConnection(os10_outputs())), \
                 mock.patch("netbox_drift.alerts.dispatch.schedule_immediate"):
-            return run_round(session)
+            return run_collection(self.sw1, extra_source_ids)
 
-    def test_start_queues_one_round_and_holds_alerts(self):
-        session, enqueue = self.start()
-        enqueue.assert_called_once()
-        self.assertEqual(enqueue.call_args.kwargs["queue_name"], "netbox_drift.collect")
-        self.assertEqual((session.status, session.job_id), ("queued", 42))
-        self.assertTrue(session.holds_alerts)
-        again, enqueue = self.start()  # still queued: the same session, no second job
-        self.assertEqual(again.pk, session.pk)
-        enqueue.assert_not_called()
+    def test_collects_from_each_covering_source(self):
+        from ..models import Snapshot
 
-    def test_round_collects_and_waits_for_review(self):
-        session, _ = self.start()
-        self.run_round(session)
-        session.refresh_from_db()
-        self.assertEqual(session.status, "review", session.error)
-        self.assertEqual(session.round, 1)
-        self.assertEqual([r["name"] for r in session.results if r["ok"]], ["switches"])
-        snapshot = session.snapshots.get()
-        self.assertEqual((snapshot.purpose, snapshot.status), ("onboarding", "completed"))
-        self.assertTrue(session.open_deviations().exists())
-        self.assertEqual(session.history[0]["fixes"], len([d for d in session.open_deviations() if d.can_apply]))
+        data = self.collect()
+        self.assertNotIn("error", data)
+        self.assertEqual([r["name"] for r in data["results"] if r["ok"]], ["switches"])
+        snapshot = Snapshot.objects.get(pk=data["results"][0]["snapshot"])
+        self.assertEqual((snapshot.purpose, snapshot.status, snapshot.complete), ("onboarding", "completed", False))
+        self.assertEqual(snapshot.get_purpose_display(), "One object")
+        self.assertEqual(data["fixes"], len([d for d in Deviation.objects.filter(device=self.sw1, status="open")
+                                             if d.can_apply]))
 
-    def test_no_covering_source_fails_with_reasons(self):
+    def test_no_covering_source_says_why(self):
         self.source.targets_filter = {"name": [self.fx.sw2.name]}
         self.source.save()
-        session, _ = self.start()
-        self.run_round(session)
-        session.refresh_from_db()
-        self.assertEqual(session.status, "failed")
-        self.assertIn("targets filter", session.error)
-        self.assertTrue(session.is_active)  # can be retried
+        data = self.collect()
+        self.assertIn("targets filter", data["error"])
+        self.assertEqual(data["results"], [])
 
     def test_chosen_source_is_used_outside_its_targets(self):
         self.source.targets_filter = {"name": [self.fx.sw2.name]}
         self.source.save()
-        session, _ = self.start(extra_sources=[self.source])
-        self.run_round(session)
-        session.refresh_from_db()
-        self.assertEqual(session.status, "review", session.error)
-
-    def test_nothing_to_fix_finishes(self):
-        from ..engine import onboarding
-
-        session, _ = self.start()
-        with mock.patch.object(onboarding, "applicable", return_value=[]):
-            self.run_round(session)
-        session.refresh_from_db()
-        self.assertEqual(session.status, "done")
-        self.assertIsNotNone(session.finished)
-        self.assertFalse(session.holds_alerts)
-
-    def test_live_apply_starts_the_next_round_branch_apply_waits(self):
-        from types import SimpleNamespace
-
-        from ..engine import onboarding
-
-        session, _ = self.start()
-        self.run_round(session)
-        session.refresh_from_db()
-        branch_run = SimpleNamespace(status="completed", dry_run=False, target="branch")
-        self.assertIsNone(onboarding.after_apply(session, branch_run))
-        dry = SimpleNamespace(status="dry_run", dry_run=True, target="live")
-        self.assertIsNone(onboarding.after_apply(session, dry))
-        live = SimpleNamespace(status="completed", dry_run=False, target="live")
-        with mock.patch("netbox_drift.jobs.OnboardJob.enqueue", return_value=SimpleNamespace(pk=43)) as enqueue:
-            onboarding.after_apply(session, live)
-        enqueue.assert_called_once()
-        self.assertEqual(session.status, "queued")
-
-
-@drift_settings()
-class OnboardingViewTests(TestCase):
-    @classmethod
-    def setUpTestData(cls):
-        cls.fx = Fixtures()
-
-    def setUp(self):
-        super().setUp()
-        self.user.is_superuser = True
-        self.user.save()
-        self.client.force_login(self.user)
-        self.source = make_source()
-
-        def mutate(observations):
-            observations.append({"type": "interface", "parent": "d0", "key": {"name": "ethernet1/1/9"},
-                                 "data": {"enabled": True, "mtu": 1500}})
-            observations.append({"type": "device", "ref": "rogue", "key": {"serial": "ZZZ999"},
-                                 "data": {"hostname": "rogue-sw", "model": self.fx.device_type.model}})
-
-        ingest_and_process(self.source, device_envelope(self.fx, key="v1", mutate=mutate))
-        self.new_if = Deviation.objects.get(check_definition__slug="interface-undocumented")
-        self.rogue = Deviation.objects.get(check_definition__slug="device-undocumented")
-
-    def session(self, **kwargs):
-        from django.utils import timezone
-
-        from ..models import Onboarding
-
-        defaults = {"status": "review", "round": 1, "hold_until": timezone.now() + timezone.timedelta(hours=1),
-                    "history": [{"round": 1, "at": timezone.now().isoformat(), "status": "review", "fixes": 1,
-                                 "sources": ["Test feed"]}],
-                    "results": [{"source": self.source.pk, "name": "Test feed", "snapshot": None, "ok": True,
-                                 "error": "", "observations": 3}]}
-        return Onboarding.objects.create(device=self.fx.sw1, **{**defaults, **kwargs})
-
-    def enqueue(self, pk=7):
-        from types import SimpleNamespace
-
-        return mock.patch("netbox_drift.jobs.OnboardJob.enqueue", return_value=SimpleNamespace(pk=pk))
-
-    def test_session_page(self):
-        import re
-
-        session = self.session()
-        html = self.client.get(session.get_absolute_url()).content.decode()
-        self.assertIn("Review and apply", html)
-        self.assertIn(f'name="pk" value="{self.new_if.pk}"', html)
-        self.assertIn("Interfaces", html)  # grouped by area
-        boxes = re.findall(r'<input[^>]*type="checkbox"[^>]*>', html)
-        self.assertTrue(boxes)
-        self.assertEqual([b for b in boxes if "form-control" in b], [])
-
-    def test_device_page_button(self):
-        from ..models import Onboarding
-
-        def start_url(device):
-            return reverse("plugins:netbox_drift:onboarding_start", kwargs={"kind": "device", "pk": device.pk})
-
-        new = Device.objects.create(name="new-sw", site=self.fx.site, device_type=self.fx.device_type,
-                                    role=self.fx.role)
-        self.assertIn(start_url(new), self.client.get(new.get_absolute_url()).content.decode())
-        # sw1 is matched by the source's full run: scheduled runs collect it, so no button.
-        sw1_page = self.client.get(self.fx.sw1.get_absolute_url()).content.decode()
-        self.assertNotIn(start_url(self.fx.sw1), sw1_page)
-        session = self.session()  # an active session: its status link, whatever else
-        self.assertIn(session.get_absolute_url(), self.client.get(self.fx.sw1.get_absolute_url()).content.decode())
-        closed = Onboarding.objects.create(device=new, status="closed")
-        self.assertIn(start_url(new), self.client.get(new.get_absolute_url()).content.decode())  # closed early
-        closed.status = "done"
-        closed.save()
-        self.assertNotIn(start_url(new), self.client.get(new.get_absolute_url()).content.decode())
-
-    def test_start(self):
-        from ..models import Onboarding
-
-        with self.enqueue() as enqueue:
-            response = self.client.post(reverse("plugins:netbox_drift:onboarding_start",
-                                                kwargs={"kind": "device", "pk": self.fx.sw1.pk}))
-        session = Onboarding.objects.get(device=self.fx.sw1)
-        self.assertRedirects(response, session.get_absolute_url(), fetch_redirect_response=False)
-        enqueue.assert_called_once()
-
-    def test_apply_goes_to_review_and_back(self):
-        session = self.session()
-        response = self.client.post(reverse("plugins:netbox_drift:onboarding_apply", args=[session.pk]),
-                                    {"pk": [self.new_if.pk]})
-        self.assertEqual(response.status_code, 302)
-        self.assertIn(f"onboarding={session.pk}", response.url)
-        self.assertIn(f"pk={self.new_if.pk}", response.url)
-
-        with self.enqueue(9) as enqueue:
-            response = self.client.post(reverse("plugins:netbox_drift:deviation_review"), {
-                "pk": [self.new_if.pk], "_apply": "1", "target": "live", "onboarding": session.pk,
-                "return_url": session.get_absolute_url()})
-        self.assertRedirects(response, session.get_absolute_url(), fetch_redirect_response=False)
-        self.assertTrue(Interface.objects.filter(device=self.fx.sw1, name="ethernet1/1/9").exists())
-        enqueue.assert_called_once()  # a live apply collects again
-        session.refresh_from_db()
-        self.assertEqual(session.status, "queued")
-
-    def test_background_apply_returns_to_the_session(self):
-        session = self.session()
-        with mock.patch("netbox_drift.remediation.apply.should_background", return_value=True), \
-                mock.patch("netbox_drift.jobs.RemediationJob.enqueue", return_value=SimpleNamespace(pk=31)) as job:
-            response = self.client.post(reverse("plugins:netbox_drift:deviation_review"), {
-                "pk": [self.new_if.pk], "_apply": "1", "target": "live", "onboarding": session.pk,
-                "return_url": session.get_absolute_url()})
-        self.assertRedirects(response, session.get_absolute_url(), fetch_redirect_response=False)
-        self.assertEqual(job.call_args.kwargs["onboarding_id"], session.pk)
-        page = self.client.get(session.get_absolute_url()).content.decode()
-        self.assertIn("Applying fixes in", page)  # waits for the run, then the next round
-
-    def test_onboard_a_discovered_device(self):
-        from ..models import Onboarding
-
-        prefix = f"{self.rogue.pk}__"
-        with self.enqueue() as enqueue:
-            response = self.client.post(reverse("plugins:netbox_drift:deviation_review"), {
-                "pk": [self.rogue.pk], "_apply": "1", "target": "live", "onboard": "1",
-                prefix + "device_type": self.fx.device_type.pk, prefix + "site": self.fx.site.pk,
-                prefix + "role": self.fx.role.pk})
-        created = Device.objects.get(name="rogue-sw")
-        session = Onboarding.objects.get(device=created)
-        self.assertRedirects(response, session.get_absolute_url(), fetch_redirect_response=False)
-        enqueue.assert_called_once()
-
-
-@drift_settings()
-class OnboardingAPITests(TestCase):
-    @classmethod
-    def setUpTestData(cls):
-        cls.fx = Fixtures()
-
-    def setUp(self):
-        from rest_framework.test import APIClient
-
-        super().setUp()
-        self.user.is_superuser = True
-        self.user.save()
-        self.api = APIClient()
-        self.api.force_authenticate(self.user)
-
-    def url(self, name, *args):
-        return reverse(f"plugins-api:netbox_drift-api:onboarding-{name}", args=args)
-
-    def test_start_collect_close(self):
-        from types import SimpleNamespace
-
-        from ..models import Onboarding
-
-        with mock.patch("netbox_drift.jobs.OnboardJob.enqueue", return_value=SimpleNamespace(pk=11)) as enqueue:
-            response = self.api.post(self.url("start"), {"device": self.fx.sw1.pk}, format="json")
-        self.assertEqual(response.status_code, 202, response.content)
-        self.assertEqual(response.json()["device"]["id"], self.fx.sw1.pk)
-        self.assertEqual(response.json()["status"], "queued")
-        enqueue.assert_called_once()
-        session = Onboarding.objects.get(device=self.fx.sw1)
-
-        self.assertEqual(self.api.post(self.url("collect", session.pk)).status_code, 400)  # still queued
-        Onboarding.objects.filter(pk=session.pk).update(status="review")
-        with mock.patch("netbox_drift.jobs.OnboardJob.enqueue", return_value=SimpleNamespace(pk=12)):
-            self.assertEqual(self.api.post(self.url("collect", session.pk)).status_code, 202)
-        Onboarding.objects.filter(pk=session.pk).update(status="review")
-        response = self.api.post(self.url("close", session.pk))
-        self.assertEqual(response.json()["status"], "closed")
-        self.assertFalse(response.json()["holds_alerts"])
-
-        listed = self.api.get(self.url("list") + f"?device_id={self.fx.sw1.pk}")
-        self.assertEqual(listed.json()["count"], 1)
-        self.assertEqual(self.api.post(self.url("start"), {}, format="json").status_code, 400)
-
-    def test_graphql(self):
-        import json
-
-        from ..models import Onboarding
-
-        Onboarding.objects.create(device=self.fx.sw1, status="review", round=1)
-        self.client.force_login(self.user)
-        query = '{ drift_onboarding_list { id status round device { name } } }'
-        data = self.client.post("/graphql/", data=json.dumps({"query": query}),
-                                content_type="application/json").json()
-        self.assertNotIn("errors", data, data)
-        self.assertEqual(data["data"]["drift_onboarding_list"][0]["device"]["name"], self.fx.sw1.name)
+        data = self.collect(extra_source_ids=[self.source.pk])
+        self.assertNotIn("error", data)
+        self.assertTrue(data["results"][0]["ok"])

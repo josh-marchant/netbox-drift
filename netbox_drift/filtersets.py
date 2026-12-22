@@ -12,14 +12,14 @@ from virtualization.models import VirtualMachine
 
 from .choices import (
     AlertModeChoices, CredentialTypeChoices, DataSourceTypeChoices, DeviationKindChoices, DeviationStatusChoices,
-    NotificationStatusChoices, ObservationTypeChoices, OnboardingStatusChoices, RemediationStatusChoices,
+    NotificationStatusChoices, ObservationTypeChoices, RemediationStatusChoices,
     RemediationTargetChoices,
     RelationFieldChoices, RelationMatchChoices, SecretBackendChoices, SeverityChoices, SnapshotStatusChoices,
     SSHSessionPurposeChoices, SSHSessionStatusChoices, SystemAlertCategoryChoices,
 )
 from .models import (
     AlertRecipient, AlertRule, CheckDefinition, ComplianceRule, Credential, CredentialAssignment, DataSource,
-    Deviation, DeviationEvent, DnsDomainRule, NotificationLog, ObjectIdentity, Observation, Onboarding,
+    Deviation, DeviationEvent, DnsDomainRule, NotificationLog, ObjectIdentity, Observation,
     RelationRule, RemediationRun,
     SiteMapping, Snapshot, SSHSession, Suppression, SystemAlertIssue,
 )
@@ -412,25 +412,3 @@ class RemediationRunFilterSet(NetBoxModelFilterSet):
 
     def search(self, queryset, name, value):
         return queryset.filter(Q(branch_name__icontains=value) | Q(error__icontains=value))
-
-
-class OnboardingFilterSet(NetBoxModelFilterSet):
-    status = django_filters.MultipleChoiceFilter(choices=OnboardingStatusChoices)
-    active = django_filters.BooleanFilter(method="filter_active", label="Active")
-    device_id = django_filters.ModelMultipleChoiceFilter(queryset=Device.objects.all())
-    virtual_machine_id = django_filters.ModelMultipleChoiceFilter(queryset=VirtualMachine.objects.all())
-
-    class Meta:
-        model = Onboarding
-        fields = ("id", "status", "round")
-
-    def filter_active(self, queryset, name, value):
-        if value is None:
-            return queryset
-        active = Q(status__in=OnboardingStatusChoices.ACTIVE)
-        return queryset.filter(active) if value else queryset.exclude(active)
-
-    def search(self, queryset, name, value):
-        if not value.strip():
-            return queryset
-        return queryset.filter(Q(device__name__icontains=value) | Q(virtual_machine__name__icontains=value))
