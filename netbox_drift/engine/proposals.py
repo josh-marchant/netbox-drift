@@ -11,6 +11,11 @@ Proposed change format, stored as JSON on each deviation.
      "required_inputs": [{"name": "site", "model": "dcim.site", "label": "Site", "default": 3}],
      "choices": {"status": ["offline", "decommissioning"]},
      "summary": "Set MTU 1500 → 9000"}
+
+An object another fix creates (a new device's interface, an IP on a new interface) is referred to before it exists as
+{"pending": {"model": ..., "filter": {...}, "name": "sw1 ethernet1/1/5"}}, wherever a primary key would go (a GFK
+holds it beside "type"; a cable end beside "model"). The run looks it up by that filter just before applying the fix,
+after the fix that creates it (remediation/apply.resolve_pending). Filter values may be pending themselves.
 """
 import hashlib
 import json
@@ -19,8 +24,61 @@ from django.apps import apps
 
 
 def model_label(obj_or_model):
+    if isinstance(obj_or_model, Pending):
+        return obj_or_model.model
     meta = obj_or_model._meta
     return f"{meta.app_label}.{meta.model_name}"
+
+
+class Pending:
+    """
+    A NetBox object that a fix found in the same snapshot creates: stands in for it while its children are checked,
+    so their fixes can be applied in the same run. `filter` finds it once created (the creating fix's unique filter);
+    `fingerprint` is the creating detection's, so the child's deviation depends on it.
+    """
+
+    pk = None
+    label = None
+
+    def __init__(self, model, filter, name, fingerprint="", device=None, **attrs):
+        self.model, self.filter, self.name, self.fingerprint = model, dict(filter), str(name), fingerprint
+        self.device = device  # an interface's device (a NetBox device, or a Pending one)
+        for key, value in attrs.items():
+            setattr(self, key, value)
+
+    def __str__(self):
+        return self.name
+
+    def __repr__(self):
+        return f"<Pending {self.model} {self.name}>"
+
+    @property
+    def described(self):
+        return f"{self.device} {self.name}" if self.device is not None else self.name
+
+    def ref(self):
+        return {"pending": {"model": self.model, "filter": {k: ref(v) for k, v in self.filter.items()},
+                            "name": self.described}}
+
+
+def ref(value):
+    """A primary key for a NetBox object, a pending reference for one a fix in the run creates."""
+    if isinstance(value, Pending):
+        return value.ref()
+    return getattr(value, "pk", value)
+
+
+def is_pending_ref(value):
+    return isinstance(value, dict) and "pending" in value
+
+
+def has_pending(value):
+    """Whether a proposal (or any part of one) refers to an object that doesn't exist yet."""
+    if isinstance(value, dict):
+        return "pending" in value or any(has_pending(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(has_pending(v) for v in value)
+    return False
 
 
 def get_model(label):
@@ -158,12 +216,18 @@ def remember_type(module_type, keys, summary):
             "summary": summary}
 
 
+def _end(obj):
+    if isinstance(obj, Pending):
+        return {"model": obj.model, "pk": None, **obj.ref()}
+    return {"model": model_label(obj), "pk": obj.pk}
+
+
 def connect(a, b, summary, fields=None, required_inputs=None):
     proposal = {
         "action": "connect",
         "model": "dcim.cable",
-        "a": {"model": model_label(a), "pk": a.pk},
-        "b": {"model": model_label(b), "pk": b.pk},
+        "a": _end(a),
+        "b": _end(b),
         "summary": summary,
     }
     if fields:
@@ -189,6 +253,8 @@ def identify_port(device, alias, mac, port, duplicate, summary, required_inputs=
 
 
 def gfk(obj):
+    if isinstance(obj, Pending):
+        return {"type": obj.model, "id": None, **obj.ref()}
     return {"type": model_label(obj), "id": obj.pk} if obj is not None else None
 
 

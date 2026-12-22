@@ -21,7 +21,8 @@ from ..choices import DeviationEventChoices as E
 from ..choices import DeviationStatusChoices as S
 from ..choices import RemediationStatusChoices, RemediationTargetChoices
 from ..constants import plugin_setting
-from ..engine.proposals import ASSIGN_INPUTS, field_state, get_model, model_label, rebase
+from ..engine.proposals import (ASSIGN_INPUTS, field_state, get_model, has_pending, is_pending_ref, model_label,
+                                rebase)
 from ..models import Deviation, RemediationRun
 from ..secrets.masking import sanitise
 
@@ -38,14 +39,56 @@ class ApplyError(Exception):
 def apply_order(deviation):
     """
     Parents before children, as snapshots are processed (ObservationTypeChoices.ORDER): a module is installed before
-    its ports are created, a device before its interfaces, an interface before the IPs assigned to it. Detection
-    order (pk) breaks ties.
+    its ports are created, a device before its interfaces, an interface before the IPs assigned to it. Among fixes of
+    one kind, those referring to objects other fixes create come later, the more levels the later (a LAG member after
+    its new LAG). Detection order (pk) breaks ties.
     """
     from ..choices import ObservationTypeChoices
 
     order = ObservationTypeChoices.ORDER
     rank = order.index(deviation.object_type) if deviation.object_type in order else len(order)
-    return rank, deviation.pk
+    return rank, pending_depth(deviation.proposed_change), deviation.pk
+
+
+def pending_depth(value):
+    """How deeply pending references nest in a proposal: 0 when it only refers to existing objects."""
+    if isinstance(value, dict):
+        inner = max((pending_depth(v) for v in value.values()), default=0)
+        return inner + 1 if "pending" in value and isinstance(value.get("pending"), dict) and \
+            set(value) <= {"pending", "type", "id", "model", "pk"} else inner
+    if isinstance(value, (list, tuple)):
+        return max((pending_depth(v) for v in value), default=0)
+    return 0
+
+
+def _lookup_pending(spec):
+    filters = resolve_pending(spec.get("filter") or {})
+    matches = list(get_model(spec["model"]).objects.filter(**filters)[:2])
+    if len(matches) != 1:
+        raise ApplyError(f"{spec.get('name') or 'An object this fix needs'} isn't in NetBox: the fix that creates it "
+                         f"failed or isn't in this run. Include it, or apply it first.")
+    return matches[0]
+
+
+def resolve_pending(value):
+    """
+    Replace pending references (engine/proposals.Pending) with the objects created earlier in this run: a plain
+    reference becomes a primary key, a GFK gets its "id", a cable end its "pk". Raises ApplyError when one isn't there.
+    """
+    if isinstance(value, dict):
+        spec = value.get("pending")
+        if isinstance(spec, dict) and "model" in spec:
+            obj = _lookup_pending(spec)
+            rest = {k: v for k, v in value.items() if k != "pending"}
+            if not rest:
+                return obj.pk
+            if "type" in rest:
+                return {**rest, "id": obj.pk}
+            return {**rest, "pk": obj.pk}
+        return {k: resolve_pending(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [resolve_pending(v) for v in value]
+    return value
 
 
 class _DryRunRollback(Exception):
@@ -159,10 +202,14 @@ def _precheck(proposal):
     if action == "create" and proposal.get("unique"):
         unique = proposal["unique"]
         filters = dict(unique.get("filter") or {})
-        if None not in filters.values() and get_model(unique["model"]).objects.filter(**filters).exists():
+        # A filter naming an object another fix creates can't match anything yet.
+        if None not in filters.values() and not has_pending(filters) and \
+                get_model(unique["model"]).objects.filter(**filters).exists():
             raise ApplyError("A matching object already exists in NetBox.", stale=True)
     if action == "connect":
         for side in ("a", "b"):
+            if is_pending_ref(proposal[side]):
+                continue  # created earlier in the run
             end = get_model(proposal[side]["model"]).objects.filter(pk=proposal[side]["pk"]).first()
             if end is None:
                 raise ApplyError("A cable endpoint no longer exists.", stale=True)
@@ -387,6 +434,55 @@ def apply_proposal(proposal, user, inputs=None):
                 "pk": module_type.pk, "after": {"remembered": ", ".join(proposal.get("keys") or [])}}
 
     raise ApplyError(f"Unsupported action {action!r}.")
+
+
+FILL_POST = ("create_mac", "primary_of")
+
+
+def _fill_created(proposal, user, inputs):
+    """
+    A create whose object an earlier fix in the same run already made (a port from the new device's or module's type,
+    an address the new management interface was given): set what that object left blank, never overwrite what it has.
+    Returns a result dict, or None when there's nothing to add.
+    """
+    unique = proposal.get("unique") or {}
+    if (unique.get("model") or proposal.get("model")) != proposal.get("model"):
+        return None
+    model = get_model(proposal["model"])
+    obj = model.objects.filter(**(unique.get("filter") or {})).first()
+    if obj is None:
+        return None
+    fields, _ = _merge_inputs(proposal, inputs)
+    blank = {}
+    for name, value in fields.items():
+        try:
+            field = obj._meta.get_field(name)
+        except Exception:
+            continue
+        if isinstance(field, GenericForeignKey) or field.many_to_many or value in (None, "", "new"):
+            continue
+        current = getattr(obj, field.attname if field.is_relation else name)
+        if current in (None, ""):
+            blank[name] = value
+    m2m = {name: values for name, values in (proposal.get("m2m") or {}).items()
+           if values and not getattr(obj, name).exists()}
+    post = {k: v for k, v in (proposal.get("post") or {}).items() if k in FILL_POST}
+    if post.get("create_mac") and getattr(obj, "primary_mac_address_id", None):
+        post.pop("create_mac")
+    if not (blank or m2m or post):
+        return None
+    _check_perm(user, model, "change", obj)
+    if hasattr(obj, "snapshot"):
+        obj.snapshot()
+    _assign(obj, blank)
+    obj.full_clean()
+    obj.save()
+    for name, values in m2m.items():
+        getattr(obj, name).set(values)
+    _run_post(obj, post, user)
+    return {"action": "update", "object": str(obj), "model": model_label(obj), "pk": obj.pk,
+            "after": _diff(obj, list(blank) + list(m2m)),
+            "note": "Created earlier in this run: filled in what it left blank."}
 
 
 def _place_module(proposal, fields, user):
@@ -890,7 +986,8 @@ def _plan(deviations, run_inputs, results, stale):
             continue
         if proposal.get("action") in ("update", "status") and proposal.get("model") and proposal.get("pk"):
             key = (proposal["model"], proposal["pk"])
-        elif proposal.get("action") == "connect" and proposal.get("a") and proposal.get("b"):
+        elif proposal.get("action") == "connect" and proposal.get("a") and proposal.get("b") and \
+                not has_pending([proposal["a"], proposal["b"]]):
             # The same link reported from both ends: one cable.
             key = ("connect",) + tuple(sorted([(proposal["a"]["model"], proposal["a"]["pk"]),
                                                (proposal["b"]["model"], proposal["b"]["pk"])]))
@@ -955,13 +1052,17 @@ def execute_run(run, request=None, logger=None):
                     with transaction.atomic(using=using):
                         for group, proposal, inputs in _plan(deviations, run.inputs or {}, results, stale):
                             try:
+                                # Objects other fixes in this run created (a new device's interfaces, ...).
+                                proposal = resolve_pending(proposal)
                                 result = apply_proposal(proposal, run.user, inputs)
                             except ApplyError as exc:
                                 if exc.exists and proposal.get("action") == "create":
                                     # It wasn't there when the run was checked (_plan), so an earlier fix in this
-                                    # run created it, e.g. a module install creating its ports.
+                                    # run created it, e.g. a module install or a device type creating its ports:
+                                    # fill in what that left blank (MAC, VLANs, description, ...).
+                                    filled = _fill_created(proposal, run.user, inputs)
                                     for deviation in group:
-                                        results[str(deviation.pk)] = {
+                                        results[str(deviation.pk)] = {"ok": True, **filled} if filled else {
                                             "ok": True, "action": "none", "object": proposal.get("summary", ""),
                                             "note": "Created earlier in this run: nothing to write."}
                                     continue

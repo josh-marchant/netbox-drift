@@ -254,6 +254,10 @@ class Deviation(NetBoxModel):
     suppression = models.ForeignKey("netbox_drift.Suppression", null=True, blank=True, on_delete=models.SET_NULL,
                                     related_name="deviations")
     dismissed_hash = models.CharField(max_length=64, blank=True, editable=False)
+    # The fix that creates the object this one's fix builds on (a new device for its interfaces, a new interface for
+    # its IPs): applied together, parent first.
+    depends_on = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="dependents",
+                                   editable=False)
     branch_name = models.CharField(max_length=100, blank=True)
     branch_id = models.PositiveBigIntegerField(null=True, blank=True)
     fingerprint = models.CharField(max_length=64, unique=True)
