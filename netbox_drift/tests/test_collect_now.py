@@ -4,7 +4,6 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 
-from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
 
 from core.models import Job
@@ -16,9 +15,8 @@ from .utils import Fixtures, device_envelope, drift_settings, find, ingest_and_p
 
 
 def fake_enqueue(**kwargs):
-    instance = kwargs["instance"]
-    return Job.objects.create(name="Drift: collect one object", object_type=ContentType.objects.get_for_model(instance),
-                              object_id=instance.pk, status="pending", job_id=uuid.uuid4())
+    assert "instance" not in kwargs  # NetBox refuses jobs on devices and VMs: collect() links the job itself
+    return Job.objects.create(name="Drift: collect one object", status="pending", job_id=uuid.uuid4())
 
 
 @drift_settings()
@@ -40,6 +38,15 @@ class CollectNowTests(TestCase):
         self.assertEqual(first.pk, again.pk)
         enqueue.assert_called_once()
         self.assertEqual(collect_now.running_job(self.fx.sw1).pk, first.pk)
+
+    def test_queues_a_real_job_linked_to_the_device(self):
+        # NetBox's Job.enqueue refuses a device as the job's object; collect() must still link it.
+        with mock.patch("django_rq.get_queue"):
+            job = collect_now.collect(self.fx.sw1, self.user)
+        job.refresh_from_db()
+        self.assertEqual((job.object_type.model, job.object_id), ("device", self.fx.sw1.pk))
+        self.assertEqual(job.name, "Drift: collect one object")
+        self.assertEqual(collect_now.running_job(self.fx.sw1).pk, job.pk)
 
     def test_only_devices_and_vms(self):
         with self.assertRaises(collect_now.CollectError):

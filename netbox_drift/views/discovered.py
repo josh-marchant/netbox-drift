@@ -2,6 +2,7 @@
 Discovered: what Drift's sources found that isn't in NetBox, with Add to NetBox (the create fix and every fix that
 builds on it, reviewed and applied together), and Add by address for a device no source lists.
 """
+import logging
 from urllib.parse import urlencode
 
 from django.contrib import messages
@@ -12,6 +13,7 @@ from django.views import View
 
 from utilities.views import ConditionalLoginRequiredMixin
 
+logger = logging.getLogger("netbox_drift")
 PROBE_TIMEOUT = 5 * 60  # seconds: one login, facts and interfaces
 
 
@@ -190,8 +192,14 @@ class AddByAddressProbeView(ConditionalLoginRequiredMixin, View):
             for message in exc.messages:
                 form.add_error(None, message)
             return render(request, self.template_name, context)
-        collect(device, request.user, extra_sources=[source])
         request.session.pop("drift_by_address_name", None)
+        try:
+            collect(device, request.user, extra_sources=[source])
+        except Exception as exc:  # the device exists: say so, and let Collect now on its page try again
+            logger.exception("Couldn't queue the collection of %s", device)
+            messages.warning(request, f"Created {device}, but couldn't start collecting it ({exc}). Use Collect "
+                                      f"now on this page.")
+            return redirect(device.get_absolute_url())
         messages.success(request, f"Created {device}. Collecting it now: its fixes are listed on this page when "
                                   f"it's done.")
         return redirect(device.get_absolute_url())

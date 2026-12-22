@@ -70,12 +70,22 @@ def collect(obj, user=None, extra_sources=(), after_run=None):
     job = running_job(obj)
     if job is not None:
         return job
+    from django.db import transaction
+
+    from core.models import ObjectType
+
     extra = sorted({*(s.pk for s in extra_sources), *_extra_source_ids(obj)})
-    job = CollectObjectJob.enqueue(instance=obj, user=user, queue_name=COLLECT_QUEUE, job_timeout=TIMEOUT,
-                                   object_type=obj._meta.label_lower, object_id=obj.pk, extra_source_ids=extra,
-                                   after_run=after_run)
-    job.data = {"extra_source_ids": extra, "after_run": after_run}  # what the card says while it waits
-    job.save(update_fields=["data"])
+    # NetBox refuses a job whose object is a device or VM (they have no jobs feature), so the job is queued without
+    # one and linked to the object here, for running_job() and the card. Job.enqueue hands the job to the queue on
+    # commit: inside this block, the queued copy carries the link and data, and the worker's saves keep them.
+    with transaction.atomic():
+        job = CollectObjectJob.enqueue(user=user, queue_name=COLLECT_QUEUE, job_timeout=TIMEOUT,
+                                       object_type=obj._meta.label_lower, object_id=obj.pk, extra_source_ids=extra,
+                                       after_run=after_run)
+        job.object_type = ObjectType.objects.get_for_model(obj)
+        job.object_id = obj.pk
+        job.data = {"extra_source_ids": extra, "after_run": after_run}  # what the card says while it waits
+        job.save(update_fields=["object_type", "object_id", "data"])
     return job
 
 
