@@ -62,7 +62,12 @@ on one row fixes the same problem on every device in one step.
    inventory items, interfaces, then IPs, VLANs, cables and the rest (detection order breaks ties). So a module is
    installed before the ports it brings are created, and an interface exists before an IP is assigned to it. A
    "create" fix whose object an earlier fix in the same run already made (a module install creating its ports) is
-   closed as **Applied** without a write, rather than failing the run.
+   closed as **Applied** without a write, rather than failing the run; if it carries more (VLANs, a MAC, an IP),
+   that is filled in on the object the earlier fix made.
+   A fix can depend on another fix that creates the object it needs (an IP on an interface that isn't in NetBox
+   yet). It refers to that object by name, which is looked up when it's applied, after its parent: dependency depth
+   comes before the order above, so a LAG is created before its members. If the parent's fix failed or isn't in the
+   run, the dependent fails with the reason. See [dependent fixes](adding-devices.md#dependent-fixes).
 7. Changes are made under the user's request context, so they appear in NetBox's change log attributed to that user;
    the run links to the change log by request ID.
 8. The deviation moves to **Applied**; the next snapshot confirms it as Resolved or reopens it. Other open fixes

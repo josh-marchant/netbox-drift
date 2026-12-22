@@ -70,7 +70,8 @@ error), what it answers for and its recent snapshots. Tabs add per-type settings
   reached is listed as a **failed target** and is never reported as missing. Repeated failures can email you: see
   [System alerts](alerting.md#system-alerts-credential-reminders-and-data-source-errors).
 
-To collect one new device or VM now, without a full run, use [Onboarding](onboarding.md).
+To collect one device or VM now, without a full run, press **Collect now** on its page (see
+[Adding a new device or VM](adding-devices.md)).
 
 ## What a source answers for
 

@@ -42,6 +42,11 @@ behind a **Filters (n)** button. **Open** means open, acknowledged and
 stale; applied, resolved, dismissed and suppressed deviations drop off. An explicit status filter in the Filters tab
 replaces it. Following an issue or device leaves a removable *Showing: ...* chip.
 
+**Dependent fixes** (an IP, VLAN or cable on an object another fix creates, found when a new device is collected)
+are hidden by default: the row they build on shows "+N dependent", which lists them, and the dependent-fixes
+select shows them with the rest or on their own. Reviewing a fix brings its dependents with it. See
+[Adding a new device or VM](adding-devices.md#dependent-fixes).
+
 ## A deviation's page
 
 A deviation's page leads with the problem itself (its first sentence when long), then what's wrong (network vs NetBox, sources that disagree, about

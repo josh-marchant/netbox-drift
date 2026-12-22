@@ -314,7 +314,7 @@ The **Drift** sidebar menu has five groups:
 
 | Group | Links |
 |---|---|
-| Drift | Overview, Deviations, Onboarding, Remediation Runs |
+| Drift | Overview, Deviations, Discovered, Remediation Runs |
 | Collection | Data Sources, Snapshots, Credentials, SSH Session Log |
 | Rules | Checks, Compliance Rules, Suppressions |
 | Alerting | Alert Rules, Notification Log, System Alert Issues, Email Settings |
@@ -328,8 +328,9 @@ with the most open deviations.
 Elsewhere in NetBox:
 
 * Devices, VMs, interfaces, IP addresses, VLANs and sites get a **Drift** tab listing their deviations, with a count.
-* Device pages show which **Drift credentials** the device is collected with, and have **Assign credential** and
-  **Onboard** buttons.
+* Device and VM pages have a **Drift** card: which sources collect the object, its open fixes, **Collect now** and
+  **Review and apply** (see [Adding a new device or VM](adding-devices.md)).
+* Device pages show which **Drift credentials** the device is collected with, with an **Assign credential** button.
 * Devices, VMs and clusters show their **Drift identity** when a fix created them.
 * Four **dashboard widgets**: open deviations, newest deviations, source health and a 30-day trend. Add them with
   **Add widget** on the NetBox home page.
@@ -350,7 +351,8 @@ constraints. Menu items appear only when the user can view the page behind them.
 | Manage data sources and tokens | `add`/`change` on *Data source* |
 | Run collectors, Test connection | `run` on *Data source* |
 | Manage credentials | `view`/`add`/`change` on *Credential* (separate from data sources) |
-| Start onboarding; collect again, close | `add`/`change` on *Onboarding* |
+| Collect now on a device or VM | `run` on *Data source* |
+| Add by address | `run` on *Data source*, `add` on *Credential assignment*, and NetBox's device, interface and IP permissions |
 | Alert rules; send tests | `add`/`change` on *Alert rule*; `test` on *Alert rule* |
 | Email settings; test email | `change` and `test` on *Email settings* |
 | Drift settings | `change` on *Drift settings* |

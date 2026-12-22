@@ -9,7 +9,7 @@ you about Drift itself: credentials due for rotation and data sources that keep 
 * [Rules](#rules)
 * [Immediate mode](#immediate-mode)
 * [Digest mode](#digest-mode)
-* [Onboarding hold](#onboarding-hold)
+* [Quiet period for new devices and VMs](#quiet-period-for-new-devices-and-vms)
 * [Delivery log and retries](#delivery-log-and-retries)
 * [System alerts](#system-alerts-credential-reminders-and-data-source-errors)
 * [Other channels: webhooks, Teams, Slack](#other-channels)
@@ -90,11 +90,13 @@ New rules default to **weekdays at 08:00** in NetBox's configured time zone. Eac
 
 Rules can skip sending when there is nothing new. **Send digest now** on a rule sends immediately.
 
-## Onboarding hold
+## Quiet period for new devices and VMs
 
-While a device or VM is being onboarded, its deviations aren't sent, either immediately or in digests, for
-**Onboarding alert hold** hours (Drift settings, default 24, 0 for no hold). The hold ends when the session finishes
-or is closed. Undocumented device/VM deviations still alert. See [onboarding.md](onboarding.md#alerts).
+A new device or VM's deviations aren't sent, either immediately or in digests, until **Quiet period for new devices
+and VMs** hours (Drift settings, default 24, 0 for none) after Drift first collects it, leaving time to review and
+apply its fixes. Undocumented device/VM deviations still alert. Dependent fixes (an IP on an interface that isn't in
+NetBox yet) never alert on their own: the fix they depend on does. See [Adding a new device or
+VM](adding-devices.md#quiet-period).
 
 ## Delivery log and retries
 

@@ -32,8 +32,8 @@ Supported from v1 and optional:
 4. Review and merge the branch in netbox-branching. Drift's deviations move from **Applied (pending merge)** to
    **Applied**, and the next snapshot resolves them.
 
-[Onboarding](onboarding.md) doesn't start another collection round after applying to a branch, because Drift compares
-against main: collect again once the branch is merged.
+**Check the result after applying** does nothing for a branch, because Drift compares against main: press **Collect
+now** on the device once the branch is merged (see [Adding a new device or VM](adding-devices.md)).
 
 ## Upgrading
 

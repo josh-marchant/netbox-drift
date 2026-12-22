@@ -6,7 +6,7 @@ Every model has standard NetBox endpoints under `/api/plugins/drift/` with filte
 fields: `data-sources`, `site-mappings`, `credentials`, `credential-assignments`, `snapshots` (read-only),
 `observations` (read-only), `checks`, `compliance-rules`, `deviations`, `deviation-events` (read-only),
 `suppressions`, `alert-rules`, `alert-recipients`, `notifications` (read-only), `remediation-runs` (read-only),
-`onboarding` (read-only), `email-settings`, `settings`.
+`email-settings`, `settings`.
 
 Credential secret fields (`password`, `enable_secret`, `private_key`, `key_passphrase`, `community`, `auth_key`,
 `priv_key`, `api_key`) are write-only; responses carry `secret_set` and `secret_fields_set` only.
@@ -24,9 +24,6 @@ Credential secret fields (`password`, `enable_secret`, `private_key`, `key_passp
 | `POST data-sources/{id}/rotate-token/` | | `change_datasource` (token returned once) |
 | `POST credentials/{id}/test-access/` | | `change_credential` |
 | `POST alert-rules/{id}/send-test/` | | `test_alertrule` |
-| `POST onboarding/start/` | `{"device": 12}` or `{"virtual_machine": 7}` | `add_onboarding` |
-| `POST onboarding/{id}/collect/` | | `change_onboarding` |
-| `POST onboarding/{id}/close/` | | `change_onboarding` |
 
 When netbox-branching is installed, `target` is required. Apply responses are the remediation run: 200 with
 `status: completed` or `dry_run`, 409 with `status: failed` and `error` (nothing written), or 202 when queued as a
@@ -78,7 +75,6 @@ Secret columns are not part of the schema.
 | `add_alertrule` / `change_alertrule`, `test_alertrule` | Manage alert rules, send tests |
 | `add_datasource` / `change_datasource` | Manage sources and tokens |
 | `run_datasource` | Run collectors and test connections |
-| `add_onboarding` / `change_onboarding` | Start onboarding a device or VM; collect again, close. Onboard by address also needs `run_datasource`, `add_credentialassignment`, change on the credential used, and NetBox's device, interface and IP add permissions (see [Onboarding](onboarding.md)) |
 | `view_credential` / `add_credential` / `change_credential` | Manage credentials (separate from data sources) |
 | `change_emailsettings`, `test_emailsettings` | Mail delivery settings and test sends |
 | `change_driftsettings` | NetBox-owned fields and role guesses |

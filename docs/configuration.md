@@ -38,6 +38,7 @@ Saved UI settings reach every NetBox and worker process within 30 seconds.
 | `hostname_regex` (UI) | `^(?P<name>[^.]+)` | Hostname normalisation for matching (the `name` group is used). |
 | `report_lower_speed` (UI) | `False` | Report a port that negotiated a lower speed than NetBox documents (with a fix that records it). Off: only higher speeds are reported and NetBox keeps the intended speed. |
 | `ignored_vm_name_patterns` (UI) | `["^\\[DECOM\\]"]` | Regular expressions, matched anywhere in the name and ignoring case. Undocumented VMs that vCenter reports powered off and whose name matches one aren't reported. Powered-on VMs, and VMs with an unknown power state, always are. `[]` reports every VM. |
+| `new_object_quiet_hours` (UI) | `24` | No alert emails about a device or VM until this many hours after Drift first collects it, while its fixes are reviewed and applied. `0` turns it off. Undocumented device/VM deviations still alert. |
 | `flap_threshold` (UI) / `flap_window_hours` | `3` / `24` | Reopens within the window that mark a deviation as flapping. |
 | `retention_days` (UI) | `30` | Snapshots and observations older than this are pruned daily (the latest per source is kept). |
 | `deviation_retention_days` (UI) | `90` | Resolved deviations, with their history, are deleted this many days after they were resolved. Open, acknowledged, applied, dismissed and suppressed deviations are kept. |
