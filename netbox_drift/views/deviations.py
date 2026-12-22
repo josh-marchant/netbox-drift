@@ -21,7 +21,7 @@ from .. import branching
 from .. import events as drift_events
 from ..choices import DeviationEventChoices as E
 from ..choices import DeviationStatusChoices as S
-from ..choices import RemediationStatusChoices, RemediationTargetChoices
+from ..choices import DeviationKindChoices, RemediationStatusChoices, RemediationTargetChoices
 from ..filtersets import DeviationFilterSet
 from ..forms import (
     AcknowledgeForm, ApplyForm, BulkActionForm, CommentForm, DeviationFilterForm, DismissForm, SuppressForm,
@@ -823,11 +823,14 @@ def after_apply_page(request, run):
 def with_related_fixes(pks, queryset):
     """
     The pks plus, transitively, the open fixes they build on (Deviation.depends_on) and the open fixes that build on
-    them.
+    them. Related deviations without a fix (a cable LLDP reports to a port NetBox lacks) aren't added: they'd only be
+    listed as "not included".
     """
     chosen = set(pks)
     frontier = set(chosen)
-    open_fixes = queryset.filter(status__in=(S.OPEN, S.ACKNOWLEDGED, S.STALE))
+    open_fixes = (queryset.filter(status__in=(S.OPEN, S.ACKNOWLEDGED, S.STALE), proposed_change__isnull=False,
+                                  informational=False)
+                  .exclude(kind=DeviationKindChoices.CONFIG))
     while frontier:
         found = set(open_fixes.filter(Q(depends_on__in=frontier) | Q(dependents__in=frontier))
                     .exclude(pk__in=chosen).values_list("pk", flat=True))

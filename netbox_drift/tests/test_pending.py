@@ -65,6 +65,48 @@ class PendingReferenceTests(TestCase):
             child.save()
         return [cable, ip, member, lag, device]
 
+    def test_shared_mac_goes_on_every_interface_that_reports_it(self):
+        # A switch's VLAN interfaces share one MAC. A new VLAN interface created with it earlier in the run doesn't
+        # stand in for the MAC fix on an existing one: both get the MAC.
+        from types import SimpleNamespace
+
+        from ..engine.checks import Evaluator
+
+        fx = self.fx
+        mac = "AA:BB:CC:00:00:81"
+        mgmt = Interface.objects.create(device=fx.sw1, name="vlan52", type="virtual")
+        new_vlan = fix("interface", p.create(
+            "dcim.interface", {"device": fx.sw1.pk, "name": "vlan1", "type": "virtual"}, "Create vlan1",
+            unique={"model": "dcim.interface", "filter": {"device": fx.sw1.pk, "name": "vlan1"}},
+            post={"create_mac": mac}), "vlan1")
+        proposal = Evaluator.mac_proposal(SimpleNamespace(where=str), mgmt, mac, set_primary=True)
+        mac_fix = fix("mac_address", proposal, "vlan52 MAC")
+        run = create_run(self.user, [mac_fix, new_vlan])
+        execute_run(run)
+        self.assertEqual(run.status, "completed", run.error)
+        for name in ("vlan1", "vlan52"):
+            port = Interface.objects.get(device=fx.sw1, name=name)
+            self.assertEqual(str(port.primary_mac_address.mac_address).upper(), mac, name)
+
+    def test_shared_mac_matches_the_one_on_the_reporting_interface(self):
+        from types import SimpleNamespace
+
+        from dcim.models import MACAddress
+
+        from ..engine.matching import Matcher
+        from .utils import make_source
+
+        fx = self.fx
+        a, b, c = (Interface.objects.create(device=fx.sw1, name=f"vlan{n}", type="virtual") for n in (1, 52, 200))
+        on_a = MACAddress.objects.create(mac_address="AA:BB:CC:00:00:81", assigned_object=a)
+        MACAddress.objects.create(mac_address="AA:BB:CC:00:00:81", assigned_object=b)
+        matcher = Matcher(make_source())
+        obs = SimpleNamespace(obs_type="mac_address", natural_key={"mac": "aa:bb:cc:00:00:81"}, data={})
+        self.assertEqual(matcher.match_child(obs, a).obj, on_a)
+        missing = matcher.match_child(obs, c)  # on two other interfaces, not this one: missing here
+        self.assertIsNone(missing.obj)
+        self.assertFalse(missing.ambiguous)
+
     def test_one_run_creates_the_tree_in_order(self):
         cable, ip, member, lag, device = self.tree()
         ordered = sorted([cable, ip, member, lag, device], key=apply_order)
@@ -266,6 +308,17 @@ class NewDeviceReviewTests(NewDeviceInOneCollectionTests):
         reviewed = {d.pk for d in response.context["deviations"]}
         self.assertIn(self.device.pk, reviewed)
         self.assertIn(self.ip.depends_on_id, reviewed)
+
+    def test_related_deviations_without_a_fix_arent_pulled_in(self):
+        # E.g. a cable LLDP reports to a port NetBox lacks: it depends on the new interface but has nothing to apply.
+        no_fix = Deviation.objects.get(pk=self.ip.pk)
+        no_fix.pk = None
+        no_fix.fingerprint = "no-fix-dependent"
+        no_fix.proposed_change = None
+        no_fix.save()
+        response = self.review(self.device)
+        self.assertNotIn(no_fix.pk, {d.pk for d in response.context["deviations"]})
+        self.assertNotIn(no_fix, [d for d, _ in response.context["skipped"]])
 
     def test_dependent_of_a_dismissed_fix_is_left_out(self):
         from ..choices import DeviationStatusChoices as S

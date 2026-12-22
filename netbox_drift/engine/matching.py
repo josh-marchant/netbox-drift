@@ -381,8 +381,16 @@ class Matcher:
             return _unique(items, "address") or MatchResult()
         if t == "mac_address":
             mac = normalise.mac(_field(obs, "mac"))
-            return _unique(MACAddress.objects.filter(mac_address=mac), "mac") or MatchResult() if mac \
-                else MatchResult()
+            if not mac:
+                return MatchResult()
+            items = list(MACAddress.objects.filter(mac_address=mac))
+            # A switch's VLAN interfaces share one MAC, each with its own MAC object in NetBox: the one on the
+            # interface that reported it. If there are several and none is on it, it's missing there.
+            if len(items) > 1 and isinstance(parent, (Interface, VMInterface)):
+                parent_ct = ContentType.objects.get_for_model(parent).pk
+                items = [m for m in items if m.assigned_object_id == parent.pk
+                         and m.assigned_object_type_id == parent_ct]
+            return _unique(items, "mac") or MatchResult()
         if t == "vlan":
             vid = _field(obs, "vid")
             try:

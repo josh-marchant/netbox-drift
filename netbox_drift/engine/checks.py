@@ -622,15 +622,17 @@ class Evaluator:
                                     unique={"model": "dcim.macaddress",
                                             "filter": {"mac_address": mac, "interface": interface.pk}},
                                     post={"set_primary_mac": proposals.gfk(interface)} if set_primary else None)
-        if existing is not None:
-            if existing.assigned_object_id is None:
-                extra = {"post": {"set_primary_mac": proposals.gfk(interface)}} if set_primary else None
-                return proposals.update(existing, {"assigned_object": proposals.gfk(interface)},
-                                        f"{self.where(interface)}: assign existing MAC {mac}", extra=extra)
-            return None
+        if existing is not None and existing.assigned_object_id is None:
+            extra = {"post": {"set_primary_mac": proposals.gfk(interface)}} if set_primary else None
+            return proposals.update(existing, {"assigned_object": proposals.gfk(interface)},
+                                    f"{self.where(interface)}: assign existing MAC {mac}", extra=extra)
+        # The same MAC can sit on several interfaces (a switch's VLAN interfaces share one), so "already there" means
+        # on this interface: a fix in the same run that gives another interface this MAC doesn't stand in for it.
+        on = "vminterface" if interface._meta.model_name == "vminterface" else "interface"
         return proposals.create("dcim.macaddress", {"mac_address": mac, "assigned_object": proposals.gfk(interface)},
                                 f"{self.where(interface)}: add MAC {mac}",
-                                unique={"model": "dcim.macaddress", "filter": {"mac_address": mac}},
+                                unique={"model": "dcim.macaddress",
+                                        "filter": {"mac_address": mac, on: proposals.ref(interface)}},
                                 post={"set_primary_mac": proposals.gfk(interface)} if set_primary else None)
 
     def undocumented(self, slug, obs, parent, proposal, parts=None, name=None, depends_on=None):
