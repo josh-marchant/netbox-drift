@@ -1,0 +1,62 @@
+{# Device/VM page: which Drift sources collect it, what they found, and Collect now / Review and apply. #}
+<div class="card" id="drift-collection">
+  <h2 class="card-header">Drift</h2>
+  <table class="table table-hover table-sm mb-0">
+    <thead><tr><th>Source</th><th>Collects it</th><th>Last collected</th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+        {% with c=row.coverage %}
+          <tr>
+            <td>{{ c.source|linkify }}</td>
+            <td>
+              {% if c.usable %}<span class="text-success">Yes</span>{% if c.reason %} <span class="text-muted small">· {{ c.reason }}</span>{% endif %}
+              {% elif c.covers %}<span class="text-warning">Can't log in</span> <span class="text-muted small">· {{ c.problems|join:"; " }}</span>
+              {% else %}<span class="text-muted">No</span> <span class="text-muted small">· {{ c.reason }}</span>{% endif %}
+            </td>
+            <td>{% if row.last %}<a href="{% url 'plugins:netbox_drift:snapshot' pk=row.last.0 %}">{{ row.last.1|timesince }} ago</a>{% else %}<span class="text-muted">Never</span>{% endif %}</td>
+          </tr>
+        {% endwith %}
+      {% empty %}
+        <tr><td colspan="3" class="text-muted">No data source can hold it.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="card-body">
+    {% if no_source %}<p class="text-muted small mb-2">{{ no_source }}</p>{% endif %}
+    {% if running %}
+      <p class="mb-0">
+        <span class="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></span>
+        {% if checking %}Checking the result{% else %}Collecting now{% endif %}
+        (<a href="{{ running.get_absolute_url }}">job {{ running.pk }}</a>)… This page refreshes when it's done.
+      </p>
+      <script>setTimeout(function () { window.location.reload(); }, 5000);</script>
+    {% else %}
+      {% if last %}
+        <div class="small mb-2">
+          {% if last_data.after_run %}Checked after <a href="{% url 'plugins:netbox_drift:remediationrun' pk=last_data.after_run %}">run #{{ last_data.after_run }}</a>{% else %}Collected{% endif %}
+          {{ last.completed|default:last.created|timesince }} ago (<a href="{{ last.get_absolute_url }}">job {{ last.pk }}</a>).
+          {% if last_data.error %}<div class="text-danger">{{ last_data.error }}</div>{% endif %}
+          {% for r in last_data.results %}{% if not r.ok %}<div class="text-danger">{{ r.name }}: {{ r.error|default:"failed" }}</div>{% endif %}{% endfor %}
+        </div>
+      {% endif %}
+      <p class="mb-2">
+        {% if fix_count %}<a href="{{ fixes_url }}"><strong>{{ fix_count }}</strong> fix{{ fix_count|pluralize:"es" }} ready</a>{% else %}<span class="text-success"><i class="mdi mdi-check"></i> No fixes left</span>{% endif %}
+        {% if other_count %} · <a href="{{ other_url }}">{{ other_count }} open without a fix</a>{% endif %}
+      </p>
+      {% if type_warning %}<div class="alert alert-warning small py-2">{{ type_warning }}</div>{% endif %}
+      <div class="d-flex flex-wrap gap-2">
+        {% if can_collect %}
+          <form method="post" action="{% url 'plugins:netbox_drift:collect_now' kind=kind pk=subject.pk %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-primary"{% if no_source %} disabled title="{{ no_source }}"{% endif %}>
+              <i class="mdi mdi-refresh"></i> Collect now
+            </button>
+          </form>
+        {% endif %}
+        {% if can_apply and fix_count %}
+          <a href="{{ review_url }}" class="btn btn-sm btn-green"><i class="mdi mdi-check-all"></i> Review and apply {{ fix_count }} fix{{ fix_count|pluralize:"es" }}</a>
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
+</div>

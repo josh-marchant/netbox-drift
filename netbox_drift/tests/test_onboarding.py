@@ -326,28 +326,6 @@ class OnboardingRoundTests(TestCase):
         self.assertIsNotNone(session.finished)
         self.assertFalse(session.holds_alerts)
 
-    def test_alerts_held_while_onboarding(self):
-        from ..alerts.dispatch import rule_queryset
-        from ..engine import onboarding
-        from ..models import AlertRule
-
-        session, _ = self.start()
-        self.run_round(session)
-        rule = AlertRule.objects.create(name="all")
-        held = Deviation.objects.filter(device=self.sw1, informational=False)  # rules never send informational
-        self.assertTrue(held.exists())
-        self.assertFalse(rule_queryset(rule).filter(device=self.sw1).exists())
-        onboarding.close(session)
-        self.assertEqual(rule_queryset(rule).filter(device=self.sw1).count(), held.count())
-
-    def test_hold_off(self):
-        from ..models import Onboarding
-
-        with drift_settings(onboarding_alert_hold_hours=0):
-            session, _ = self.start()
-        self.assertFalse(session.holds_alerts)
-        self.assertFalse(Onboarding.holding().exists())
-
     def test_live_apply_starts_the_next_round_branch_apply_waits(self):
         from types import SimpleNamespace
 

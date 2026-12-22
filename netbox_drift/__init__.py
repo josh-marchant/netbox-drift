@@ -52,9 +52,8 @@ class DriftConfig(PluginConfig):
         # Alerting.
         "immediate_throttle_minutes": 5,
         "immediate_item_cap": 50,
-        # Onboarding: alerts about a device or VM being onboarded are held this long after each collection round
-        # (0 = not held).
-        "onboarding_alert_hold_hours": 24,
+        # No alert emails about a device or VM until this long after Drift first collects it (0 = no quiet period).
+        "new_object_quiet_hours": 24,
         "public_url": "",
         # Ingestion.
         "ingest_max_bytes": 10 * 1024 * 1024,

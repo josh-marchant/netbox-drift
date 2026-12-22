@@ -288,3 +288,22 @@ class NewDeviceReviewTests(NewDeviceInOneCollectionTests):
         self.assertIn(self.ip.pk, {d.pk for d in everything.context["table"].data})
         under = self.client.get(url + f"?view=rows&depends_on_id={self.ip.depends_on_id}")
         self.assertEqual({d.pk for d in under.context["table"].data}, {self.ip.pk})
+
+    def test_apply_from_the_review_page_lands_on_the_new_device(self):
+        from unittest import mock
+
+        from django.urls import reverse
+
+        cable = Deviation.objects.get(check_definition__slug="cable-missing")
+        fixes = list(Deviation.objects.exclude(proposed_change=None).filter(status="open"))
+        form = {"_apply": "1", "pk": [d.pk for d in fixes], f"{self.device.pk}__role": self.fx.role.pk,
+                f"{self.device.pk}__device_type": self.fx.device_type.pk, f"{self.device.pk}__site": self.fx.site.pk,
+                f"{cable.pk}__type": "cat6", "check_after": "on", "target": "live"}
+        with mock.patch("netbox_drift.engine.collect_now.collect") as collect:
+            response = self.client.post(reverse("plugins:netbox_drift:deviation_review"), form)
+        self.assertEqual(response.status_code, 302, response.context and (
+            response.context["form"].errors, response.context.get("error"),
+            [str(m) for m in response.context["messages"]]))
+        new = Device.objects.get(serial="NEW123")
+        self.assertRedirects(response, new.get_absolute_url(), fetch_redirect_response=False)
+        self.assertIn(new, [c.args[0] for c in collect.call_args_list])  # checking the result

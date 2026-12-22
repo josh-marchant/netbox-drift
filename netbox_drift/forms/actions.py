@@ -126,6 +126,10 @@ class ApplyForm(forms.Form):
     branch = forms.ChoiceField(required=False, label="Existing branch")
     new_branch = forms.CharField(required=False, max_length=100, label="Or new branch name")
     dry_run = forms.BooleanField(required=False, label="Dry run (show what would be written, write nothing)")
+    check_after = forms.BooleanField(
+        required=False, label="Check the result after applying",
+        help_text="Collect each device or VM again once the fixes are written, so its Drift card shows anything left. "
+                  "Live data only.")
 
     def __init__(self, *args, deviations=(), active=None, **kwargs):
         """
@@ -135,6 +139,9 @@ class ApplyForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.deviations = list(deviations)
         self.active = {d.pk for d in self.deviations} if active is None else set(active)
+        # Worth a collection when the fixes create things (a new device, its ports): what's left shows at once.
+        self.fields["check_after"].initial = any((d.proposed_change or {}).get("action") == "create"
+                                                 for d in self.deviations)
         self.branching = branching.enabled()
         if self.branching:
             self.fields["target"].required = True  # no default: the user must choose each time

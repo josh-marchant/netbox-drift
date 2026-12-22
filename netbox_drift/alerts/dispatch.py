@@ -53,11 +53,13 @@ def rule_queryset(rule, queryset=None):
     tags = list(rule.match_tags.values_list("pk", flat=True))
     if tags:
         qs = qs.filter(Q(device__tags__in=tags) | Q(virtual_machine__tags__in=tags))
-    # Devices and VMs being onboarded: held until their session's hold ends (engine/onboarding.py). Their
-    # "Undocumented device/VM" deviation has neither set, so new objects are still reported.
-    from ..engine.onboarding import held_objects
+    # Devices and VMs Drift first collected recently are quiet while they're brought into NetBox
+    # (new_object_quiet_hours). Their "Undocumented device/VM" deviation has neither set, so new objects are still
+    # reported.
+    from ..engine.collect_now import quiet_objects
 
-    devices, vms = held_objects()
+    devices, vms = quiet_objects(set(qs.exclude(device=None).values_list("device_id", flat=True)),
+                                 set(qs.exclude(virtual_machine=None).values_list("virtual_machine_id", flat=True)))
     if devices:
         qs = qs.exclude(device__in=devices)
     if vms:

@@ -54,3 +54,4 @@
   <p class="text-muted">Written to live data in one transaction, under your user, and recorded in the change log.</p>
 {% endif %}
 {% render_field form.dry_run %}
+{% if form.check_after %}{% render_field form.check_after %}{% endif %}

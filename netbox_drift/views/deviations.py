@@ -764,6 +764,7 @@ class DeviationReviewView(ConditionalLoginRequiredMixin, View):
             "branching": branching.enabled(), "run": run,
             "return_url": request.POST.get("return_url") or request.GET.get("return_url") or
             reverse("plugins:netbox_drift:deviation_list"),
+            "after_apply_url": request.POST.get("after_apply_url") or request.GET.get("after_apply_url") or "",
             # Applied from onboarding: the session to return to, or "onboard what the fix creates".
             "onboarding": request.POST.get("onboarding") or request.GET.get("onboarding") or "",
             "onboard": request.POST.get("onboard") or request.GET.get("onboard") or "",
@@ -799,9 +800,35 @@ class DeviationReviewView(ConditionalLoginRequiredMixin, View):
         onboarding_page = after_review_apply(request, run, deviations)
         if onboarding_page is not None:
             return onboarding_page
+        landing = after_apply_page(request, run)
+        if landing:
+            return redirect(landing)
         if len(deviations) == 1:
             return redirect(deviations[0].get_absolute_url())
         return redirect(run.get_absolute_url())
+
+
+def after_apply_page(request, run):
+    """
+    Where to go after a live apply: the device or VM it created (its Drift card shows the check of the result), else
+    the page the review was opened from for that purpose (after_apply_url, e.g. the device's own page).
+    """
+    from django.utils.http import url_has_allowed_host_and_scheme
+
+    from ..engine.proposals import get_model
+
+    if run.status != RemediationStatusChoices.COMPLETED:
+        return None
+    created = [r for r in (run.results or {}).values() if r.get("ok") and r.get("action") == "create"
+               and r.get("model") in ("dcim.device", "virtualization.virtualmachine") and r.get("pk")]
+    if len(created) == 1 and not run.dry_run and run.target != RemediationTargetChoices.BRANCH:
+        obj = get_model(created[0]["model"]).objects.filter(pk=created[0]["pk"]).first()
+        if obj is not None:
+            return obj.get_absolute_url()
+    url = request.POST.get("after_apply_url") or request.GET.get("after_apply_url")
+    if url and url_has_allowed_host_and_scheme(url, allowed_hosts={request.get_host()}):
+        return url
+    return None
 
 
 def with_related_fixes(pks, queryset):
@@ -938,16 +965,25 @@ def start_run(request, deviations, form, onboarding_id=None):
                          dry_run=form.cleaned_data.get("dry_run", False), inputs=form.inputs())
     except (ApplyError, PermissionDenied) as exc:
         return None, str(exc)
+    check_after = bool(form.cleaned_data.get("check_after"))
     if should_background(run):
         from ..jobs import RemediationJob
 
         extra = {"onboarding_id": int(onboarding_id)} if str(onboarding_id or "").isdigit() else {}
-        job = RemediationJob.enqueue(instance=run, user=request.user, run_id=run.pk, **extra)
+        job = RemediationJob.enqueue(instance=run, user=request.user, run_id=run.pk, check_after=check_after,
+                                     **extra)
         run.job_id = job.pk
         run.save(update_fields=["job_id"])
         messages.info(request, f"Remediation run #{run.pk} queued as a background job.")
         return run, None
     execute_run(run, request=request)
+    if check_after:
+        from ..engine.collect_now import after_apply
+
+        jobs = after_apply(run, request.user)
+        if jobs:
+            names = ", ".join(str(j.object) for j in jobs[:3]) + (" …" if len(jobs) > 3 else "")
+            messages.info(request, f"Checking the result: collecting {names} again.")
     return run, None
 
 

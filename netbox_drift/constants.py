@@ -51,7 +51,7 @@ UI_SETTINGS = (
     "retention_days", "deviation_retention_days", "bulk_apply_limit", "background_apply_threshold", "immediate_throttle_minutes",
     "immediate_item_cap", "public_url", "driver_map", "ssh_log_enabled", "ssh_log_retention_days",
     "cable_copper_type", "cable_multimode_type", "cable_singlemode_type",
-    "ignored_vm_name_patterns", "report_lower_speed", "onboarding_alert_hold_hours",
+    "ignored_vm_name_patterns", "report_lower_speed", "new_object_quiet_hours",
 )
 # A fallback source of truth takes over for an object when the primary hasn't reported it for this long.
 OWNERSHIP_STALE_DAYS = 7

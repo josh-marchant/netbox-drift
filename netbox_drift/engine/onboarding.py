@@ -26,7 +26,7 @@ class OnboardingError(Exception):
 
 
 def hold_hours():
-    value = plugin_setting("onboarding_alert_hold_hours")
+    value = plugin_setting("new_object_quiet_hours")
     return int(value) if value not in (None, "") else 24
 
 

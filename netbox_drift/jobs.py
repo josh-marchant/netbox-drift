@@ -133,6 +133,27 @@ class OnboardJob(DriftJob):
         self.job.data = {"round": session.round, "status": session.status, "results": session.results}
 
 
+class CollectObjectJob(DriftJob):
+    """
+    Collect now: one device or VM, from each source covering it, processed at once (engine/collect_now.py). Its own
+    name, so the scheduler never mistakes it for a source's full run (see SchedulerJob).
+    """
+
+    class Meta:
+        name = "Drift: collect one object"
+
+    def run(self, object_type=None, object_id=None, extra_source_ids=(), after_run=None, *args, **kwargs):
+        from .engine.collect_now import run_collection
+        from .engine.proposals import get_model
+
+        obj = get_model(object_type).objects.filter(pk=object_id).first() if object_type else None
+        if obj is None:
+            self.logger.warning("%s %s no longer exists; nothing to collect.", object_type, object_id)
+            self.job.data = {"error": "It no longer exists.", "results": [], "after_run": after_run}
+            return
+        self.job.data = run_collection(obj, extra_source_ids or (), self.logger, after_run=after_run)
+
+
 class ProbeJob(DriftJob):
     """
     Onboard by address: log in to an address with one credential, the way a source collects, and keep what the
@@ -301,13 +322,18 @@ class RemediationJob(DriftJob):
         # Branch targets activate their own branch inside the run; do not force main here.
         return JobRunner.handle.__func__(cls, job, *args, **kwargs)
 
-    def run(self, run_id=None, onboarding_id=None, *args, **kwargs):
+    def run(self, run_id=None, onboarding_id=None, check_after=False, *args, **kwargs):
         from .models import Onboarding, RemediationRun
         from .remediation.apply import execute_run
 
         run = RemediationRun.objects.get(pk=run_id)
         execute_run(run, logger=self.logger)
         self.job.data = {"status": run.status, "results": len(run.results or {})}
+        if check_after:  # collect what it changed again, as the review page does for runs it applies itself
+            from .engine.collect_now import after_apply as check_result
+
+            with on_main():
+                check_result(run, run.user)
         # Applied from an onboarding session: a live apply collects the object again (as the review page does for
         # runs that don't go to the background).
         session = Onboarding.objects.filter(pk=onboarding_id).first() if onboarding_id else None

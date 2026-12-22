@@ -43,9 +43,10 @@ NUMBER_SETTINGS = [
      "Starting minimum gap between immediate alert emails for new alert rules; existing rules keep their own."),
     ("immediate_item_cap", "Items per immediate alert",
      "Starting most deviations listed in one immediate email for new alert rules; existing rules keep their own."),
-    ("onboarding_alert_hold_hours", "Hold alerts while onboarding (hours)",
-     "Alerts about a device or VM being onboarded wait this long after each collection round, so its first fixes "
-     "can be applied before anyone is emailed. 0 sends them as usual."),
+    ("new_object_quiet_hours", "Quiet period for new devices and VMs (hours)",
+     "No alert emails about a device or VM until this long after Drift first collects it, so its fixes can be "
+     "applied before anyone is emailed. A device Drift finds that isn't in NetBox is still reported. 0 sends them "
+     "as usual."),
     ("retention_days", "Keep snapshots for (days)",
      "Snapshots and their observations older than this are deleted by the nightly maintenance job."),
     ("deviation_retention_days", "Keep resolved deviations for (days)",
@@ -233,7 +234,7 @@ class DriftSettingsForm(forms.ModelForm):
         model = DriftSettings
         fields = ("show_owned_as_info", "missing_grace_snapshots", "flap_threshold", "flap_window_hours",
                   "bulk_apply_limit", "background_apply_threshold", "immediate_throttle_minutes", "immediate_item_cap",
-                  "onboarding_alert_hold_hours", "retention_days", "deviation_retention_days", "ssh_log_enabled",
+                  "new_object_quiet_hours", "retention_days", "deviation_retention_days", "ssh_log_enabled",
                   "ssh_log_retention_days",
                   *SYSTEM_ALERT_FIELDS)
 
@@ -263,7 +264,7 @@ class DriftSettingsForm(forms.ModelForm):
             field.widget.attrs.update({"min": 1, "placeholder": str(default)})
             if self.initial.get(name) is None:
                 self.initial[name] = default
-        self.fields["onboarding_alert_hold_hours"].widget.attrs["min"] = 0  # 0: don't hold
+        self.fields["new_object_quiet_hours"].widget.attrs["min"] = 0  # 0: don't hold
         self.fields["missing_excluded_statuses"].choices = _status_choices()
         self.fields["missing_excluded_statuses"].initial = instance.missing_excluded_statuses \
             if instance.missing_excluded_statuses is not None else configured_setting("missing_excluded_statuses")

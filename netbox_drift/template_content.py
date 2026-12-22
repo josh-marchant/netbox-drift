@@ -87,6 +87,21 @@ class ObjectIdentities(PluginTemplateExtension):
             "identities": rows, "can_unlink": user.has_perm("netbox_drift.delete_objectidentity")})
 
 
+class ObjectCollection(PluginTemplateExtension):
+    """The Drift card: which sources collect this device or VM, Collect now, and Review and apply its fixes."""
+
+    models = ["dcim.device", "virtualization.virtualmachine"]
+
+    def right_page(self):
+        user = self.context["request"].user
+        if not (user.has_perm("netbox_drift.view_deviation") or user.has_perm("netbox_drift.run_datasource")):
+            return ""
+        from .views.collect_now import card_context
+
+        return self.render("netbox_drift/inc/object_collection.html",
+                           extra_context=card_context(self.context["request"], self.context["object"]))
+
+
 class OnboardButton(PluginTemplateExtension):
     """Onboard: collect this device or VM now and review its fixes. Links to the session when one is under way."""
 
@@ -109,4 +124,4 @@ class OnboardButton(PluginTemplateExtension):
             "session": session, "kind": kind, "object_pk": obj.pk})
 
 
-template_extensions = [DeviceCredentials, OnboardButton, ObjectIdentities]
+template_extensions = [ObjectCollection, DeviceCredentials, OnboardButton, ObjectIdentities]

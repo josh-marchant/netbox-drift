@@ -3,7 +3,7 @@ from django.urls import include, path
 from utilities.urls import get_model_urls
 
 from . import views  # noqa: F401  (registers model views)
-from .views import checks, deviations, onboarding, operations
+from .views import checks, collect_now, deviations, onboarding, operations
 
 app_name = "netbox_drift"
 
@@ -65,6 +65,7 @@ urlpatterns = [
     *model_urls("ssh-sessions", "sshsession"),
     *model_urls("remediation-runs", "remediationrun"),
     # Onboarding
+    path("collect/<str:kind>/<int:pk>/", collect_now.CollectNowView.as_view(), name="collect_now"),
     path("onboarding/address/", onboarding.OnboardByAddressView.as_view(), name="onboarding_address"),
     path("onboarding/address/<int:pk>/", onboarding.OnboardProbeView.as_view(), name="onboarding_probe"),
     path("onboarding/start/<str:kind>/<int:pk>/", onboarding.OnboardingStartView.as_view(), name="onboarding_start"),
