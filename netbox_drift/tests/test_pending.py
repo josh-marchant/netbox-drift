@@ -226,3 +226,65 @@ class NewDeviceInOneCollectionTests(TestCase):
         dependent = Deviation.objects.filter(status__in=S.ACTIVE, depends_on__isnull=False)
         self.assertFalse(dependent.exists(), [(d.check_definition.slug, d.name, d.status, d.message, d.depends_on.status)
                                               for d in dependent])
+
+
+class NewDeviceReviewTests(NewDeviceInOneCollectionTests):
+    """The review page and the list, for a new device's fixes."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.user)
+        self.collect("first")
+        self.device = Deviation.objects.get(check_definition__slug="device-undocumented")
+        self.ip = Deviation.objects.get(check_definition__slug="ip-undocumented")
+
+    def test_everything_listed_once_and_applied_in_one_run(self):
+        pass  # covered by the parent class
+
+    def review(self, *deviations):
+        from django.urls import reverse
+
+        return self.client.post(reverse("plugins:netbox_drift:deviation_review"), {"pk": [d.pk for d in deviations]})
+
+    def test_review_of_the_device_includes_every_dependent_fix_nested(self):
+        response = self.review(self.device)
+        self.assertEqual(response.status_code, 200)
+        reviewed = {d.pk for d in response.context["deviations"]}
+        self.assertEqual(reviewed, set(Deviation.objects.exclude(proposed_change=None)
+                                       .filter(device=None).values_list("pk", flat=True)) & reviewed)
+        self.assertEqual(len(reviewed), 8)  # device, 3 interfaces, IP, cable, module, inventory item
+        groups = response.context["groups"]
+        self.assertEqual(groups[0]["fixes"][0]["deviation"], self.device)
+        self.assertTrue(all(g["parent"] == "new-sw (new)" for g in groups))
+        ip_group = next(g for g in groups if g["fixes"][0]["deviation"] == self.ip)
+        self.assertEqual((ip_group["depth"], ip_group["after"]), (2, "mgmt1/1/1"))
+        self.assertContains(response, "after mgmt1/1/1 is created")
+        self.assertContains(response, "new-sw (new)")
+
+    def test_review_of_a_dependent_brings_the_fixes_it_needs(self):
+        response = self.review(self.ip)
+        reviewed = {d.pk for d in response.context["deviations"]}
+        self.assertIn(self.device.pk, reviewed)
+        self.assertIn(self.ip.depends_on_id, reviewed)
+
+    def test_dependent_of_a_dismissed_fix_is_left_out(self):
+        from ..choices import DeviationStatusChoices as S
+
+        self.device.set_status(S.DISMISSED)
+        response = self.review(self.ip)
+        self.assertEqual(response.context["deviations"], [])
+        self.assertContains(response, "needs new-sw created first")
+
+    def test_list_hides_dependent_fixes_by_default(self):
+        from django.urls import reverse
+
+        url = reverse("plugins:netbox_drift:deviation_list")
+        rows = self.client.get(url + "?view=rows")
+        shown = {d.pk for d in rows.context["table"].data}
+        self.assertIn(self.device.pk, shown)
+        self.assertNotIn(self.ip.pk, shown)
+        self.assertContains(rows, "+4 dependent")  # LAG, management port, module, inventory item (not the member)
+        everything = self.client.get(url + "?view=rows&dependents=include")
+        self.assertIn(self.ip.pk, {d.pk for d in everything.context["table"].data})
+        under = self.client.get(url + f"?view=rows&depends_on_id={self.ip.depends_on_id}")
+        self.assertEqual({d.pk for d in under.context["table"].data}, {self.ip.pk})

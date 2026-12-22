@@ -44,7 +44,8 @@
             {% for group in block.list %}
               {% with d=group.fixes.0.deviation several=group.fixes|length|add:"-1" %}
                 <tr>
-                  <td>
+                  <td{% if group.depth %} style="padding-left: calc(.5rem + {{ group.depth }} * 1.25rem)"{% endif %}>
+                    {% if group.after %}<div class="small text-secondary"><i class="mdi mdi-subdirectory-arrow-right"></i> after {{ group.after }} is created</div>{% endif %}
                     {% if group.merged %}
                       {% if group.target.get_absolute_url %}<a href="{{ group.target.get_absolute_url }}">{{ group.target }}</a>{% else %}{{ d.name }}{% endif %}
                       <div class="small text-secondary">{{ group.fixes|length }} fixes:

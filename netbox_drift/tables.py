@@ -271,6 +271,15 @@ ROW_MENU = """
 """
 
 
+# Fixes that build on this one (a new device's interfaces, IPs, cables): hidden from the list by default, and included
+# whenever this fix is reviewed.
+DEPENDENTS = (
+    '{% if record.dependent_count %}<a href="{% url \'plugins:netbox_drift:deviation_list\' %}?view=rows&amp;'
+    'depends_on_id={{ record.pk }}&amp;state=open" title="Fixes that build on this one: reviewing it includes them">'
+    '+{{ record.dependent_count }} dependent</a>{% endif %}'
+)
+
+
 class DeviationTable(NetBoxTable):
     # Deviations are detected, not edited or deleted: the row menu has the actions that make sense.
     actions = columns.ActionsColumn(actions=())
@@ -294,6 +303,8 @@ class DeviationTable(NetBoxTable):
     flapping = columns.BooleanColumn()
     informational = columns.BooleanColumn(verbose_name="Info only")
     has_fix = tables.TemplateColumn(template_code=FIX_BUTTON, orderable=False, verbose_name="Fix")
+    dependents = tables.TemplateColumn(template_code=DEPENDENTS, orderable=False, verbose_name="Dependent fixes",
+                                       empty_values=())
     age = tables.Column(empty_values=(), order_by=("first_seen",), verbose_name="Age")
     assigned_to = tables.Column()
     data_sources = columns.ManyToManyColumn(linkify_item=True, verbose_name="Sources")
@@ -303,10 +314,10 @@ class DeviationTable(NetBoxTable):
         model = Deviation
         fields = ("pk", "id", "severity", "kind", "status", "parent", "name", "field", "message", "check_definition",
                   "netbox_object", "site", "tenant", "device", "virtual_machine", "first_seen", "last_seen", "age",
-                  "occurrences", "flapping", "informational", "has_fix", "assigned_to", "data_sources",
+                  "occurrences", "flapping", "informational", "has_fix", "dependents", "assigned_to", "data_sources",
                   "branch_name", "tags", "row_actions")
         default_columns = ("severity", "parent", "name", "message", "check_definition", "age", "has_fix",
-                           "row_actions")
+                           "dependents", "row_actions")
         row_attrs = {"class": lambda record: "text-secondary" if record.informational else ""}
 
     def render_severity(self, record, value):

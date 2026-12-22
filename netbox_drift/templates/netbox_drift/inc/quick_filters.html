@@ -67,6 +67,14 @@
           <option value="true"{% if quick.values.informational == "true" %} selected{% endif %}>Only info-only</option>
         </select>
       {% endif %}
+      {% if quick.show_dependents %}
+        <select name="dependents" class="form-select form-select-sm w-auto" onchange="this.form.submit()" aria-label="Dependent fixes"
+                title="Fixes that build on another fix, e.g. the interfaces and IPs of a device Drift creates. Reviewing a fix includes them.">
+          <option value="hide"{% if quick.values.dependents == "hide" or not quick.values.dependents %} selected{% endif %}>Hide dependent fixes ({{ quick.dependent_count }})</option>
+          <option value="include"{% if quick.values.dependents == "include" %} selected{% endif %}>Show dependent fixes</option>
+          <option value="only"{% if quick.values.dependents == "only" %} selected{% endif %}>Only dependent fixes</option>
+        </select>
+      {% endif %}
       <noscript><button type="submit" class="btn btn-sm btn-outline-primary">Apply</button></noscript>
       {% if quick.filtered %}<a href="{{ quick.clear_url }}" class="btn btn-sm btn-link">Clear filters</a>{% endif %}
     </form>

@@ -225,6 +225,11 @@ class DeviationFilterSet(NetBoxModelFilterSet):
     has_fix = django_filters.BooleanFilter(field_name="proposed_change", lookup_expr="isnull", exclude=True,
                                            label="Has a fix")
     no_parent = django_filters.BooleanFilter(method="filter_no_parent", label="Not on a device or VM")
+    depends_on_id = django_filters.ModelMultipleChoiceFilter(queryset=Deviation.objects.all(),
+                                                             label="Builds on the fix of")
+    dependents = django_filters.ChoiceFilter(
+        choices=(("hide", "Hide dependent fixes"), ("include", "Include dependent fixes"),
+                 ("only", "Only dependent fixes")), method="filter_dependents", label="Dependent fixes")
 
     class Meta:
         model = Deviation
@@ -267,6 +272,14 @@ class DeviationFilterSet(NetBoxModelFilterSet):
             return queryset
         none = Q(device__isnull=True, virtual_machine__isnull=True)
         return queryset.filter(none) if value else queryset.exclude(none)
+
+    def filter_dependents(self, queryset, name, value):
+        """Fixes that build on another fix (a new device's interfaces): listed under it unless asked for."""
+        if value == "hide":
+            return queryset.filter(depends_on__isnull=True)
+        if value == "only":
+            return queryset.filter(depends_on__isnull=False)
+        return queryset
 
     def filter_region(self, queryset, name, value):
         if not value:

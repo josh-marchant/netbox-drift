@@ -1,7 +1,7 @@
 """Human-readable before/after rows for the Review fix page (no writes)."""
 from django.contrib.contenttypes.fields import GenericForeignKey
 
-from ..engine.proposals import _value_for_hash, field_state, get_model
+from ..engine.proposals import _value_for_hash, field_state, get_model, has_pending, is_pending_ref
 
 # Where NetBox's own verbose name is too terse for a fix ("mode") or too technical ("assigned object").
 FIELD_TITLES = {
@@ -37,6 +37,8 @@ def field_title(model, name):
 def _label(model, name, value):
     if value is None or value == "":
         return "—"
+    if is_pending_ref(value):  # created by another fix in the run
+        return f"{value['pending'].get('name') or 'new object'} (new)"
     if isinstance(value, dict) and "type" in value and "id" in value:
         target = get_model(value["type"]).objects.filter(pk=value["id"]).first()
         return str(target) if target else f"{value['type']} #{value['id']}"
@@ -89,7 +91,8 @@ def object_key(proposal, deviation_pk):
     action = proposal.get("action")
     if action in ("update", "status") and proposal.get("model") and proposal.get("pk"):
         return (proposal["model"], proposal["pk"])
-    if action == "connect" and proposal.get("a") and proposal.get("b"):
+    if action == "connect" and proposal.get("a") and proposal.get("b") and \
+            not has_pending([proposal["a"], proposal["b"]]):
         return ("connect",) + tuple(sorted([(proposal["a"]["model"], proposal["a"]["pk"]),
                                             (proposal["b"]["model"], proposal["b"]["pk"])]))
     return ("single", deviation_pk)
@@ -138,7 +141,44 @@ def group_by_object(rows):
             group.update(merged=True, changes=list(lines.values()),
                          conflict=any(line["conflict"] for line in lines.values()))
         result.append(group)
-    return result
+    return nest_dependents(result)
+
+
+def nest_dependents(groups):
+    """
+    Put each fix that builds on another (a new device's interface, a new interface's IP) right under that fix, one
+    level deeper (`depth`), with `after` naming what it waits for. Fixes on a device or VM that doesn't exist yet are
+    shown under its name.
+    """
+    owner = {row["deviation"].pk: group for group in groups for row in group["fixes"]}
+    children, roots = {}, []
+    for group in groups:
+        parent = owner.get(group["fixes"][0]["deviation"].depends_on_id)
+        if parent is not None and parent is not group:
+            children.setdefault(id(parent), []).append(group)
+        else:
+            roots.append(group)
+    ordered = []
+
+    def walk(group, depth, heading):
+        first = group["fixes"][0]["deviation"]
+        proposal = first.proposed_change or {}
+        if group["parent"] is None:
+            if proposal.get("action") == "create" and proposal.get("model") in ("dcim.device",
+                                                                                "virtualization.virtualmachine"):
+                heading = f"{first.name} (new)"
+            group["parent"] = heading
+        group["depth"] = depth
+        ordered.append(group)
+        for child in children.get(id(group), []):
+            child["after"] = first.name
+            walk(child, depth + 1, group["parent"])
+
+    for group in roots:
+        walk(group, 0, None)
+    seen = {id(g) for g in ordered}
+    ordered += [g for g in groups if id(g) not in seen]  # a cycle can't happen, but never drop a fix
+    return ordered
 
 
 def preview_rows(deviations):
@@ -150,6 +190,10 @@ def preview_rows(deviations):
                "stale": False, "done": False, "stale_fields": [], "target": None}
         if action == "connect":
             for side in ("a", "b"):
+                if is_pending_ref(proposal[side]):
+                    row["changes"].append({"field": f"Endpoint {side.upper()}", "before": "no cable",
+                                           "after": _label(None, "", proposal[side])})
+                    continue
                 end = get_model(proposal[side]["model"]).objects.filter(pk=proposal[side]["pk"]).first()
                 row["changes"].append({"field": f"Endpoint {side.upper()}", "before": "no cable",
                                        "after": f"{getattr(end, 'device', '')} {end}" if end else "missing"})

@@ -76,14 +76,23 @@ class DeviationListView(generic.ObjectListView):
 
     # Parameters that already choose which statuses to show; without any of them the list shows open issues only.
     STATUS_PARAMS = ("state", "status", "active", "id", "fingerprint")
+    # ... and which fixes: without one, fixes that build on another fix (a new device's interfaces) are left out,
+    # counted on that fix's row instead.
+    DEPENDENT_PARAMS = ("dependents", "depends_on_id", "id", "fingerprint")
 
     def get(self, request):
         if not any(request.GET.get(key) for key in self.STATUS_PARAMS):
             query = request.GET.copy()
             query["state"] = "open"
             request.GET = query
+        if not any(key in request.GET for key in self.DEPENDENT_PARAMS):
+            query = request.GET.copy()
+            query["dependents"] = "hide"
+            request.GET = query
         view = current_view(request)
         if view == "rows":
+            self.queryset = self.queryset.annotate(
+                dependent_count=Count("dependents", filter=Q(dependents__status__in=S.OUTSTANDING), distinct=True))
             return super().get(request)
         from .deviation_groups import device_groups, issue_groups, summary
 
@@ -126,9 +135,10 @@ class DeviationListView(generic.ObjectListView):
 # The filter bar ------------------------------------------------------------------------------------------------------
 STATES = (("open", "Open"), ("fixed", "Applied & resolved"), ("all", "All"))
 # Controls in the bar; anything else in the query (field, compliance_rule_id, ... from a group link) is kept hidden.
-CONTROL_KEYS = ("min_severity", "kind", "site_id", "device_id", "check_id", "has_fix", "informational", "q")
+CONTROL_KEYS = ("min_severity", "kind", "site_id", "device_id", "check_id", "has_fix", "informational", "dependents",
+                "q")
 # Filters an issue/device link adds, shown as a removable "Showing one issue" chip.
-NARROWING_KEYS = ("field", "field__empty", "compliance_rule_id", "virtual_machine_id", "no_parent")
+NARROWING_KEYS = ("field", "field__empty", "compliance_rule_id", "virtual_machine_id", "no_parent", "depends_on_id")
 _OPEN = Q(status__in=S.OUTSTANDING)
 
 
@@ -160,6 +170,7 @@ def quick_filters(request, view):
     base = DeviationFilterSet(others, restricted).qs
     counts = base.aggregate(open=Count("pk", filter=_OPEN), fixed=Count("pk", filter=Q(status__in=S.FIXED)),
                             all=Count("pk"), informational=Count("pk", filter=_OPEN & Q(informational=True)))
+    dependent_count = DeviationFilterSet(_with(others, dependents="only"), restricted).qs.filter(_OPEN).count()
     state = params.get("state") if not params.get("status") else ""
     states = [{"key": key, "label": label, "count": counts[key], "selected": state == key,
                "url": _query(_with(_without(others), state=key))} for key, label in STATES]
@@ -175,15 +186,18 @@ def quick_filters(request, view):
         "devices": Device.objects.filter(pk__in=in_state.values("device_id")).order_by("name"),
         "checks": CheckDefinition.objects.filter(pk__in=in_state.values("check_definition_id")).order_by("name"),
         "show_informational": counts["informational"] > 0 or params.get("informational"),
+        "show_dependents": dependent_count > 0 or params.get("dependents") not in (None, "", "hide"),
+        "dependent_count": dependent_count,
         # Kept as hidden inputs so the dropdowns don't drop them.
         "hidden": [(k, v) for k in params for v in params.getlist(k)
                    if k not in (*CONTROL_KEYS, "page")],
         "narrowed": bool(narrowing),
         "narrowed_label": _narrowed_label(params, restricted),
         "clear_narrowing_url": _query(_without(params, *NARROWING_KEYS, "check_id")),
-        "filtered": any(params.get(key) for key in (*CONTROL_KEYS, *NARROWING_KEYS)),
+        "filtered": any(params.get(key) and (key, params[key]) != ("dependents", "hide")
+                        for key in (*CONTROL_KEYS, *NARROWING_KEYS)),
         # Set dropdowns, shown on the "Filters" button that folds them away on narrow screens.
-        "filter_count": sum(1 for key in CONTROL_KEYS if params.get(key)),
+        "filter_count": sum(1 for key in CONTROL_KEYS if params.get(key) and (key, params[key]) != ("dependents", "hide")),
         "clear_url": _query(_with(_without(params, *CONTROL_KEYS, *NARROWING_KEYS), state=state or "open")),
     }
 
@@ -202,6 +216,9 @@ def _narrowed_label(params, queryset):
     sample = DeviationFilterSet(params, queryset).qs.select_related("check_definition", "compliance_rule").first()
     if params.get("no_parent"):
         return "Not on a device or VM"
+    if params.get("depends_on_id"):
+        parent = queryset.filter(pk__in=params.getlist("depends_on_id")).first()
+        return f"Fixes that build on {parent.name} ({parent.issue_name.lower()})" if parent else "Dependent fixes"
     if params.get("virtual_machine_id") and sample is not None:
         return str(sample.virtual_machine or "VM")
     return sample.issue_name if sample is not None else "the selected issue"
@@ -706,9 +723,16 @@ class DeviationReviewView(ConditionalLoginRequiredMixin, View):
             qs = DeviationFilterSet(request.GET, qs).qs
         else:
             qs = qs.filter(pk__in=request.POST.getlist("pk") or request.GET.getlist("pk"))
-        selected = natural_order(qs)
+        # A fix comes with the fixes it builds on and those that build on it (a new device with its interfaces, their
+        # IPs and cables): one review, one run.
+        qs = DEVIATION_QS.restrict(request.user, "apply").filter(pk__in=with_related_fixes(
+            qs.values_list("pk", flat=True), DEVIATION_QS.restrict(request.user, "apply")))
+        selected = natural_order(qs.select_related("depends_on"))
         deviations = [d for d in selected if d.can_apply]
         skipped = [d for d in selected if not d.can_apply]
+        orphans = needs_missing_parent(deviations)
+        deviations = [d for d in deviations if d not in orphans]
+        skipped += orphans
         limit = int(plugin_setting("bulk_apply_limit") or 200)
         error = None
         if len(deviations) > limit:
@@ -780,7 +804,47 @@ class DeviationReviewView(ConditionalLoginRequiredMixin, View):
         return redirect(run.get_absolute_url())
 
 
+def with_related_fixes(pks, queryset):
+    """
+    The pks plus, transitively, the open fixes they build on (Deviation.depends_on) and the open fixes that build on
+    them.
+    """
+    chosen = set(pks)
+    frontier = set(chosen)
+    open_fixes = queryset.filter(status__in=(S.OPEN, S.ACKNOWLEDGED, S.STALE))
+    while frontier:
+        found = set(open_fixes.filter(Q(depends_on__in=frontier) | Q(dependents__in=frontier))
+                    .exclude(pk__in=chosen).values_list("pk", flat=True))
+        chosen |= found
+        frontier = found
+    return chosen
+
+
+def needs_missing_parent(deviations):
+    """
+    Fixes that build on an object no fix in this run creates and NetBox doesn't have yet (the creating fix was
+    dismissed or suppressed): applying them would fail, so they're left out with the reason.
+    """
+    included = {d.pk for d in deviations}
+    done = (S.APPLIED, S.APPLIED_PENDING, S.RESOLVED)
+    orphans, changed = [], True
+    while changed:
+        changed = False
+        for deviation in deviations:
+            parent = deviation.depends_on
+            if deviation.pk in included and parent is not None and parent.pk not in included and \
+                    parent.status not in done:
+                included.discard(deviation.pk)
+                orphans.append(deviation)
+                changed = True
+    return orphans
+
+
 def not_applicable_reason(deviation):
+    if deviation.can_apply and deviation.depends_on is not None:
+        parent = deviation.depends_on
+        return (f"needs {parent.name} created first, and its fix ({parent.issue_name.lower()}) is "
+                f"{parent.get_status_display().lower()}")
     if deviation.kind == "config":
         return "config change: use the diff and remediation snippet"
     if deviation.informational:

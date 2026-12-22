@@ -62,6 +62,8 @@ def rule_queryset(rule, queryset=None):
         qs = qs.exclude(device__in=devices)
     if vms:
         qs = qs.exclude(virtual_machine__in=vms)
+    # A fix that builds on another (a new device's interfaces, IPs, cables) is reported with that one, not on its own.
+    qs = qs.filter(depends_on__isnull=True)
     return qs.distinct()
 
 
