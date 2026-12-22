@@ -150,7 +150,7 @@ as the Deviations page.
 Device pages also show a **Drift credentials** panel: the credentials the device will be collected with, in the order
 they're tried, and where each assignment comes from.
 
-![Drift credentials panel on a device](images/device-drift-panels.png)
+![Drift card and Drift credentials panel on a device](images/device-drift-panels.png)
 
 ## Overview and dashboard widgets
 

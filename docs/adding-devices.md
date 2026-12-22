@@ -40,6 +40,8 @@ can read: switches, routers and firewalls (SSH/SNMP), Dell servers (iDRAC), Mera
 A view of open "undocumented" deviations. Nothing is stored separately, and dismissed or suppressed deviations don't
 show. Rows disappear once the fix is applied or the deviation resolves.
 
+![Discovered page](images/discovered.png)
+
 | Section | Check | Raised by | Action |
 | --- | --- | --- | --- |
 | Devices | Undocumented device | Meraki (organisation devices), vCenter (ESXi hosts) | **Add to NetBox**: the create-device fix (device type from the model; site and role guessed) together with every fix found under it ("with N more fixes") |
@@ -54,6 +56,8 @@ builds the whole device or VM. Afterwards you land on its page, where the card s
 ### Add by address
 
 For a new switch, router, firewall or Dell server, choose **Add by address** on the Discovered page.
+
+![Add by address](images/add-by-address.png)
 
 1. **Connect.** Give the management IP (the iDRAC IP for a server), the data source to collect with (a network
    devices source, or a Dell iDRAC source), a credential and, for SSH, the platform (it picks the driver; see
@@ -80,6 +84,8 @@ visible only to the person who started it.
 
 Device and VM pages have a **Drift** card in the right-hand column:
 
+![The Drift card on a device](images/device-drift-card.png)
+
 - **Sources:** every enabled source of a kind that could collect the object. For each one it shows whether it
   collects it (or why not: outside its sites, tags or prefixes, targets filter, no credential, no address, no serial
   for Meraki) and when it last did.
@@ -96,6 +102,8 @@ Device and VM pages have a **Drift** card in the right-hand column:
 A fix for something on a new object (an IP on a new interface, a VLAN on it, a cable from it) can't point at that
 object yet, so it refers to it by name and depends on the fix that creates it. When the run is applied, objects are
 created parents first: the device, then LAG interfaces, then their members, then IPs, MACs and cables.
+
+![Review page with dependent fixes](images/review-dependent-fixes.png)
 
 - **Deviations list:** dependent fixes are hidden by default. Their parent row shows "+N dependent", which lists them.
   The **Dependent fixes** quick filter can show them alongside the rest, or on their own.
