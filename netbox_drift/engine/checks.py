@@ -622,10 +622,12 @@ class Evaluator:
                                     unique={"model": "dcim.macaddress",
                                             "filter": {"mac_address": mac, "interface": interface.pk}},
                                     post={"set_primary_mac": proposals.gfk(interface)} if set_primary else None)
-        if existing is not None and existing.assigned_object_id is None:
-            extra = {"post": {"set_primary_mac": proposals.gfk(interface)}} if set_primary else None
-            return proposals.update(existing, {"assigned_object": proposals.gfk(interface)},
-                                    f"{self.where(interface)}: assign existing MAC {mac}", extra=extra)
+        if existing is not None:
+            if existing.assigned_object_id is None:
+                extra = {"post": {"set_primary_mac": proposals.gfk(interface)}} if set_primary else None
+                return proposals.update(existing, {"assigned_object": proposals.gfk(interface)},
+                                        f"{self.where(interface)}: assign existing MAC {mac}", extra=extra)
+            return None  # assigned elsewhere: say so rather than record it twice
         # The same MAC can sit on several interfaces (a switch's VLAN interfaces share one), so "already there" means
         # on this interface: a fix in the same run that gives another interface this MAC doesn't stand in for it.
         on = "vminterface" if interface._meta.model_name == "vminterface" else "interface"

@@ -385,7 +385,7 @@ class Matcher:
                 return MatchResult()
             items = list(MACAddress.objects.filter(mac_address=mac))
             # A switch's VLAN interfaces share one MAC, each with its own MAC object in NetBox: the one on the
-            # interface that reported it. If there are several and none is on it, it's missing there.
+            # interface that reported it. If there are several and none is on it, it isn't recorded there.
             if len(items) > 1 and isinstance(parent, (Interface, VMInterface)):
                 parent_ct = ContentType.objects.get_for_model(parent).pk
                 items = [m for m in items if m.assigned_object_id == parent.pk
