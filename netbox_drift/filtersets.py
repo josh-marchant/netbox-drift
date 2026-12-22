@@ -27,6 +27,20 @@ from .models import (
 User = get_user_model()
 
 
+def filter_data(params):
+    """
+    A stored filter ({"role": [3], "has_oob_ip": ["true"]}, as the filter fields and "Other filters" save it) as
+    filterset data. A QueryDict, as in a NetBox list URL: multi-value filters get every value and single-value ones
+    (booleans, ...) the last, where a plain dict would hand a list to a boolean filter and fail.
+    """
+    from django.http import QueryDict
+
+    data = QueryDict(mutable=True)
+    for key, value in (params or {}).items():
+        data.setlist(key, [str(v) for v in value] if isinstance(value, (list, tuple)) else [str(value)])
+    return data
+
+
 class DataSourceFilterSet(NetBoxModelFilterSet):
     type = django_filters.MultipleChoiceFilter(choices=DataSourceTypeChoices)
 

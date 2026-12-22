@@ -508,7 +508,9 @@ class CredentialAssignment(NetBoxModel):
 
         if not self.is_filter:
             return None
-        filterset = DeviceFilterSet(self.device_filter or {}, Device.objects.all())
+        from ..filtersets import filter_data
+
+        filterset = DeviceFilterSet(filter_data(self.device_filter), Device.objects.all())
         return filterset.qs if filterset.is_valid() else None
 
     def clean(self):

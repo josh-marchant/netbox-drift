@@ -137,7 +137,9 @@ class DeviceTargetsMixin:
             return qs.filter(pk=only.pk)
         params = dict(self.source.targets_filter or {})
         if params:
-            filterset = DeviceFilterSet(params, qs)
+            from ..filtersets import filter_data
+
+            filterset = DeviceFilterSet(filter_data(params), qs)
             if not filterset.is_valid():
                 raise CollectorError(f"Invalid targets filter: {filterset.errors.as_text()}")
             qs = filterset.qs

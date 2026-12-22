@@ -129,6 +129,11 @@ class CollectorTests(TestCase):
         self.source.scope_prefixes = []
         self.source.targets_filter = {"id": [self.fx.sw2.pk]}
         self.assertEqual([d.name for d in DeviceCollector(self.source).target_queryset()], [self.fx.sw2.name])
+        # "Other filters" saves every value as a list, booleans included ("has_oob_ip=true").
+        self.source.targets_filter = {"id": [self.fx.sw2.pk], "has_primary_ip": ["false"]}
+        self.assertEqual([d.name for d in DeviceCollector(self.source).target_queryset()], [self.fx.sw2.name])
+        self.source.targets_filter = {"has_primary_ip": "true"}  # only sw1 was given one above
+        self.assertEqual([d.name for d in DeviceCollector(self.source).target_queryset()], [self.fx.sw1.name])
 
     def test_only_assigned_credentials_are_tried(self):
         # A credential assigned elsewhere, or one left on the source from before, is never used for a device.
