@@ -1,0 +1,19 @@
+{% extends 'generic/object.html' %}
+{% load helpers %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12 col-xl-6">
+    <div class="card">
+      <h2 class="card-header">{{ object|meta:"verbose_name"|bettertitle }}</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">Data source</th><td>{{ object.data_source|linkify }}</td></tr>
+        <tr><th scope="row">External ID</th><td><code>{{ object.external_id }}</code></td></tr>
+        <tr><th scope="row">External name</th><td>{{ object.external_name|placeholder }}</td></tr>
+        <tr><th scope="row">NetBox site</th><td>{{ object.site|linkify|placeholder }}</td></tr>
+      </table>
+    </div>
+    {% include 'inc/panels/tags.html' %}
+  </div>
+</div>
+{% endblock %}

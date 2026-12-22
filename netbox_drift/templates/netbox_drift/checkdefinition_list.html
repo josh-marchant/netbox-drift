@@ -1,0 +1,121 @@
+{% extends 'generic/_base.html' %}
+{% comment %}
+  The Checks catalogue: built-in checks grouped by area, with an on/off switch per check (CheckToggleView).
+  Checks can't be added here: the engine only runs the built-in catalogue (engine/catalogue.py).
+{% endcomment %}
+
+{% block title %}Checks{% endblock %}
+
+{% block subtitle %}
+  <div class="text-secondary">
+    {{ turned_on }} of {{ total }} checks turned on ·
+    <a href="{% url 'plugins:netbox_drift:deviation_list' %}">{{ open_total }} open deviation{{ open_total|pluralize }}</a>{% if filtered %} from the checks shown{% endif %}
+  </div>
+{% endblock %}
+
+{% block tabs %}{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-0">
+
+  {# Filters #}
+  <form method="get" class="card mb-3 d-print-none" id="drift-check-filters">
+    <div class="card-body py-2 d-flex flex-wrap gap-2 align-items-center">
+      <input type="search" name="q" value="{{ filters.q }}" class="form-control form-control-sm" style="max-width: 18rem"
+             placeholder="Search checks or fields (e.g. MTU)" aria-label="Search checks">
+      <select name="enabled" class="form-select form-select-sm w-auto" onchange="this.form.submit()" aria-label="On or off">
+        <option value="">On and off</option>
+        <option value="true"{% if filters.enabled == "true" %} selected{% endif %}>Turned on</option>
+        <option value="false"{% if filters.enabled == "false" %} selected{% endif %}>Turned off</option>
+      </select>
+      <select name="default_severity" class="form-select form-select-sm w-auto" onchange="this.form.submit()" aria-label="Severity">
+        <option value="">Any severity</option>
+        {% for value, label, color in severities %}<option value="{{ value }}"{% if filters.default_severity == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <select name="area" class="form-select form-select-sm w-auto" onchange="this.form.submit()" aria-label="Area">
+        <option value="">All areas</option>
+        {% for value, label in areas %}<option value="{{ value }}"{% if filters.area == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <button type="submit" class="btn btn-sm btn-outline-primary">Search</button>
+      {% if filtered %}<a href="{% url 'plugins:netbox_drift:checkdefinition_list' %}" class="btn btn-sm btn-link">Clear</a>{% endif %}
+      <button class="btn btn-sm btn-outline-secondary ms-auto" type="button" data-bs-toggle="collapse"
+              data-bs-target="#drift-check-help" aria-expanded="false" aria-controls="drift-check-help">
+        <i class="mdi mdi-help-circle-outline"></i> How checks work
+      </button>
+    </div>
+  </form>
+
+  {# Explainer #}
+  <div class="collapse" id="drift-check-help">
+    <div class="card mb-3">
+      <div class="card-body">
+        <div class="row g-4">
+          <div class="col-12 col-lg-6">
+            <h3 class="h5">What a check is</h3>
+            <p class="mb-2">Each check compares one thing the network reports with NetBox and raises a <strong>deviation</strong> for every difference it finds. Checks run each time a data source sends a snapshot.</p>
+            <p class="mb-2">For each check you can:</p>
+            <ul class="mb-2">
+              <li><strong>Turn it on or off.</strong> Turning it off closes its open deviations straight away. Turned back on, it finds them again at the next snapshot.</li>
+              <li><strong>Set its severity</strong>, which alert rules and the deviation list use.</li>
+              <li><strong>Choose which fields it compares</strong>, for checks that compare details.</li>
+              <li><strong>Limit it to some devices or VMs</strong>, by site, role, platform, tag and so on.</li>
+            </ul>
+            <p class="mb-0 text-secondary">Checks are built in, so you can't add new ones. For your own rules about NetBox data, such as naming conventions or required fields, use <a href="{% url 'plugins:netbox_drift:compliancerule_list' %}">Compliance rules</a>.</p>
+          </div>
+          <div class="col-12 col-lg-6">
+            <h3 class="h5">Kinds of deviation</h3>
+            <dl class="row mb-0">
+              {% for label, color, help in kind_help %}
+                <dt class="col-4 fw-normal"><span class="badge text-bg-{{ color }}">{{ label }}</span></dt>
+                <dd class="col-8 mb-2">{{ help }}</dd>
+              {% endfor %}
+            </dl>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {# Groups #}
+  {% for group in groups %}
+    <div class="card mb-3" id="area-{{ group.key }}">
+      <h2 class="card-header">
+        {{ group.label }}
+        <span class="badge text-bg-secondary ms-2">{{ group.rows|length }}</span>
+      </h2>
+      {% if group.key == "unused" %}
+        <div class="card-body py-2 text-secondary small border-bottom">
+          These checks were created by hand. Drift only runs its built-in checks, so they never find anything and can be deleted.
+        </div>
+      {% endif %}
+      <div class="list-group list-group-flush">
+        {% for row in group.rows %}
+          {% include 'netbox_drift/inc/check_row.html' %}
+        {% endfor %}
+      </div>
+    </div>
+  {% empty %}
+    <div class="card">
+      <div class="card-body text-center text-secondary py-5">
+        No checks match these filters. <a href="{% url 'plugins:netbox_drift:checkdefinition_list' %}">Show all checks</a>
+      </div>
+    </div>
+  {% endfor %}
+</div>
+{% endblock %}
+
+{% block javascript %}
+  {{ block.super }}
+  <script>
+    (function () {
+      // Ask before a switch closes deviations; put the switch back if the answer is no.
+      document.body.addEventListener("htmx:confirm", function (event) {
+        const el = event.detail.elt;
+        if (!el.matches || !el.matches("[data-drift-toggle]") || !event.detail.question) return;
+        event.preventDefault();
+        if (window.confirm(event.detail.question)) event.detail.issueRequest(true);
+        else el.checked = !el.checked;
+      });
+    })();
+  </script>
+{% endblock %}

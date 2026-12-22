@@ -1,0 +1,18 @@
+<div class="card">
+  <h2 class="card-header">Drift identity</h2>
+  <table class="table table-hover attr-table">
+    {% for identity in identities %}
+    <tr>
+      <th scope="row">{% if identity.data_source %}<a href="{{ identity.data_source.get_absolute_url }}">{{ identity.data_source }}</a>{% else %}Any source{% endif %}</th>
+      <td>
+        <a href="{{ identity.get_absolute_url }}"><code>{{ identity.external_id }}</code></a>
+        {% if identity.pending %}<span class="badge text-bg-cyan ms-1">pending merge of {{ identity.branch_name }}</span>{% endif %}
+        {% if can_unlink %}
+        <a href="{% url 'plugins:netbox_drift:objectidentity_delete' pk=identity.pk %}?return_url={{ request.path|urlencode }}" class="btn btn-sm btn-outline-danger float-end" title="Drift stops recognising this object by this ID">Unlink</a>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  <div class="card-footer text-muted small">How Drift recognises this object across renames. Recorded when a Drift fix created it.</div>
+</div>

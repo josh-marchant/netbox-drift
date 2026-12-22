@@ -1,0 +1,1 @@
+[NetBox Drift] {{ count }} new deviation{{ '' if count == 1 else 's' }}{% if by_severity.get('Critical') %} ({{ by_severity['Critical'] }} critical){% endif %} - {{ rule.name }}

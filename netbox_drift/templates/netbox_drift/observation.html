@@ -1,0 +1,28 @@
+{% extends 'generic/object.html' %}
+{% load helpers %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12 col-xl-5">
+    <div class="card">
+      <h2 class="card-header">Observation</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">Snapshot</th><td>{{ object.in_snapshot|linkify }}</td></tr>
+        <tr><th scope="row">Type</th><td>{{ object.get_obs_type_display }}</td></tr>
+        <tr><th scope="row">Parent</th><td>{{ object.parent|linkify|placeholder }}</td></tr>
+        <tr><th scope="row">Matched object</th><td>{{ object.matched_object|linkify|placeholder }} {% if object.match_method %}<span class="text-muted">by {{ object.match_method }}</span>{% endif %}</td></tr>
+        <tr><th scope="row">Ref</th><td>{{ object.ref|placeholder }}</td></tr>
+        <tr><th scope="row">Hash</th><td><code class="small">{{ object.hash|truncatechars:24 }}</code></td></tr>
+      </table>
+    </div>
+    <div class="card"><h2 class="card-header">Key</h2><div class="card-body"><pre>{{ pretty_key }}</pre></div></div>
+    {% if children %}
+      <div class="card"><h2 class="card-header">Children</h2>
+        <ul class="list-group list-group-flush">{% for c in children %}<li class="list-group-item">{{ c|linkify }}</li>{% endfor %}</ul></div>
+    {% endif %}
+  </div>
+  <div class="col col-12 col-xl-7">
+    <div class="card"><h2 class="card-header">Data</h2><div class="card-body"><pre>{{ pretty_data }}</pre></div></div>
+  </div>
+</div>
+{% endblock %}

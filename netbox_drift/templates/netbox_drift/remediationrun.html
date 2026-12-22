@@ -1,0 +1,39 @@
+{% extends 'generic/object.html' %}
+{% load helpers %}
+
+{% block content %}
+{% if object.status == 'pending' or object.status == 'running' %}
+  <meta http-equiv="refresh" content="5">
+  <div class="alert alert-info"><i class="mdi mdi-progress-clock"></i> This run is {{ object.get_status_display|lower }} as a background job{% if object.job_id %} (job {{ object.job_id }}){% endif %}. This page refreshes every 5 seconds.</div>
+{% endif %}
+<div class="row">
+  <div class="col col-12 col-xl-5">
+    <div class="card">
+      <h2 class="card-header">Remediation run</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">User</th><td>{{ object.user|placeholder }}</td></tr>
+        <tr><th scope="row">Status</th><td>{% badge object.get_status_display bg_color=object.get_status_color %}</td></tr>
+        <tr><th scope="row">Target</th><td>{% badge object.get_target_display bg_color=object.get_target_color %}{% if object.branch_name %} {{ object.branch_name }}{% endif %}</td></tr>
+        <tr><th scope="row">Dry run</th><td>{% checkmark object.dry_run %}</td></tr>
+        <tr><th scope="row">Started / finished</th><td>{{ object.started|isodatetime|placeholder }} / {{ object.finished|isodatetime|placeholder }}</td></tr>
+        <tr><th scope="row">Change log</th><td>{% if object.changelog_url and object.status == 'completed' %}<a href="{{ object.changelog_url }}">Changes in this run</a> <small class="text-muted">({{ object.request_id }})</small>{% else %}&mdash;{% endif %}</td></tr>
+        <tr><th scope="row">Error</th><td class="text-danger">{{ object.error|placeholder }}</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="col col-12 col-xl-7">
+    <div class="card">
+      <h2 class="card-header">Results</h2>
+      <table class="table table-sm mb-0">
+        <thead><tr><th>Deviation</th><th>Result</th><th>Detail</th></tr></thead>
+        {% for row in result_rows %}
+          <tr><td>{% if row.deviation %}{{ row.deviation|linkify }}{% else %}#{{ row.pk }}{% endif %}</td>
+            <td>{% if row.ok %}<span class="text-success">ok</span>{% else %}<span class="text-danger">failed</span>{% endif %}</td>
+            <td>{% if row.ok %}{{ row.action }}: {{ row.object }}{% if row.before %}<br><small class="text-muted">before {{ row.before }}</small>{% endif %}{% if row.after %}<br><small class="text-muted">after {{ row.after }}</small>{% endif %}{% else %}{{ row.error }}{% endif %}</td></tr>
+        {% endfor %}
+        {% for d in pending %}<tr><td>{{ d|linkify }}</td><td class="text-muted">{% if object.status == 'failed' %}rolled back{% else %}pending{% endif %}</td><td></td></tr>{% endfor %}
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

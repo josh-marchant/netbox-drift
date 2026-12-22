@@ -1,0 +1,221 @@
+{% extends 'generic/_base.html' %}
+{% load form_helpers %}
+{% load helpers %}
+
+{% block title %}{{ title }}{% endblock %}
+
+{% block content %}
+<div class="row"><div class="col col-12 col-xl-10 offset-xl-1">
+<form method="post">
+  {% csrf_token %}
+  {% if form.errors %}<div class="alert alert-danger">Please correct the errors below.{{ form.non_field_errors }}</div>{% endif %}
+  <p class="text-muted">Values shown are the ones in effect. Anything left at its default keeps following
+    <code>PLUGINS_CONFIG</code> in NetBox's configuration; encryption keys, vault settings and ingestion security are
+    only set there.</p>
+
+  {# NetBox-owned fields #}
+  <div class="card">
+    <h2 class="card-header">NetBox-owned fields</h2>
+    <div class="card-body">
+      <p class="text-muted small">Fields NetBox is the source of truth for. Drift never proposes changing them from
+        network data.</p>
+      {% render_field form.owned_all %}
+      {% render_field form.show_owned_as_info %}
+      <details class="mt-3" {% for name in form.owned_model_fields %}{% with f=form|getfield:name %}{% if f.value %}open{% endif %}{% endwith %}{% endfor %}>
+        <summary class="mb-2">Per object type</summary>
+        {% for name in form.owned_model_fields %}{% render_field form|getfield:name %}{% endfor %}
+      </details>
+    </div>
+  </div>
+
+  {# Detection #}
+  <div class="card">
+    <h2 class="card-header">Detection</h2>
+    <div class="card-body">
+      {% render_field form.missing_grace_snapshots %}
+      <div class="row mb-3">
+        <div class="col-sm-3 text-lg-end"><span class="col-form-label d-inline-block">{{ form.missing_excluded_statuses.label }}</span></div>
+        <div class="col">
+          {{ form.missing_excluded_statuses }}
+          <div class="form-text">{{ form.missing_excluded_statuses.help_text }}</div>
+        </div>
+      </div>
+      {% render_field form.flap_threshold %}
+      {% render_field form.flap_window_hours %}
+      {% render_field form.hostname_regex %}
+      {% render_field form.report_lower_speed %}
+      {% render_field form.ignored_vm_name_patterns %}
+    </div>
+  </div>
+
+  {# New devices #}
+  <div class="card">
+    <h2 class="card-header">New devices: suggested role</h2>
+    <div class="card-body">
+      <p class="text-muted small">When Drift proposes adding a device, the first pattern that matches its hostname
+        pre-selects the role (you can still change it before applying). Patterns are regular expressions and ignore
+        case.</p>
+      <table class="table table-sm align-middle mb-0">
+        <thead><tr><th>Hostname contains (pattern)</th><th>Role</th></tr></thead>
+        {% for regex_name, role_name in form.role_rows %}
+          {% with r=form|getfield:regex_name o=form|getfield:role_name %}
+            <tr>
+              <td>{{ r }}{% for e in r.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}</td>
+              <td>{{ o }}{% for e in o.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}</td>
+            </tr>
+          {% endwith %}
+        {% endfor %}
+      </table>
+      <div class="form-text">Clear both cells to remove a rule. Save to get more empty rows.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 class="card-header">Sources of truth</h2>
+    <div class="card-body">
+      <p class="text-muted small">When more than one data source reports the same kind of data, choose which one
+        Drift believes. Only the primary source raises deviations for that kind of data. The fallback is used for
+        objects the primary hasn't reported in its latest snapshot (or for more than 7 days). Other sources' data is
+        still collected but ignored for that kind of data. "Any source" keeps the default: every source is checked
+        and, when they disagree on a value, the higher priority wins.</p>
+      <table class="table table-sm align-middle">
+        <thead><tr><th>Data</th><th>Primary</th><th>Fallback</th></tr></thead>
+        {% for label, help_text, primary_name, fallback_name in form.truth_rows %}
+          {% with p=form|getfield:primary_name f=form|getfield:fallback_name %}
+            <tr>
+              <td>{{ label }}<div class="text-muted small">{{ help_text }}</div></td>
+              <td>{{ p }}{% for e in p.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}</td>
+              <td>{{ f }}{% for e in f.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}</td>
+            </tr>
+          {% endwith %}
+        {% endfor %}
+      </table>
+    </div>
+  </div>
+
+  {# Collectors #}
+  <div class="card">
+    <h2 class="card-header">Network device drivers</h2>
+    <div class="card-body">
+      <p class="text-muted small">Which CLI driver logs in to a device, by its NetBox platform. Rules are checked in
+        order and the first match wins. This doesn't choose which devices are collected: each data source's scope and
+        device filter do that. A device whose platform matches no rule is collected over SNMP only (if it has an SNMP
+        credential).</p>
+      <table class="table table-sm align-middle">
+        <thead><tr><th>NetBox platform</th><th>or platform pattern</th><th>Collect with</th></tr></thead>
+        {% for platform_name, pattern_name, driver_name in form.driver_rows %}
+          {% with p=form|getfield:platform_name t=form|getfield:pattern_name d=form|getfield:driver_name %}
+            <tr>
+              <td>{{ p }}{% for e in p.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}</td>
+              <td>{{ t }}{% for e in t.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}</td>
+              <td>{{ d }}{% for e in d.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}</td>
+            </tr>
+          {% endwith %}
+        {% endfor %}
+      </table>
+      <details>
+        <summary>Which driver each NetBox platform gets now</summary>
+        <table class="table table-sm mt-2 mb-0">
+          {% for platform, driver in form.platform_preview %}
+            <tr><td>{{ platform }}</td><td>{% if driver %}{{ driver }}{% else %}<span class="text-muted">SNMP only</span>{% endif %}</td></tr>
+          {% empty %}
+            <tr><td class="text-muted">No platforms in NetBox.</td></tr>
+          {% endfor %}
+        </table>
+      </details>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 class="card-header">SSH session log</h2>
+    <div class="card-body">
+      <p class="text-muted small">Each SSH connection made by the device collector, with the commands sent and the
+        responses received. Responses include running configurations: the credential's own secrets and lines that
+        look like passwords, secrets, keys or SNMP communities are masked before saving. Logs are visible only to
+        users with the <em>View SSH session</em> permission, under Drift → SSH Session Log.</p>
+      {% render_field form.ssh_log_enabled %}
+      {% render_field form.ssh_log_retention_days %}
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 class="card-header">Cables added by fixes</h2>
+    <div class="card-body">
+      <p class="text-muted small">When Drift offers to add a missing cable, the module in each port usually says
+        what kind of cable it is (DAC, AOC, copper, multimode or single-mode fibre) and, for DACs, how long. It does
+        not say the copper category or fibre grade: these are used instead.</p>
+      {% render_field form.cable_copper_type %}
+      {% render_field form.cable_multimode_type %}
+      {% render_field form.cable_singlemode_type %}
+    </div>
+  </div>
+
+  {# Remediation + alerting + housekeeping #}
+  <div class="card">
+    <h2 class="card-header">Applying fixes</h2>
+    <div class="card-body">
+      {% render_field form.bulk_apply_limit %}
+      {% render_field form.background_apply_threshold %}
+    </div>
+  </div>
+  <div class="card">
+    <h2 class="card-header">Alerts</h2>
+    <div class="card-body">
+      {% render_field form.public_url %}
+      {% render_field form.immediate_throttle_minutes %}
+      {% render_field form.immediate_item_cap %}
+      {% render_field form.onboarding_alert_hold_hours %}
+    </div>
+  </div>
+  <div class="card" id="system-alerts">
+    <h2 class="card-header">System alerts</h2>
+    <div class="card-body">
+      <p class="text-muted small">Emails about Drift itself, separate from deviation alert rules. Uses the delivery
+        set up in Email settings. Each problem is listed under Drift &rarr; System Alert Issues.</p>
+      <h3 class="h5 mt-2">Credential rotation reminders</h3>
+      {% for problem in credential_alert_problems %}<div class="alert alert-warning py-2">{{ problem }}</div>{% endfor %}
+      {% render_field form.credential_alerts_enabled %}
+      {% render_field form.credential_alert_users %}
+      {% render_field form.credential_alert_groups %}
+      {% render_field form.credential_alert_emails %}
+      {% render_field form.credential_reminder_days %}
+      {% render_field form.credential_overdue_repeat_days %}
+      {% render_field form.credential_alert_time %}
+      {% if perms.netbox_drift.change_driftsettings %}
+        <div class="text-end mb-3"><button type="submit" class="btn btn-outline-secondary btn-sm" formnovalidate
+          formaction="{% url 'plugins:netbox_drift:settings_test_alert' kind='credential' %}"
+          title="Lists every credential due within the reminder window, sent to your own address. Unsaved changes are not used."><i class="mdi mdi-email-send-outline"></i> Send test reminder to me</button></div>
+      {% endif %}
+      <h3 class="h5 mt-4">Data source errors</h3>
+      {% for problem in source_alert_problems %}<div class="alert alert-warning py-2">{{ problem }}</div>{% endfor %}
+      {% render_field form.source_alerts_enabled %}
+      {% render_field form.source_alert_users %}
+      {% render_field form.source_alert_groups %}
+      {% render_field form.source_alert_emails %}
+      {% render_field form.source_alert_ignore %}
+      {% render_field form.source_failure_threshold %}
+      {% render_field form.source_partial_runs %}
+      {% render_field form.source_alert_min_gap_minutes %}
+      {% render_field form.source_alert_repeat_hours %}
+      {% render_field form.source_alert_recovery %}
+      {% if perms.netbox_drift.change_driftsettings %}
+        <div class="text-end"><button type="submit" class="btn btn-outline-secondary btn-sm" formnovalidate
+          formaction="{% url 'plugins:netbox_drift:settings_test_alert' kind='source' %}"
+          title="Lists the data source problems open now, sent to your own address. Unsaved changes are not used."><i class="mdi mdi-email-send-outline"></i> Send test error email to me</button></div>
+      {% endif %}
+    </div>
+  </div>
+  <div class="card">
+    <h2 class="card-header">Housekeeping</h2>
+    <div class="card-body">
+      {% render_field form.retention_days %}
+      {% render_field form.deviation_retention_days %}
+    </div>
+  </div>
+
+  {% if perms.netbox_drift.change_driftsettings %}
+    <div class="text-end my-3"><button type="submit" class="btn btn-primary"><i class="mdi mdi-content-save"></i> Save settings</button></div>
+  {% endif %}
+</form>
+</div></div>
+{% endblock %}

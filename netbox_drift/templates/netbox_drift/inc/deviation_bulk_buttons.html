@@ -1,0 +1,21 @@
+{# Bulk buttons for the Deviations table (DeviationBulkActions). Also shown in NetBox's "select all matching" bar, which adds _all. #}
+{% with query=request.GET.urlencode back=request.get_full_path|urlencode %}
+  {% if perms.netbox_drift.apply_deviation %}
+    <button type="submit" name="_review" formaction="{% url 'plugins:netbox_drift:deviation_review' %}?{% if query %}{{ query }}&{% endif %}return_url={{ back }}" class="btn btn-green btn-sm">
+      <i class="mdi mdi-wrench"></i> Review fixes
+    </button>
+  {% endif %}
+  {% if perms.netbox_drift.change_deviation %}
+    <button type="submit" formaction="{% url 'plugins:netbox_drift:deviation_bulk_action' action='acknowledge' %}?{% if query %}{{ query }}&{% endif %}return_url={{ back }}" class="btn btn-yellow btn-sm">
+      <i class="mdi mdi-eye-check-outline"></i> Acknowledge
+    </button>
+    <button type="submit" formaction="{% url 'plugins:netbox_drift:deviation_bulk_action' action='dismiss' %}?{% if query %}{{ query }}&{% endif %}return_url={{ back }}" class="btn btn-outline-secondary btn-sm">
+      <i class="mdi mdi-close-circle-outline"></i> Dismiss
+    </button>
+  {% endif %}
+  {% if perms.netbox_drift.add_suppression %}
+    <button type="submit" formaction="{% url 'plugins:netbox_drift:deviation_bulk_suppress' %}?{% if query %}{{ query }}&{% endif %}return_url={{ back }}" class="btn btn-outline-secondary btn-sm">
+      <i class="mdi mdi-volume-off"></i> Suppress
+    </button>
+  {% endif %}
+{% endwith %}

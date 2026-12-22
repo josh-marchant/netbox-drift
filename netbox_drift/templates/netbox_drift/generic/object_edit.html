@@ -1,0 +1,110 @@
+{% extends 'generic/object_edit.html' %}
+{# Shows a field only when another field has one of the given values: data-show-when="type=vcenter|meraki". #}
+{# Help text parts with data-help-when="type=devices" show only while that field has one of the values. #}
+{# Fields with data-advanced collapse behind a toggle in their place (forms.models.advanced()). #}
+{% block javascript %}
+  {{ block.super }}
+  <style>.drift-advanced-hidden { display: none !important; }</style>
+  <script>
+    (function () {
+      const form = document.querySelector("form.object-edit");
+      if (!form) return;
+      function current(name) {
+        const inputs = form.querySelectorAll('[name="' + name + '"]');
+        const values = [];
+        inputs.forEach(function (el) {
+          const row = el.closest(".row.mb-3");
+          if (row && row.classList.contains("d-none")) return;  // a hidden field counts as empty
+          if ((el.type === "radio" || el.type === "checkbox") && !el.checked) return;
+          if (el.tagName === "SELECT") { Array.from(el.selectedOptions).forEach(function (o) { values.push(o.value); }); }
+          else values.push(el.value);
+        });
+        return values;
+      }
+      function update() {
+        form.querySelectorAll("[data-show-when]").forEach(function (el) {
+          const [name, wanted] = el.dataset.showWhen.split("=");
+          const values = current(name);
+          const show = wanted.split("|").some(function (w) { return values.indexOf(w) >= 0; });
+          const row = el.closest(".row.mb-3") || el.closest(".mb-3") || el;
+          row.classList.toggle("d-none", !show);
+        });
+        // Help text with a part per choice (forms.models.help_when()): show only the parts for the current value.
+        form.querySelectorAll("[data-help-when]").forEach(function (el) {
+          const [name, wanted] = el.dataset.helpWhen.split("=");
+          const values = current(name);
+          el.classList.toggle("d-none", !wanted.split("|").some(function (w) { return values.indexOf(w) >= 0; }));
+        });
+        form.querySelectorAll(".field-group").forEach(function (group) {
+          const rows = group.querySelectorAll(".row.mb-3:not(.drift-advanced-toggle)");
+          if (!rows.length) return;
+          const visible = Array.from(rows).some(function (r) { return !r.classList.contains("d-none"); });
+          group.classList.toggle("d-none", !visible);
+        });
+      }
+      // Advanced fields: each run of adjacent ones collapses behind a toggle in their place, so expanding shows them
+      // directly under it (e.g. under the pick-list they extend). Open when one has a value (nothing in effect is
+      // hidden) or the form asks for it (data-advanced-open). The choice survives HTMX redraws of the form.
+      const opened = {};
+      function hasValue(row) {
+        return Array.from(row.querySelectorAll("input, textarea, select")).some(function (el) {
+          if (el.type === "checkbox" || el.type === "radio") return el.checked;
+          if (el.tagName === "SELECT") return el.selectedOptions.length > 0 && el.value !== "";
+          return el.value.trim() !== "";
+        });
+      }
+      function advancedRuns() {
+        const runs = [];
+        let last = null;
+        form.querySelectorAll("[data-advanced]").forEach(function (el) {
+          const row = el.closest(".row.mb-3");
+          if (!row || (last && last.row === row)) return;
+          let between = last && last.row.nextElementSibling;
+          while (between && between.classList.contains("drift-advanced-toggle")) between = between.nextElementSibling;
+          if (last && between === row) last.run.push(row);
+          else runs.push([row]);
+          last = {row: row, run: runs[runs.length - 1]};
+        });
+        return runs;
+      }
+      function advanced() {
+        advancedRuns().forEach(function (rows) {
+          const first = rows[0];
+          const key = (first.querySelector("[data-advanced]") || {}).name;
+          let toggle = first.previousElementSibling;
+          if (!toggle || !toggle.classList.contains("drift-advanced-toggle")) {
+            toggle = document.createElement("div");
+            toggle.className = "row drift-advanced-toggle";
+            toggle.innerHTML = '<div class="col offset-sm-3"><button type="button" ' +
+              'class="btn btn-sm btn-link px-0 py-0 text-decoration-none"></button></div>';
+            first.parentNode.insertBefore(toggle, first);
+            toggle.querySelector("button").addEventListener("click", function () {
+              opened[key] = !isOpen(rows, key);
+              advanced();
+            });
+          }
+          const open = isOpen(rows, key);
+          const inUse = rows.filter(hasValue).length;
+          rows.forEach(function (row) { row.classList.toggle("drift-advanced-hidden", !open); });
+          toggle.classList.toggle("d-none", !rows.some(function (row) { return !row.classList.contains("d-none"); }));
+          toggle.classList.toggle("mb-3", !open);
+          toggle.classList.toggle("mb-2", open);
+          const names = rows.map(function (row) {
+            const label = row.querySelector("label");
+            return label ? label.textContent.replace(/\s*\(advanced\)\s*$/, "").trim() : "";
+          }).filter(Boolean).join(", ");
+          toggle.querySelector("button").innerHTML = '<i class="mdi mdi-chevron-' + (open ? "down" : "right") +
+            '"></i> ' + names + " (advanced)" + (!open && inUse ? " · " + inUse + " in use" : "");
+        });
+      }
+      function isOpen(rows, key) {
+        if (key in opened) return opened[key];
+        return rows.some(function (row) { return hasValue(row) || row.querySelector("[data-advanced-open]"); });
+      }
+      function settle() { update(); update(); advanced(); }  // twice: fields that depend on fields that just changed visibility
+      form.addEventListener("change", settle);
+      document.body.addEventListener("htmx:afterSettle", settle);
+      settle();
+    })();
+  </script>
+{% endblock %}

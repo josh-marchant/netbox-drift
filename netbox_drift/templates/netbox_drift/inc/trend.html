@@ -1,0 +1,8 @@
+<div class="d-flex align-items-end gap-1 px-2" style="height:110px" role="img" aria-label="Open deviations per day, last {{ points|length }} days">
+  {% for p in points %}
+    <div class="flex-fill bg-primary bg-opacity-75 rounded-top" style="height:{{ p.height }}%;min-height:2px" title="{{ p.date }}: {{ p.count }} open"></div>
+  {% endfor %}
+</div>
+<div class="d-flex justify-content-between small text-muted px-2">
+  <span>{{ points.0.date }}</span><span>{% with last=points|last %}{{ last.date }}: {{ last.count }} open{% endwith %}</span>
+</div>

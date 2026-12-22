@@ -1,0 +1,79 @@
+{% extends 'generic/object.html' %}
+{% load helpers %}
+{% load render_table from django_tables2 %}
+
+{% block extra_controls %}
+  {% if perms.netbox_drift.change_snapshot and object.status != 'open' %}
+    <form method="post" action="{% url 'plugins:netbox_drift:snapshot_reprocess' pk=object.pk %}" class="d-inline">{% csrf_token %}
+      <button type="submit" class="btn btn-outline-primary"><i class="mdi mdi-refresh"></i> Reprocess</button></form>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12 col-xl-6">
+    <div class="card">
+      <h2 class="card-header">Snapshot</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">Data source</th><td>{{ object.data_source|linkify }}</td></tr>
+        <tr><th scope="row">Status</th><td>{% badge object.get_status_display bg_color=object.get_status_color %}</td></tr>
+        <tr><th scope="row">Collected at</th><td>{{ object.collected_at|isodatetime|placeholder }}</td></tr>
+        <tr><th scope="row">Received / finished</th><td>{{ object.started|isodatetime }} / {{ object.finished|isodatetime|placeholder }}</td></tr>
+        <tr><th scope="row">Complete scope</th><td>{% checkmark object.complete %}</td></tr>
+        <tr><th scope="row">Scope</th><td><code>{{ object.scope }}</code></td></tr>
+        <tr><th scope="row">Idempotency key</th><td><code>{{ object.idempotency_key|placeholder }}</code></td></tr>
+        <tr><th scope="row">Counts</th><td>{% for k, v in object.counts.items %}<span class="me-2">{{ k }}: <strong>{{ v }}</strong></span>{% endfor %}</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h2 class="card-header">Coverage</h2>
+      <table class="table table-sm">
+        <thead><tr><th>Type</th><th>Observed</th><th>Matched to NetBox</th></tr></thead>
+        {% for row in type_counts %}<tr><td>{{ row.obs_type }}</td><td>{{ row.total }}</td><td>{{ row.matched }}</td></tr>{% endfor %}
+      </table>
+    </div>
+    {% if other_snapshots %}
+      <div class="card">
+        <h2 class="card-header">Compare with</h2>
+        <div class="card-body">
+          <form method="get" action="{% url 'plugins:netbox_drift:snapshot_diff' %}" class="row g-2">
+            <input type="hidden" name="b" value="{{ object.pk }}">
+            <div class="col"><select name="a" class="form-select">{% for s in other_snapshots %}<option value="{{ s.pk }}">#{{ s.pk }} — {{ s.started|isodatetime }}</option>{% endfor %}</select></div>
+            <div class="col-auto"><button class="btn btn-outline-primary" type="submit">Diff</button></div>
+          </form>
+        </div>
+      </div>
+    {% endif %}
+  </div>
+  <div class="col col-12 col-xl-6">
+    <div class="card">
+      <h2 class="card-header">Errors ({{ object.errors|length }})</h2>
+      <ul class="list-group list-group-flush">{% for e in object.errors|slice:":50" %}<li class="list-group-item text-danger"><code>{{ e.pointer }}</code> {{ e.message }}</li>{% empty %}<li class="list-group-item text-muted">None</li>{% endfor %}</ul>
+    </div>
+    <div class="card">
+      <h2 class="card-header">Warnings ({{ object.warnings|length }})</h2>
+      <ul class="list-group list-group-flush">{% for w in object.warnings|slice:":50" %}<li class="list-group-item"><code>{{ w.pointer }}</code> {{ w.message }}</li>{% empty %}<li class="list-group-item text-muted">None</li>{% endfor %}</ul>
+    </div>
+  </div>
+</div>
+{% if ssh_sessions_table %}
+<div class="row">
+  <div class="col col-12">
+    <div class="card">
+      <h2 class="card-header">SSH sessions
+        <a href="{% url 'plugins:netbox_drift:sshsession_list' %}?snapshot_id={{ object.pk }}" class="btn btn-sm btn-outline-secondary float-end">All {{ ssh_session_count }}</a>
+      </h2>
+      <div class="table-responsive">{% render_table ssh_sessions_table 'inc/table.html' %}</div>
+    </div>
+  </div>
+</div>
+{% endif %}
+<div class="row">
+  <div class="col col-12">
+    <div class="card">
+      <h2 class="card-header">Observations</h2>
+      <div class="table-responsive">{% render_table observations_table 'inc/table.html' %}</div>
+    </div>
+  </div>
+</div>
+{% endblock %}

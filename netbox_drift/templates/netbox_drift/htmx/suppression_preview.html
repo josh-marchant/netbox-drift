@@ -1,0 +1,39 @@
+{# The suppression form's live preview. Context: views/deviations.py SuppressionPreviewView. #}
+<div class="card mb-0">
+  <h2 class="card-header">What this would silence</h2>
+  <div class="card-body">
+    {% if not has_criteria %}
+      <p class="text-secondary mb-0">Fill in at least one field under <em>What to silence</em>. A deviation is silenced
+        when it matches every field you fill in, so each one you add narrows it down.</p>
+    {% elif error %}
+      <p class="text-danger mb-0">{{ error }}</p>
+    {% else %}
+      <p class="mb-1"><strong>{{ summary }}</strong></p>
+      <p class="mb-0">
+        {% if existing %}Silencing <strong>{{ now }}</strong> now{% if would %}, and would also silence <strong>{{ would }}</strong> open deviation{{ would|pluralize }}{% endif %}.
+        {% else %}Would silence <strong>{{ would }}</strong> open deviation{{ would|pluralize }}{% if not would %} at the moment; matching ones are silenced as they're detected{% endif %}.{% endif %}
+        {% if elsewhere %}<span class="text-secondary">{{ elsewhere }} more match{{ elsewhere|pluralize:"es," }} but {{ elsewhere|pluralize:"is,are" }} already silenced by another suppression.</span>{% endif %}
+      </p>
+      {% if off %}<p class="text-warning small mt-2 mb-0">{{ off }}</p>{% endif %}
+      {% if broad %}<p class="text-warning small mt-2 mb-0"><i class="mdi mdi-alert-outline"></i> That's a lot of deviations: check it isn't broader than you meant.</p>{% endif %}
+      <p class="small text-secondary mt-2 mb-0">A deviation must match every field you fill in.</p>
+    {% endif %}
+  </div>
+  {% if shown %}
+    <ul class="list-group list-group-flush">
+      {% for d in shown %}
+        <li class="list-group-item py-2">
+          <a href="{{ d.get_absolute_url }}" target="_blank">{{ d.object_label }}</a>
+          <span class="text-secondary">· {{ d.field_label|default:d.issue_name }}</span>
+          {% if d.status == "suppressed" %}<span class="badge text-bg-gray">silenced now</span>{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+    {% if more > 0 or list_url %}
+      <div class="card-footer small">
+        {% if more > 0 %}and {{ more }} more{% endif %}
+        {% if list_url %}{% if more > 0 %} · {% endif %}<a href="{{ list_url }}" target="_blank">Show them on Deviations</a>{% endif %}
+      </div>
+    {% endif %}
+  {% endif %}
+</div>

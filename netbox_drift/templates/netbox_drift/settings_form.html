@@ -1,0 +1,29 @@
+{% extends 'generic/_base.html' %}
+{% load form_helpers %}
+
+{% block title %}{{ title }}{% endblock %}
+
+{% block controls %}
+  {% if test_url and perms.netbox_drift.test_emailsettings %}
+    <form method="post" action="{{ test_url }}" class="d-inline">{% csrf_token %}
+      <button type="submit" class="btn btn-outline-primary"><i class="mdi mdi-email-check-outline"></i> Send test email to me</button></form>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="row"><div class="col col-12 col-lg-8 offset-lg-2">
+  <form method="post">
+    {% csrf_token %}
+    {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+    {% for fieldset in form.fieldsets %}
+      <div class="field-group my-4">
+        {% if fieldset.name %}<div class="row"><h2 class="col-9 offset-3">{{ fieldset.name }}</h2></div>{% endif %}
+        {% for name in fieldset.items %}{% with field=form|getfield:name %}{% if field %}{% render_field field %}{% endif %}{% endwith %}{% endfor %}
+      </div>
+    {% endfor %}
+    {% if perms.netbox_drift.change_emailsettings or perms.netbox_drift.change_driftsettings %}
+      <div class="text-end"><button type="submit" class="btn btn-primary">Save</button></div>
+    {% endif %}
+  </form>
+</div></div>
+{% endblock %}

@@ -1,0 +1,64 @@
+{% extends 'generic/_base.html' %}
+{% load helpers %}
+
+{% block title %}Drift overview{% endblock %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12 col-xl-4">
+    <div class="card">
+      <h2 class="card-header">Active deviations by severity <span class="badge text-bg-secondary">{{ total_active }}</span></h2>
+      <ul class="list-group list-group-flush">
+        {% for value, label, color, count in severity_rows %}
+          <li class="list-group-item d-flex justify-content-between"><a href="{% url 'plugins:netbox_drift:deviation_list' %}?severity={{ value }}&active=true">{% badge label bg_color=color %}</a><strong>{{ count }}</strong></li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+  <div class="col col-12 col-xl-4">
+    <div class="card">
+      <h2 class="card-header">By kind</h2>
+      <ul class="list-group list-group-flush">
+        {% for value, label, color, count in kind_rows %}
+          <li class="list-group-item d-flex justify-content-between"><a href="{% url 'plugins:netbox_drift:deviation_list' %}?kind={{ value }}&active=true">{{ label }}</a><strong>{{ count }}</strong></li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+  <div class="col col-12 col-xl-4">
+    <div class="card">
+      <h2 class="card-header">By status (all time)</h2>
+      <ul class="list-group list-group-flush">
+        {% for value, label, color, count in status_rows %}
+          <li class="list-group-item d-flex justify-content-between"><a href="{% url 'plugins:netbox_drift:deviation_list' %}?status={{ value }}">{% badge label bg_color=color %}</a><strong>{{ count }}</strong></li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</div>
+<div class="row">
+  <div class="col col-12">
+    <div class="card"><h2 class="card-header">Open deviations, last 30 days</h2><div class="card-body">{% include 'netbox_drift/inc/trend.html' %}</div></div>
+  </div>
+</div>
+<div class="row">
+  <div class="col col-12 col-xl-6">
+    <div class="card">
+      <h2 class="card-header">Data sources</h2>
+      <table class="table table-sm mb-0">
+        <thead><tr><th>Source</th><th>Type</th><th>Last success</th><th>Failures</th><th>Deviations</th></tr></thead>
+        {% for s in sources %}<tr><td>{{ s|linkify }}</td><td>{{ s.get_type_display }}</td><td>{{ s.last_success|isodatetime|placeholder }}</td><td>{% if s.consecutive_failures %}<span class="text-danger">{{ s.consecutive_failures }}</span>{% else %}0{% endif %}</td><td>{{ s.open }}</td></tr>
+        {% empty %}<tr><td colspan="5" class="text-muted">No data sources yet. <a href="{% url 'plugins:netbox_drift:datasource_add' %}">Add one</a>.</td></tr>{% endfor %}
+      </table>
+    </div>
+  </div>
+  <div class="col col-12 col-xl-3">
+    <div class="card"><h2 class="card-header">Top sites</h2>
+      <ul class="list-group list-group-flush">{% for row in top_sites %}<li class="list-group-item d-flex justify-content-between"><a href="{% url 'plugins:netbox_drift:deviation_list' %}?site_id={{ row.site_id }}&active=true">{{ row.site__name }}</a><strong>{{ row.n }}</strong></li>{% empty %}<li class="list-group-item text-muted">None</li>{% endfor %}</ul></div>
+  </div>
+  <div class="col col-12 col-xl-3">
+    <div class="card"><h2 class="card-header">Top devices</h2>
+      <ul class="list-group list-group-flush">{% for row in top_devices %}<li class="list-group-item d-flex justify-content-between"><a href="{% url 'plugins:netbox_drift:deviation_list' %}?device_id={{ row.device_id }}&active=true">{{ row.device__name }}</a><strong>{{ row.n }}</strong></li>{% empty %}<li class="list-group-item text-muted">None</li>{% endfor %}</ul></div>
+  </div>
+</div>
+{% endblock %}

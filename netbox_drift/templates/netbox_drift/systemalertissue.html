@@ -1,0 +1,36 @@
+{% extends 'generic/object.html' %}
+{% load helpers %}
+{% load render_table from django_tables2 %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12 col-xl-6">
+    <div class="card">
+      <h2 class="card-header">System alert issue</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">Problem</th><td>{% badge object.get_category_display bg_color=object.get_category_color %}</td></tr>
+        <tr><th scope="row">About</th><td>{% if object.credential %}{{ object.credential|linkify }}{% else %}{{ object.data_source|linkify|placeholder }}{% endif %}</td></tr>
+        {% if object.target %}<tr><th scope="row">Device</th><td>{{ object.target }}</td></tr>{% endif %}
+        <tr><th scope="row">Detail</th><td>{{ object.detail|placeholder }}</td></tr>
+        <tr><th scope="row">Status</th><td>{% if object.is_open %}<span class="badge text-bg-red">Open</span>{% else %}<span class="badge text-bg-green">Resolved</span> {{ object.resolved_at|isodatetime }}{% endif %}</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="col col-12 col-xl-6">
+    <div class="card">
+      <h2 class="card-header">Alerting</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">First seen</th><td>{{ object.first_seen|isodatetime }}</td></tr>
+        <tr><th scope="row">Last seen</th><td>{{ object.last_seen|isodatetime }}</td></tr>
+        <tr><th scope="row">Last emailed</th><td>{{ object.last_notified|isodatetime|placeholder }}</td></tr>
+        <tr><th scope="row">Emails</th><td>{{ object.notify_count }}</td></tr>
+      </table>
+      <div class="card-footer text-muted small">Recipients and timing are set in <a href="{% url 'plugins:netbox_drift:settings' %}#system-alerts">Drift settings &rarr; System alerts</a>.</div>
+    </div>
+  </div>
+</div>
+<div class="row"><div class="col col-12">
+  <div class="card"><h2 class="card-header">Emails</h2>
+    <div class="table-responsive">{% render_table notifications_table 'inc/table.html' %}</div></div>
+</div></div>
+{% endblock %}

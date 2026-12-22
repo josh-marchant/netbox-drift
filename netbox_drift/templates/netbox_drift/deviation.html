@@ -1,0 +1,227 @@
+{% extends 'generic/object.html' %}
+{% load helpers %}
+{% load render_table from django_tables2 %}
+
+{% block breadcrumbs %}
+  <li class="breadcrumb-item"><a href="{% url 'plugins:netbox_drift:deviation_list' %}">Deviations</a></li>
+  <li class="breadcrumb-item"><a href="{{ same_url }}">{{ object.issue_name }}</a></li>
+{% endblock %}
+
+{% block title %}{{ object.headline }}{% endblock %}
+
+{% block subtitle %}
+  <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
+    {% badge object.get_status_display bg_color=object.get_status_color %}
+    {% badge object.get_severity_display bg_color=object.get_severity_color %}
+    {% badge object.get_kind_display bg_color=object.get_kind_color %}
+    {% if object.flapping %}<span class="badge text-bg-purple" title="Keeps reopening; immediate alerts are held to the digest">flapping</span>{% endif %}
+    {% if object.informational %}<span class="badge text-bg-gray">info only</span>{% endif %}
+    <span class="text-secondary">
+      {% if parent %}<a href="{{ parent.get_absolute_url }}">{{ parent }}</a>{% endif %}{% if netbox_object and netbox_object != parent %}{% if parent %} › {% endif %}<a href="{{ netbox_object.get_absolute_url }}">{{ object.name }}</a>{% elif not parent %}{{ object.name }}{% endif %}
+      · {% if object.check_definition %}{{ object.check_definition|linkify }}{% elif object.compliance_rule %}{{ object.compliance_rule|linkify }}{% endif %}
+    </span>
+  </div>
+{% endblock %}
+
+{% block extra_controls %}
+  {% if can_apply %}
+    <a href="{% url 'plugins:netbox_drift:deviation_review' %}?pk={{ object.pk }}&return_url={{ object.get_absolute_url|urlencode }}" class="btn btn-green"><i class="mdi mdi-wrench"></i> Review fix</a>
+  {% elif object.kind == 'config' %}
+    <a href="{% url 'plugins:netbox_drift:deviation_configdiff' pk=object.pk %}" class="btn btn-cyan"><i class="mdi mdi-file-compare"></i> Config diff</a>
+  {% endif %}
+  {% if can_change and object.status == 'open' or can_change and object.status == 'stale' %}
+    <a href="{% url 'plugins:netbox_drift:deviation_action' pk=object.pk action='acknowledge' %}" class="btn btn-yellow"><i class="mdi mdi-eye-check-outline"></i> Acknowledge</a>
+  {% endif %}
+  {% if can_change or can_suppress or edit_url %}
+    <div class="dropdown d-inline-block">
+      <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">More</button>
+      <ul class="dropdown-menu dropdown-menu-end">
+        {% if can_change %}
+          {% if object.is_active and object.status != 'dismissed' %}
+            <li><a class="dropdown-item" href="{% url 'plugins:netbox_drift:deviation_action' pk=object.pk action='dismiss' %}"><i class="mdi mdi-close-circle-outline"></i> Dismiss…</a></li>
+          {% endif %}
+          {% if object.status == 'dismissed' or object.status == 'acknowledged' %}
+            <li>
+              <form method="post" action="{% url 'plugins:netbox_drift:deviation_action' pk=object.pk action='reopen' %}">{% csrf_token %}
+                <button type="submit" class="dropdown-item"><i class="mdi mdi-restore"></i> Reopen</button>
+              </form>
+            </li>
+          {% endif %}
+          {% if object.assigned_to %}
+            <li>
+              <form method="post" action="{% url 'plugins:netbox_drift:deviation_action' pk=object.pk action='unassign' %}">{% csrf_token %}
+                <button type="submit" class="dropdown-item"><i class="mdi mdi-account-remove-outline"></i> Unassign</button>
+              </form>
+            </li>
+          {% endif %}
+          <li><a class="dropdown-item" href="{% url 'plugins:netbox_drift:deviation_action' pk=object.pk action='comment' %}"><i class="mdi mdi-comment-outline"></i> Comment…</a></li>
+        {% endif %}
+        {% if can_suppress and object.is_active %}
+          <li><a class="dropdown-item" href="{% url 'plugins:netbox_drift:deviation_suppress' pk=object.pk %}"><i class="mdi mdi-volume-off"></i> Suppress…</a></li>
+        {% endif %}
+        {% if edit_url %}
+          <li><hr class="dropdown-divider"></li>
+          <li><a class="dropdown-item" href="{{ edit_url }}"><i class="mdi mdi-pencil"></i> Edit the {{ netbox_object|meta:"verbose_name" }} in NetBox</a></li>
+        {% endif %}
+      </ul>
+    </div>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+{% if suppressed_by %}
+  <div class="alert alert-secondary d-flex flex-wrap align-items-center gap-2" role="status">
+    <i class="mdi mdi-volume-off"></i>
+    <span class="me-auto">Silenced by suppression <a href="{{ suppressed_by.get_absolute_url }}">{{ suppressed_by }}</a>
+      {% if suppressed_by.expires_at %}until {{ suppressed_by.expires_at|isodatetime }}{% else %}with no expiry{% endif %}{% if suppressed_by.reason %}: {{ suppressed_by.reason|truncatechars:120 }}{% endif %}</span>
+    {% if can_change_suppression %}
+      <form method="post" action="{% url 'plugins:netbox_drift:suppression_change' pk=suppressed_by.pk action='disable' %}" class="d-inline">{% csrf_token %}
+        <input type="hidden" name="return_url" value="{{ object.get_absolute_url }}">
+        <button type="submit" class="btn btn-sm btn-outline-secondary"
+                {% if suppressed_count > 1 %}onclick="return confirm('This suppression silences {{ suppressed_count }} deviations. Turn it off for all of them?')"{% endif %}>Turn off suppression{% if suppressed_count > 1 %} ({{ suppressed_count }} deviations){% endif %}</button>
+      </form>
+    {% endif %}
+  </div>
+{% endif %}
+<div class="row">
+  <div class="col col-12 col-xl-7">
+
+    <div class="card">
+      <h2 class="card-header">What's wrong</h2>
+      {% if object.compliance_rule %}
+        <div class="card-body">
+          <div class="mb-1">{{ object.problem_html }}</div>
+          <p class="small text-secondary mb-0">Compliance rule {{ object.compliance_rule|linkify }}: checks NetBox data only, daily and on demand.{% if explain %} {{ explain }}{% endif %}</p>
+        </div>
+      {% else %}
+      {% if object.message_parts %}
+        <div class="card-body border-bottom">{{ object.problem_html }}</div>
+      {% elif object.headline != object.problem %}
+        <div class="card-body border-bottom"><p class="mb-0">{{ object.problem }}</p></div>
+      {% endif %}
+      {% if object.field_diffs %}
+        <table class="table table-hover mb-0">
+          <thead><tr><th>Field</th><th>On the network</th><th>In NetBox</th></tr></thead>
+          {% for name, diff in object.field_diffs.items %}
+            <tr>
+              <td>{{ diff.label|default:name }}</td>
+              <td><code>{{ diff.observed|default_if_none:"—" }}</code></td>
+              <td><code>{{ diff.documented|default_if_none:"—" }}</code></td>
+            </tr>
+          {% endfor %}
+        </table>
+      {% endif %}
+      {% if object.conflicts %}
+        <div class="card-body border-top">
+          <strong>Sources disagree.</strong> The highest-priority source wins:
+          <ul class="mb-0">{% for source, value in object.conflicts.items %}<li>{{ source }}: <code>{{ value }}</code></li>{% endfor %}</ul>
+        </div>
+      {% endif %}
+      {% if explain %}
+        <div class="card-body border-top">
+          <div class="small text-secondary mb-1">About this check</div>
+          {{ explain }}
+        </div>
+      {% endif %}
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <h2 class="card-header">Fix</h2>
+      <div class="card-body">
+        {% if object.kind == 'config' %}
+          <p class="mb-0">Config deviations aren't fixed in NetBox. Open the <a href="{% url 'plugins:netbox_drift:deviation_configdiff' pk=object.pk %}">config diff</a> for the lines to paste on the device.</p>
+        {% elif object.informational %}
+          <p class="mb-0 text-secondary">This field is NetBox-owned (Drift settings), so the difference is shown for information only.</p>
+        {% elif object.proposed_change and object.can_apply %}
+          <p class="mb-1"><i class="mdi mdi-wrench text-success"></i> <strong>{{ object.proposed_change.summary }}</strong></p>
+          <p class="text-secondary small mb-0">Nothing changes until you review it and apply it{% if can_apply %} with <em>Review fix</em>{% endif %}.</p>
+        {% elif object.proposed_change %}
+          <p class="mb-1">{{ object.proposed_change.summary }}</p>
+          <p class="text-secondary small mb-0">{{ no_fix_reason|default:"Can't be applied in its current status." }}</p>
+        {% elif edit_url and object.kind == 'compliance' %}
+          <p class="mb-0">No automatic fix. <a href="{{ edit_url }}">Edit the {{ netbox_object|meta:"verbose_name" }} in NetBox</a>; the next evaluation confirms it.</p>
+        {% elif object.no_fix_note %}
+          <p class="mb-1">No automatic fix yet.</p>
+          <p class="mb-0">{{ object.no_fix_note }}</p>
+          {% if related_first %}
+            <a href="{{ related_first.get_absolute_url }}" class="btn btn-sm btn-outline-primary mt-2">Open {{ related_first.issue_name }} for {{ related_first.object_label }}</a>
+          {% endif %}
+        {% else %}
+          <p class="mb-1">No automatic fix.</p>
+          <p class="text-secondary small mb-0">{% if object.check_definition.no_fix_reason %}{{ object.check_definition.no_fix_reason }} {% endif %}Change NetBox or the network; the next snapshot confirms it.</p>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if runs %}
+      <div class="card">
+        <h2 class="card-header">Remediation runs</h2>
+        <ul class="list-group list-group-flush">{% for run in runs %}<li class="list-group-item">{{ run|linkify }} {% badge run.get_status_display bg_color=run.get_status_color %} {{ run.user }} {{ run.created|isodatetime }}</li>{% endfor %}</ul>
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="col col-12 col-xl-5">
+    <div class="card">
+      <h2 class="card-header">Details</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">Status</th><td>{% badge object.get_status_display bg_color=object.get_status_color %}{% if object.branch_name %} <small class="text-secondary">branch {{ object.branch_name }}</small>{% endif %}</td></tr>
+        <tr><th scope="row">Assigned to</th><td>{{ object.assigned_to|placeholder }}</td></tr>
+        <tr><th scope="row">Device / VM</th><td>{{ parent|linkify|placeholder }}</td></tr>
+        <tr><th scope="row">Object</th><td>{% if netbox_object %}{{ netbox_object|linkify }}{% else %}{{ object.name }} <span class="text-secondary">(not in NetBox)</span>{% endif %}</td></tr>
+        <tr><th scope="row">Site</th><td>{{ object.site|linkify|placeholder }}</td></tr>
+        <tr><th scope="row">Tenant</th><td>{{ object.tenant|linkify|placeholder }}</td></tr>
+        <tr><th scope="row">Reported by</th><td>{% if object.compliance_rule %}Compliance rule (NetBox data){% else %}{% for s in object.data_sources.all %}{{ s|linkify }}{% if not forloop.last %}, {% endif %}{% empty %}&mdash;{% endfor %}{% endif %}</td></tr>
+        <tr><th scope="row">First seen</th><td>{{ object.first_seen|isodatetime }} <small class="text-secondary">({{ object.first_seen|timesince }} ago)</small></td></tr>
+        <tr><th scope="row">Last seen</th><td>{{ object.last_seen|isodatetime }}</td></tr>
+        <tr><th scope="row">Seen</th><td>{{ object.occurrences }} time{{ object.occurrences|pluralize }}{% if object.reopen_count %} <small class="text-secondary">(reopened {{ object.reopen_count }}×)</small>{% endif %}</td></tr>
+      </table>
+    </div>
+
+    {% if same_count or parent_count %}
+      <div class="card">
+        <h2 class="card-header">Related</h2>
+        <ul class="list-group list-group-flush">
+          {% if same_count %}
+            <li class="list-group-item d-flex justify-content-between align-items-center">
+              <span>The same problem on {{ same_count }} other object{{ same_count|pluralize }}</span>
+              <a href="{{ same_url }}" class="btn btn-sm btn-outline-secondary">Show</a>
+            </li>
+          {% endif %}
+          {% if parent_count %}
+            <li class="list-group-item d-flex justify-content-between align-items-center">
+              <span>{{ parent_count }} other open problem{{ parent_count|pluralize }} on {{ parent }}</span>
+              <a href="{{ parent_url }}" class="btn btn-sm btn-outline-secondary">Show</a>
+            </li>
+          {% endif %}
+        </ul>
+      </div>
+    {% endif %}
+
+    {% include 'inc/panels/tags.html' %}
+    {% include 'inc/panels/custom_fields.html' %}
+
+    <div class="card">
+      <h2 class="card-header">Technical details</h2>
+      <div class="card-body">
+        <div class="small mb-2">Fingerprint <code>{{ object.fingerprint|truncatechars:24 }}</code></div>
+        {% if evidence %}
+          <details class="mb-2"><summary>Raw observation{% if object.observation %} <small class="text-secondary">from {{ object.observation.in_snapshot }}</small>{% endif %}</summary><pre class="mt-2">{{ evidence }}</pre></details>
+        {% endif %}
+        {% if proposal_json %}
+          <details><summary>Proposed change (JSON)</summary><pre class="mt-2">{{ proposal_json }}</pre></details>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+<div class="row">
+  <div class="col col-12">
+    <div class="card">
+      <h2 class="card-header">History</h2>
+      <div class="table-responsive">{% render_table events_table 'inc/table.html' %}</div>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,73 @@
+# netbox-drift development stack.
+#
+# Runs NetBox 4.5.5 with netbox-drift and netbox-branching against a *copy* of the existing local development
+# database (database "netbox_drift" on the netbox-nable-ncentral-dev Postgres), so drift testing never changes the
+# original. See development/README.md for creating the copy. Shared secrets (SECRET_KEY, DB password, token pepper)
+# are read from the existing stack's .env by path and are never copied into this repository.
+name: netbox-drift-dev
+
+x-netbox: &netbox
+  image: netbox-drift-dev:latest
+  env_file:
+    - ../../netbox-nable-ncentral/development/.env
+    - .env
+  environment:
+    DB_HOST: postgres
+    DB_NAME: netbox_drift
+    DB_USER: netbox
+    REDIS_HOST: redis
+    REDIS_CACHE_HOST: redis
+    REDIS_DATABASE: "4"
+    REDIS_CACHE_DATABASE: "5"
+    PYTHONPATH: /opt/netbox-plugins
+    PYTHONDONTWRITEBYTECODE: "1"
+    SKIP_SUPERUSER: "true"
+  volumes:
+    - ./configuration/plugins.py:/etc/netbox/config/plugins.py:ro
+    - ../netbox_drift:/opt/netbox-plugins/netbox_drift:ro
+  networks: [shared]
+  restart: unless-stopped
+
+services:
+  drift-netbox:
+    <<: *netbox
+    build:
+      context: ..
+      dockerfile: development/Dockerfile
+    ports:
+      - "127.0.0.1:8010:8080"
+    healthcheck:
+      test: curl -f http://localhost:8080/login/ || exit 1
+      start_period: 180s
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # Default NetBox queues (processing, alerts, maintenance, applies).
+  drift-worker:
+    <<: *netbox
+    command: /opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py rqworker high default low
+    pull_policy: never
+    depends_on:
+      drift-netbox:
+        condition: service_healthy
+    healthcheck:
+      test: ps -aux | grep -v grep | grep -q rqworker || exit 1
+      interval: 15s
+
+  # Dedicated collector queue so device polling never delays NetBox's other jobs.
+  drift-collect:
+    <<: *netbox
+    command: /opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py rqworker netbox_drift.collect
+    pull_policy: never
+    depends_on:
+      drift-netbox:
+        condition: service_healthy
+    healthcheck:
+      test: ps -aux | grep -v grep | grep -q rqworker || exit 1
+      interval: 15s
+
+networks:
+  shared:
+    name: netbox-nable-ncentral-dev_default
+    external: true

@@ -1,0 +1,1 @@
+[NetBox Drift] Digest: {{ new_count }} new, {{ total_open }} open, {{ closed_count }} closed - {{ rule.name }}

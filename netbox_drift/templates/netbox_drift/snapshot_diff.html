@@ -1,0 +1,31 @@
+{% extends 'generic/_base.html' %}
+{% load helpers %}
+
+{% block title %}Snapshot diff #{{ a.pk }} → #{{ b.pk }}{% endblock %}
+
+{% block content %}
+<div class="row"><div class="col col-12">
+  <div class="card">
+    <div class="card-body">
+      <form method="get" class="row g-2 align-items-end">
+        <input type="hidden" name="a" value="{{ a.pk }}"><input type="hidden" name="b" value="{{ b.pk }}">
+        <div class="col-auto">From {{ a|linkify }} ({{ a.started|isodatetime }}) to {{ b|linkify }} ({{ b.started|isodatetime }})</div>
+        <div class="col-auto"><select name="device" class="form-select"><option value="">All devices</option>
+          {% for pk, name in devices %}<option value="{{ pk }}" {% if device_id|stringformat:"s" == pk|stringformat:"s" %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+        <div class="col-auto"><button class="btn btn-primary">Filter</button></div>
+      </form>
+      <p class="mt-3 mb-0"><strong>{{ result.summary.added }}</strong> added, <strong>{{ result.summary.removed }}</strong> removed, <strong>{{ result.summary.changed }}</strong> changed.</p>
+    </div>
+  </div>
+  <div class="card"><h2 class="card-header">Changed</h2>
+    <table class="table table-sm mb-0"><thead><tr><th>Type</th><th>Key</th><th>Field</th><th>Before</th><th>After</th></tr></thead>
+    {% for c in result.changed %}{% for f in c.fields %}<tr><td>{{ c.type }}</td><td><code>{{ c.key }}</code></td><td>{{ f.field }}</td><td class="text-danger">{{ f.before|default_if_none:"—" }}</td><td class="text-success">{{ f.after|default_if_none:"—" }}</td></tr>{% endfor %}{% empty %}<tr><td colspan="5" class="text-muted">No changes</td></tr>{% endfor %}
+    </table></div>
+  <div class="row">
+    <div class="col col-12 col-xl-6"><div class="card"><h2 class="card-header">Added</h2>
+      <ul class="list-group list-group-flush">{% for o in result.added|slice:":200" %}<li class="list-group-item">{{ o.obs_type }} <code>{{ o.natural_key }}</code></li>{% empty %}<li class="list-group-item text-muted">None</li>{% endfor %}</ul></div></div>
+    <div class="col col-12 col-xl-6"><div class="card"><h2 class="card-header">Removed</h2>
+      <ul class="list-group list-group-flush">{% for o in result.removed|slice:":200" %}<li class="list-group-item">{{ o.obs_type }} <code>{{ o.natural_key }}</code></li>{% empty %}<li class="list-group-item text-muted">None</li>{% endfor %}</ul></div></div>
+  </div>
+</div></div>
+{% endblock %}

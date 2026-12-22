@@ -1,0 +1,29 @@
+{% extends 'generic/_base.html' %}
+{% load form_helpers %}
+
+{% block title %}Onboard by address{% endblock %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12 col-lg-8 offset-lg-2">
+    <div class="card">
+      <div class="card-body">
+        <p class="text-secondary">
+          For a device that isn't in NetBox and that no source lists: a new switch, router or firewall, or a Dell
+          server through its iDRAC. Drift logs in to the address with the credential you choose and reads what the
+          device reports. Nothing is created yet: on the next page you confirm the name, device type, site and role.
+          Drift then creates the device with its management interface and IP, and collects everything else from it.
+        </p>
+        <form method="post">
+          {% csrf_token %}
+          {% for field in form %}{% render_field field %}{% endfor %}
+          <div class="text-end">
+            <a href="{{ return_url }}" class="btn btn-outline-secondary">Cancel</a>
+            <button type="submit" class="btn btn-primary"><i class="mdi mdi-lan-connect"></i> Connect</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

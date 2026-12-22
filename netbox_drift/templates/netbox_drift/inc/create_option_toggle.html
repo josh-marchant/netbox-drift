@@ -1,0 +1,125 @@
+{# Inputs marked data-create-for="<picker name>" (e.g. "New interface name") show only while that picker is set to #}
+{# its "Create new …" entry (value "null"); hidden ones are disabled so they're neither required nor sent. Shown ones #}
+{# are required unless marked data-create-optional (a part number, a bay position). #}
+<script>
+  (function () {
+    function toggle(root) {
+      (root || document).querySelectorAll("[data-create-for]").forEach(function (input) {
+        const form = input.form || document;
+        const picker = form.querySelector('[name="' + input.dataset.createFor + '"]');
+        const fix = input.closest(".drift-fix, tr.drift-change");
+        const on = !!picker && !picker.disabled && picker.value === "null" && !(fix && fix.classList.contains("opacity-50"));
+        const box = input.closest(".drift-field") || input.closest("tr");
+        if (box) box.classList.toggle("d-none", !on);
+        input.disabled = !on;
+        input.required = on && input.dataset.createOptional !== "true";
+      });
+    }
+    // Inputs marked data-shown-when="<input name>=<value>|<value>" (e.g. the device picker under "Assign to") show
+    // only while that input (a radio group or select) has one of those values; hidden ones are disabled, so not sent.
+    function shownWhen(root) {
+      (root || document).querySelectorAll("[data-shown-when]").forEach(function (input) {
+        const form = input.form || document;
+        const [name, values] = input.dataset.shownWhen.split("=");
+        const control = form.querySelector('[name="' + name + '"]:checked') ||
+          form.querySelector('select[name="' + name + '"]');
+        const fix = input.closest(".drift-fix, tr.drift-change");
+        const on = !!control && !control.disabled && values.split("|").includes(control.value) &&
+          !(fix && fix.classList.contains("opacity-50"));
+        const box = input.closest(".drift-field") || input.closest("tr") || input.closest(".drift-input");
+        if (box) box.classList.toggle("d-none", !on);
+        input.disabled = !on;
+        if (input.tomselect) { on ? input.tomselect.enable() : input.tomselect.disable(); }
+        // A tick box's hidden companion (NetBox's checkbox widget) goes with it.
+        form.querySelectorAll('input[type="hidden"][name="' + input.name + '"]').forEach(function (h) { h.disabled = !on; });
+      });
+    }
+    // Pickers with data-existing-value get a "Use existing vmnicN" entry under NetBox's own null entry. NetBox's
+    // picker clears its options on every API load, so the entry is added again after each load.
+    function addExisting(root) {
+      (root || document).querySelectorAll("select[data-existing-value]").forEach(function (select) {
+        const ts = select.tomselect;
+        if (!ts) {
+          // NetBox turns selects into pickers after the content settles: try again shortly.
+          const tries = Number(select.dataset.existingTries || 0);
+          if (tries < 40) {
+            select.dataset.existingTries = String(tries + 1);
+            setTimeout(function () { addExisting(select.parentNode); }, 100);
+          }
+          return;
+        }
+        if (ts.driftExisting) return;
+        ts.driftExisting = true;
+        const option = {};
+        option[ts.settings.valueField] = select.dataset.existingValue;
+        option[ts.settings.labelField] = select.dataset.existingLabel;
+        option.$order = -1;  // always first, above NetBox's own "Create new …" entry and the API results
+        const load = ts.load.bind(ts);
+        ts.load = function (value, preserve) {
+          load(value, preserve);
+          if (!value) ts.addOption(Object.assign({}, option));
+        };
+        if (ts.options[select.dataset.existingValue]) {
+          ts.updateOption(select.dataset.existingValue, Object.assign({}, option));  // pre-selected: show its label
+        } else {
+          ts.addOption(Object.assign({}, option));
+        }
+      });
+    }
+
+    // "What happens" lines follow their picker's choice.
+    function explain(root) {
+      (root || document).querySelectorAll("[data-explain-for]").forEach(function (line) {
+        const scope = line.closest("form") || document;
+        const picker = scope.querySelector('[name="' + line.dataset.explainFor + '"]');
+        if (!picker) return;
+        const d = picker.dataset;
+        const value = picker.value;
+        const existing = d.existingValue && value === d.existingValue;
+        const nameField = d.newNameField ? scope.querySelector('[name="' + d.newNameField + '"]') : null;
+        const deleted = d.existingName && !existing ? " The separate " + d.existingName + " interface is then deleted." : "";
+        const labelled = d.setLabel !== "false";  // iDRAC ports: only the MAC is recorded, never a label
+        const label = labelled ? "label " + d.alias + ", " : "";
+        let text;
+        if (!value) {
+          text = "Choose the port.";
+        } else if (existing) {
+          text = "Keeps " + d.existingName + " as this adapter's port: label " + d.alias + ", primary MAC " + d.mac +
+            ". Nothing is deleted.";
+        } else if (value === "null") {
+          const name = nameField && nameField.value.trim() ? "'" + nameField.value.trim() + "'" : "(name it below)";
+          text = "Creates a new " + (d.newType || "") + " interface " + name +
+            (labelled ? " with label " + d.alias + " and MAC " : " with MAC ") + d.mac + "." + deleted;
+        } else {
+          const port = picker.selectedOptions[0] ? picker.selectedOptions[0].text : "the chosen port";
+          text = d.alias + " is recorded on " + port + ": " + label + "MAC " + d.mac +
+            (d.existingName ? " (moved from " + d.existingName + ")" : "") + "." + deleted;
+        }
+        line.textContent = text;
+        line.classList.toggle("text-danger", !!deleted);
+        line.classList.toggle("text-success", !deleted && !!value);
+      });
+    }
+    window.driftCreateToggle = function (root) { addExisting(root); toggle(root); shownWhen(root); explain(root); };
+    if (!window.driftCreateToggleBound) {
+      window.driftCreateToggleBound = true;
+      document.addEventListener("change", function (event) {
+        if (event.target.matches("select, input.drift-include, input[type=radio]")) {
+          toggle(document); shownWhen(document); explain(document);
+        }
+      });
+      document.addEventListener("input", function (event) {
+        if (event.target.matches("[data-create-for]")) explain(document);
+      });
+      document.body.addEventListener("htmx:afterSettle", function () {
+        addExisting(document); toggle(document); shownWhen(document); explain(document);
+      });
+      document.addEventListener("DOMContentLoaded", function () { addExisting(document); });
+      window.addEventListener("load", function () { addExisting(document); });
+    }
+    addExisting(document);
+    toggle(document);
+    shownWhen(document);
+    explain(document);
+  })();
+</script>

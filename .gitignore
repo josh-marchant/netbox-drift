@@ -1,0 +1,20 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.env
+development/.env
+*.sqlite3
+# Captured device output and exported inventory contain real network data; keep them out of the repository.
+captures/
+*.capture.txt
+to-do
+to-do.md
+.playwright-mcp/
+# Local working notes and tool state: never published.
+.claude/
+CLAUDE.md
+plan.md
+docs/superpowers/

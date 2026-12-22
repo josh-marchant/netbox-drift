@@ -1,0 +1,167 @@
+{% extends 'generic/_base.html' %}
+{% load form_helpers %}
+{% load helpers %}
+
+{% block title %}Review fix{{ deviations|length|pluralize:"es" }}{% endblock %}
+
+{% block content %}
+<form method="post" action="{% url 'plugins:netbox_drift:deviation_review' %}">
+  {% csrf_token %}
+  {% if deviations %}<input type="hidden" name="_apply" value="1">{% endif %}
+  <input type="hidden" name="return_url" value="{{ return_url }}">
+  {% if onboarding %}<input type="hidden" name="onboarding" value="{{ onboarding }}">{% endif %}
+  {% if onboard %}<input type="hidden" name="onboard" value="{{ onboard }}">{% endif %}
+  {% for d in deviations %}<input type="hidden" name="pk" value="{{ d.pk }}">{% endfor %}
+
+  {% if error %}
+    <div class="alert alert-danger">{{ error }}</div>
+  {% elif not deviations %}
+    <div class="alert alert-warning">None of the selected deviations has an applicable fix.</div>
+  {% endif %}
+  {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+
+  {% if deviations %}
+    <div class="card">
+      <h2 class="card-header">
+        Applying {{ summary }}
+      </h2>
+      <div class="table-responsive">
+        <table class="table table-hover table-sm mb-0">
+          <thead>
+            <tr><th>Object</th><th>Change</th>{% if has_inputs %}<th>Inputs</th>{% endif %}{% if run %}<th>Result</th>{% endif %}</tr>
+          </thead>
+          <tbody>
+            {# A heading per device/VM, then one row per NetBox object: fixes to the same object are written together, #}
+            {# so each change shows once. #}
+            {% regroup groups by parent as by_parent %}
+            {% for block in by_parent %}
+              <tr class="table-active">
+                <td colspan="4" class="small">
+                  <strong>{{ block.grouper|default:"Not on a device or VM" }}</strong>
+                  <span class="text-secondary">· {{ block.list|length }} object{{ block.list|length|pluralize }}</span>
+                </td>
+              </tr>
+            {% for group in block.list %}
+              {% with d=group.fixes.0.deviation several=group.fixes|length|add:"-1" %}
+                <tr>
+                  <td>
+                    {% if group.merged %}
+                      {% if group.target.get_absolute_url %}<a href="{{ group.target.get_absolute_url }}">{{ group.target }}</a>{% else %}{{ d.name }}{% endif %}
+                      <div class="small text-secondary">{{ group.fixes|length }} fixes:
+                        {% for row in group.fixes %}<a href="{{ row.deviation.get_absolute_url }}">{{ row.deviation.field_label|default:row.deviation.issue_name }}</a>{% if row.stale %} <span class="badge text-bg-warning" title="{{ row.stale_fields|join:', ' }} changed in NetBox since detection">stale: will be skipped</span>{% elif row.done %} <span class="badge text-bg-green">already in NetBox</span>{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}
+                      </div>
+                    {% else %}
+                      {% for row in group.fixes %}
+                        <div><a href="{{ row.deviation.get_absolute_url }}">{{ row.deviation.name }}</a>
+                          {% if row.stale %}<div><span class="badge text-bg-warning" title="{{ row.stale_fields|join:', ' }} changed in NetBox since detection">stale: will be skipped</span></div>
+                          {% elif row.done %}<div><span class="badge text-bg-green">already in NetBox</span></div>{% endif %}</div>
+                      {% endfor %}
+                    {% endif %}
+                  </td>
+                  <td>
+                    {% if group.merged %}
+                      {% for line in group.changes %}
+                        <div>{{ line.field }}:
+                          {% if line.conflict %}
+                            <span class="badge text-bg-danger">conflict</span>
+                            {% for after, who in line.alternatives %}<strong>{{ after }}</strong> <span class="text-muted">from {{ who }}</span>{% if not forloop.last %}; {% endif %}{% endfor %}
+                            <div class="small text-danger">These fixes want different values: apply them one at a time.</div>
+                          {% else %}
+                            {{ line.before }} → {% if line.done %}<span class="text-muted">{{ line.after }} (already set)</span>{% else %}<strong class="text-success">{{ line.after }}</strong>{% endif %}
+                          {% endif %}
+                        </div>
+                      {% endfor %}
+                    {% else %}
+                      {% for row in group.fixes %}
+                        {% for change in row.changes %}
+                          {% if not change.bound_field or not change.after_field %}{# a choice shown in Inputs isn't repeated here #}
+                          <div>{{ change.field }}:{% if not change.explain_target %} {{ change.before }} →{% endif %}
+                            {% if change.explain_target %}<span class="drift-explain" data-explain-for="{{ change.explain_target }}">{{ change.after }}</span>{% elif change.done %}<span class="text-muted">{{ change.after }} (already set)</span>{% elif change.danger %}<strong class="text-danger">{{ change.after }}</strong>{% else %}<strong class="text-success">{{ change.after }}</strong>{% endif %}</div>
+                          {% endif %}
+                        {% empty %}
+                          {{ row.summary }}
+                        {% endfor %}
+                      {% endfor %}
+                    {% endif %}
+                  </td>
+                  {% if has_inputs %}
+                  <td style="min-width: 16rem">
+                    {% for row in group.fixes %}
+                      {% if row.input_names and several %}<div class="small fw-semibold mt-1">{{ row.deviation.field_label|default:row.deviation.name }}</div>{% endif %}
+                      {% for field in form %}
+                        {% if field.name in row.input_names %}
+                          <div class="drift-field mb-1">
+                            {% include 'netbox_drift/inc/fix_input.html' %}
+                          </div>
+                        {% endif %}
+                      {% endfor %}
+                    {% endfor %}
+                  </td>
+                  {% endif %}
+                  {% if run %}
+                    <td>
+                      {% for row in group.fixes %}
+                        {% if several %}<div class="small">{{ row.deviation.field_label|default:row.deviation.name }}: {% include 'netbox_drift/inc/run_result.html' with result=row.result %}</div>
+                        {% else %}{% include 'netbox_drift/inc/run_result.html' with result=row.result %}{% endif %}
+                      {% endfor %}
+                    </td>
+                  {% endif %}
+                </tr>
+              {% endwith %}
+            {% endfor %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  {% endif %}
+
+  {% if skipped_count %}
+    <div class="card">
+      <h2 class="card-header">
+        <a class="text-reset" data-bs-toggle="collapse" href="#drift-not-included" role="button" aria-expanded="false">
+          <i class="mdi mdi-chevron-down"></i> Not included: {{ skipped_count }} selected deviation{{ skipped_count|pluralize }}
+        </a>
+      </h2>
+      <div id="drift-not-included" class="collapse">
+        <table class="table table-sm mb-0">
+          <thead><tr><th>Device / VM</th><th>Object</th><th>Deviation</th><th>Why</th></tr></thead>
+          {% for d, reason in skipped %}
+            <tr>
+              <td>{{ d.device|default:d.virtual_machine|default:"—" }}</td>
+              <td><a href="{{ d.get_absolute_url }}">{{ d.name }}</a></td>
+              <td>{{ d.problem_html }}</td>
+              <td>{{ reason }}</td>
+            </tr>
+          {% endfor %}
+          {% if skipped_more %}<tr><td colspan="4" class="text-muted">… and {{ skipped_more }} more</td></tr>{% endif %}
+        </table>
+      </div>
+    </div>
+  {% endif %}
+
+  {% if deviations %}
+    <div class="card">
+      <h2 class="card-header">Apply</h2>
+      <div class="card-body">
+        {% include 'netbox_drift/inc/apply_target.html' %}
+        <p class="text-muted small">Pre-flight checks: your apply permission, add/change permission on each target (including object permission constraints), stale-proposal protection and full model validation. Several fixes to the same object are saved together. Fixes whose object changed in NetBox since detection are skipped and marked stale; any other failure writes nothing.</p>
+        {% if run %}
+          <div class="alert {% if run.status == 'dry_run' %}alert-info{% else %}alert-danger{% endif %}">
+            Run #{{ run.pk }} {% badge run.get_status_display bg_color=run.get_status_color %}
+            {% if run.status == 'dry_run' %}Nothing was written: results are shown in the table above.{% endif %}
+            {% if run.error %}<div>{{ run.error }}</div>{% endif %}
+          </div>
+        {% endif %}
+        <div class="text-end">
+          <a href="{{ return_url }}" class="btn btn-outline-secondary">Cancel</a>
+          <button type="submit" class="btn btn-green"><i class="mdi mdi-check"></i> Apply {{ deviations|length }} fix{{ deviations|length|pluralize:"es" }}</button>
+        </div>
+      </div>
+    </div>
+  {% else %}
+    <a href="{{ return_url }}" class="btn btn-outline-secondary">Back</a>
+  {% endif %}
+</form>
+{% include 'netbox_drift/inc/create_option_toggle.html' %}
+{% endblock %}

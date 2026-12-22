@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+{#
+  Shared layout for Drift emails, matching netbox-nable-ncentral's patch announcements ("graphite"): inline styles and
+  bgcolor attributes only. No <style> block, colour-scheme / dark-mode rules, gradients or background images: mail
+  clients handle those inconsistently, and tests check they stay out.
+#}
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ self.title() }}</title></head>
+<body class="email-page" bgcolor="#c8cfd3" style="margin:0;background:#c8cfd3;color:#28333c;font-family:Calibri,Verdana,sans-serif;line-height:1.45;">
+<table role="presentation" class="email-page" bgcolor="#c8cfd3" style="width:100%;border-collapse:collapse;background:#c8cfd3;"><tr><td align="center" style="padding:16px 8px;">
+<table role="presentation" class="email-surface" bgcolor="#f0f3f5" style="width:100%;max-width:740px;table-layout:fixed;border-collapse:collapse;background:#f0f3f5;color:#28333c;font-size:14px;border:1px solid #a7b3bc;">
+<tr><td class="email-header" bgcolor="#353b43" style="padding:18px 18px 14px;border-top:4px solid #70d6cf;background:#353b43;color:#eef1f5;">
+<p style="margin:0;color:#70d6cf;font-size:12px;">IT OPERATIONS</p>
+<h1 style="font-size:23px;line-height:1.25;margin:5px 0 6px;">{% block title %}{% endblock %}</h1>
+<p style="margin:0;color:#bac3ce;font-size:13px;">{% block subtitle %}{% endblock %}</p>
+</td></tr>
+{% block content %}{% endblock %}
+<tr><td class="email-footer" bgcolor="#e4eaee" style="padding:14px 18px;background:#e4eaee;color:#43535f;font-size:12px;">
+{% block footer %}{% endblock %}
+<p style="margin:12px 0 0;"><span class="email-footer-title" style="color:#175e58;">IT Operations</span><br>Sent by NetBox Drift, which compares the network with NetBox.</p>
+</td></tr>
+</table>
+</td></tr></table>
+</body>
+</html>

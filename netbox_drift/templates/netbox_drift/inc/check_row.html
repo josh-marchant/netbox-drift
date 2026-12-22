@@ -1,0 +1,62 @@
+{% load helpers %}
+{# One check on the Checks list. Context: row (views/checks.py check_row). Re-rendered by CheckToggleView. #}
+{% with check=row.check %}
+<div class="list-group-item py-3{% if not check.enabled %} bg-body-tertiary{% endif %}" id="check-row-{{ check.pk }}">
+  <div class="d-flex align-items-start gap-3">
+
+    {# On/off switch #}
+    <form method="post" action="{% url 'plugins:netbox_drift:checkdefinition_toggle' pk=check.pk %}" class="pt-1 flex-shrink-0">
+      {% csrf_token %}
+      {% if check.is_known %}
+        <div class="form-check form-switch m-0" title="{% if row.can_change %}Turn {{ check.enabled|yesno:'off,on' }}{% else %}You don't have permission to change checks{% endif %}">
+          <input class="form-check-input" type="checkbox" role="switch" name="enabled" id="check-switch-{{ check.pk }}"
+                 data-drift-toggle aria-label="{{ check.name }}: turned {{ check.enabled|yesno:'on,off' }}"
+                 {% if check.enabled %}checked{% endif %}{% if not row.can_change %} disabled{% endif %}
+                 hx-post="{% url 'plugins:netbox_drift:checkdefinition_toggle' pk=check.pk %}" hx-trigger="change"
+                 hx-target="#check-row-{{ check.pk }}" hx-swap="outerHTML"
+                 {% if check.enabled and row.closable %}hx-confirm="Turn off “{{ check.name }}”? This closes its {{ row.closable }} open deviation{{ row.closable|pluralize }}. Turning it back on finds them again at the next snapshot."{% endif %}>
+        </div>
+      {% else %}
+        <span class="badge text-bg-secondary">Never runs</span>
+      {% endif %}
+    </form>
+
+    {# What it is #}
+    <div class="flex-grow-1" style="min-width: 0">
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <a href="{{ check.get_absolute_url }}" class="fw-semibold{% if not check.enabled %} text-secondary{% endif %}">{{ check.name }}</a>
+        <span class="badge text-bg-{{ check.get_kind_color }}" title="{{ check.kind_help }}">{{ check.get_kind_display }}</span>
+        {% if not check.enabled %}<span class="badge text-bg-secondary">Off</span>{% endif %}
+      </div>
+      <div class="text-secondary">{{ check.description }}</div>
+      {% if check.is_known %}
+        <div class="small text-secondary mt-1 d-flex flex-wrap column-gap-3">
+          {% if row.fields_total %}
+            <span><i class="mdi mdi-format-list-checks"></i> Comparing {{ row.fields_on }} of {{ row.fields_total }} fields</span>
+          {% endif %}
+          {% if check.scopable %}
+            <span><i class="mdi mdi-filter-outline"></i> {% if row.scope %}{{ row.scope }}{% else %}All {% if check.scope_kind == "vm" %}VMs{% elif check.scope_kind == "device" %}devices{% else %}devices and VMs{% endif %}{% endif %}</span>
+          {% endif %}
+          <span><i class="mdi mdi-wrench-outline"></i> {% if check.fix_description %}Fix: {{ check.fix_description }}{% else %}No automatic fix{% endif %}</span>
+        </div>
+      {% endif %}
+      {% if row.closed %}
+        <div class="small text-success mt-1"><i class="mdi mdi-check"></i> Turned off and closed {{ row.closed }} open deviation{{ row.closed|pluralize }}.</div>
+      {% endif %}
+    </div>
+
+    {# Severity and open deviations #}
+    <div class="text-end flex-shrink-0 d-flex flex-column align-items-end gap-1">
+      {% badge check.get_default_severity_display bg_color=check.get_default_severity_color %}
+      {% if row.open %}
+        <a href="{% url 'plugins:netbox_drift:deviation_list' %}?check_id={{ check.pk }}" class="small text-nowrap">{{ row.open }} open</a>
+      {% else %}
+        <span class="small text-secondary text-nowrap">None open</span>
+      {% endif %}
+      {% if not check.is_known and perms.netbox_drift.delete_checkdefinition %}
+        <a href="{% url 'plugins:netbox_drift:checkdefinition_delete' pk=check.pk %}" class="btn btn-sm btn-outline-danger">Delete</a>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endwith %}

@@ -1,0 +1,30 @@
+{% extends 'generic/_base.html' %}
+{% load form_helpers %}
+
+{% block title %}{{ action|title }} deviation{% endblock %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12 col-lg-8 offset-lg-2">
+    <div class="card">
+      <div class="card-body">
+        <p class="mb-1">
+          <a href="{{ object.get_absolute_url }}">{{ object.object_label }}</a>
+          <span class="text-secondary">· {{ object.issue_name }}</span>
+        </p>
+        <div class="mb-3">{{ object.problem_html }}</div>
+        <p class="small text-secondary">{% include 'netbox_drift/inc/action_help.html' %}</p>
+        <form method="post">
+          {% csrf_token %}
+          {% for field in form %}{% render_field field %}{% endfor %}
+          <div class="text-end">
+            <a href="{{ return_url }}" class="btn btn-outline-secondary">Cancel</a>
+            <button type="submit" class="btn btn-primary">{{ action|title }}</button>
+          </div>
+        </form>
+        {% if suggested_names %}{% include 'netbox_drift/inc/suppress_names.html' %}{% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

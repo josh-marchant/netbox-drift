@@ -1,0 +1,27 @@
+{% if failing_count %}Data source errors{% else %}Data sources recovered{% endif %}
+
+{% for title, rows in (("New problems", new), ("Still failing", still), ("Recovered since the last email", recovered)) %}
+{% if rows %}
+{{ title }} ({{ rows|length }})
+{% for i in rows %}
+  {{ i.source }}{% if i.target %} / {{ i.target }}{% endif %}: {{ i.category }}{% if i.resolved %} (recovered {{ i.resolved }} ago){% else %} (for {{ i.since }}){% endif %}
+
+{% if i.detail and not i.resolved %}
+    {{ i.detail }}
+{% endif %}
+{% if i.url %}
+    {{ i.url }}
+{% endif %}
+{% endfor %}
+
+{% endif %}
+{% endfor %}
+{% if not new and not still and not recovered %}
+No data source problems right now.
+
+{% endif %}
+Open problems: {{ list_url }}
+Alert settings: {{ settings_url }}
+
+IT Operations
+Sent by NetBox Drift, which compares the network with NetBox.

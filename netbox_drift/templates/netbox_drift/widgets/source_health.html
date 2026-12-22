@@ -1,0 +1,8 @@
+<ul class="list-group list-group-flush">
+  {% for source, problem in problems %}
+    <li class="list-group-item py-1"><a href="{{ source.get_absolute_url }}">{{ source }}</a> <span class="text-danger small">{{ problem }}</span></li>
+  {% empty %}
+    <li class="list-group-item py-1 text-success">All sources healthy.</li>
+  {% endfor %}
+  {% if failed_mail %}<li class="list-group-item py-1"><a href="{% url 'plugins:netbox_drift:notificationlog_list' %}?status=failed" class="text-danger">{{ failed_mail }} alert email(s) failed in the last 7 days</a></li>{% endif %}
+</ul>

@@ -1,0 +1,56 @@
+{% load form_helpers %}
+{# Where to write (live / branch) and dry run. Shared by the review page and the per-row fix pop-up. #}
+{% if branching %}
+  <div class="row mb-3">
+    <div class="col-sm-3 text-lg-end"><span class="col-form-label d-inline-block required">Write to</span></div>
+    <div class="col">
+      {% for choice in form.target %}
+        <div class="form-check form-check-inline">
+          <input class="form-check-input drift-target" type="radio" name="{{ form.target.html_name }}"
+                 id="{{ choice.id_for_label }}" value="{{ choice.data.value }}"
+                 {% if form.target.value == choice.data.value %}checked{% endif %} required>
+          <label class="form-check-label" for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label>
+        </div>
+      {% endfor %}
+      {% for error in form.target.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+      <div class="form-text">netbox-branching is installed: choose where to write. There is no default.</div>
+    </div>
+  </div>
+  <div class="drift-branch-options{% if form.target.value != 'branch' %} d-none{% endif %}">
+    <div class="row mb-3">
+      <div class="col-sm-3 text-lg-end"><label for="{{ form.branch.id_for_label }}" class="col-form-label">Existing branch</label></div>
+      <div class="col">
+        <select name="{{ form.branch.html_name }}" id="{{ form.branch.id_for_label }}" class="form-select">
+          {% for value, label in form.fields.branch.choices %}
+            <option value="{{ value }}" {% if form.branch.value|stringformat:"s" == value|stringformat:"s" and value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        {% if form.fields.branch.choices|length <= 1 %}
+          <div class="form-text">No branches are ready. Enter a name below to create and provision one (this runs as a background job).</div>
+        {% endif %}
+      </div>
+    </div>
+    <div class="row mb-3">
+      <div class="col-sm-3 text-lg-end"><label for="{{ form.new_branch.id_for_label }}" class="col-form-label">Or new branch name</label></div>
+      <div class="col">
+        <input type="text" name="{{ form.new_branch.html_name }}" id="{{ form.new_branch.id_for_label }}"
+               class="form-control" maxlength="100" value="{{ form.new_branch.value|default_if_none:'' }}">
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const script = document.currentScript;
+      const scope = (script && script.closest("form")) || document;
+      const options = scope.querySelector(".drift-branch-options");
+      scope.querySelectorAll("input.drift-target").forEach(function (radio) {
+        radio.addEventListener("change", function () {
+          options.classList.toggle("d-none", !(radio.checked && radio.value === "branch"));
+        });
+      });
+    })();
+  </script>
+{% else %}
+  <p class="text-muted">Written to live data in one transaction, under your user, and recorded in the change log.</p>
+{% endif %}
+{% render_field form.dry_run %}

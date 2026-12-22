@@ -1,0 +1,75 @@
+{% extends 'generic/object.html' %}
+{% load helpers %}
+{% load render_table from django_tables2 %}
+
+{% block subtitle %}
+  <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
+    <span class="badge text-bg-{{ object.status.1 }}">{{ object.status.0 }}</span>
+    <span class="text-secondary">{{ object.summary }}</span>
+  </div>
+{% endblock %}
+
+{% block extra_controls %}
+  {% if can_change %}
+    {% if object.enabled %}
+      <form method="post" action="{% url 'plugins:netbox_drift:suppression_change' pk=object.pk action='disable' %}" class="d-inline">{% csrf_token %}
+        <button type="submit" class="btn btn-outline-secondary" title="Deviations it silences return to open"><i class="mdi mdi-volume-high"></i> Turn off</button>
+      </form>
+    {% else %}
+      <form method="post" action="{% url 'plugins:netbox_drift:suppression_change' pk=object.pk action='enable' %}" class="d-inline">{% csrf_token %}
+        <button type="submit" class="btn btn-outline-secondary"><i class="mdi mdi-volume-off"></i> Turn on</button>
+      </form>
+    {% endif %}
+    <form method="post" action="{% url 'plugins:netbox_drift:suppression_change' pk=object.pk action='extend' %}" class="d-inline">{% csrf_token %}
+      <button type="submit" class="btn btn-outline-secondary" title="30 days from {% if object.expires_at and object.is_active %}its current expiry{% else %}now{% endif %}"><i class="mdi mdi-calendar-plus"></i> Extend 30 days</button>
+    </form>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12 col-xl-6">
+    <div class="card">
+      <h2 class="card-header">Suppression</h2>
+      <div class="card-body border-bottom">
+        <p class="mb-1">Silences: <strong>{{ object.summary }}</strong></p>
+        <p class="small text-secondary mb-0">Silenced deviations stay recorded but leave the open list and send no
+          alerts. They return to open when the suppression expires, is turned off or is deleted.</p>
+      </div>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">Status</th><td><span class="badge text-bg-{{ object.status.1 }}">{{ object.status.0 }}</span></td></tr>
+        <tr><th scope="row">Reason</th><td>{{ object.reason|linebreaksbr }}</td></tr>
+        <tr><th scope="row">Expires</th><td>{% if object.expires_at %}{{ object.expires_at|isodatetime }}{% else %}<span class="text-warning">Never</span>{% endif %}</td></tr>
+        <tr><th scope="row">Created by</th><td>{{ object.created_by|placeholder }}</td></tr>
+        <tr><th scope="row">Created</th><td>{{ object.created|isodatetime }}</td></tr>
+      </table>
+    </div>
+    {% include 'inc/panels/tags.html' %}
+  </div>
+  <div class="col col-12 col-xl-6">
+    <div class="card">
+      <h2 class="card-header">Matches deviations with</h2>
+      <table class="table table-hover attr-table">
+        {% for label, value in object.criteria %}
+          <tr><th scope="row">{{ label }}</th><td>{% if label == "Name or key matches" %}<code>{{ value }}</code>{% elif value.get_absolute_url %}{{ value|linkify }}{% else %}{{ value }}{% endif %}</td></tr>
+        {% endfor %}
+      </table>
+      <div class="card-footer small text-secondary">A deviation must match every row above.</div>
+    </div>
+  </div>
+</div>
+<div class="row"><div class="col col-12">
+  <div class="card">
+    <h2 class="card-header">Silencing now ({{ silenced_total }})
+      {% if silenced_total %}<div class="card-actions"><a href="{% url 'plugins:netbox_drift:deviation_list' %}?suppression_id={{ object.pk }}&status=suppressed" class="btn btn-ghost-primary btn-sm">Show all</a></div>{% endif %}
+    </h2>
+    {% if silenced_total %}
+      <div class="table-responsive">{% render_table deviations_table 'inc/table.html' %}</div>
+    {% elif object.is_active %}
+      <div class="card-body text-secondary">Nothing matches at the moment. Matching deviations are silenced as they are detected.</div>
+    {% else %}
+      <div class="card-body text-secondary">Not silencing anything: it is {{ object.status.0|lower }}.</div>
+    {% endif %}
+  </div>
+</div></div>
+{% endblock %}

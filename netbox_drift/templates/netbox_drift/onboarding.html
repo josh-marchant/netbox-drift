@@ -1,0 +1,220 @@
+{% extends 'generic/object.html' %}
+{% load helpers %}
+
+{% block content %}
+{% if applying and not object.is_running %}
+  <meta http-equiv="refresh" content="4">
+  <div class="alert alert-info">
+    <i class="mdi mdi-progress-clock"></i> Applying fixes in <a href="{{ applying.get_absolute_url }}">run #{{ applying.pk }}</a>.
+    {% if applying.target == "live" and not applying.dry_run %}The next round collects {{ subject }} again when it's done.{% endif %}
+    This page refreshes every few seconds.
+  </div>
+{% endif %}
+{% if object.is_running %}
+  <meta http-equiv="refresh" content="4">
+  <div class="alert alert-info">
+    <i class="mdi mdi-progress-clock"></i> Collecting {{ subject }} now{% if object.job_id %} (job {{ object.job_id }}){% endif %}.
+    This page refreshes every few seconds.
+  </div>
+{% endif %}
+{% if object.error %}
+  <div class="alert alert-danger">{{ object.error }}</div>
+{% endif %}
+{% if type_warning %}
+  <div class="alert alert-warning"><i class="mdi mdi-alert"></i> {{ type_warning }}</div>
+{% endif %}
+
+<div class="row">
+  <div class="col col-12 col-xl-5">
+    <div class="card">
+      <h2 class="card-header">Onboarding</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">{% if object.device_id %}Device{% else %}Virtual machine{% endif %}</th><td>{{ subject|linkify|placeholder }}</td></tr>
+        <tr><th scope="row">Status</th><td>{% badge object.get_status_display bg_color=object.get_status_color %}</td></tr>
+        <tr><th scope="row">Rounds</th><td>{{ object.round }}</td></tr>
+        <tr><th scope="row">Alerts</th><td>
+          {% if object.holds_alerts %}Held until {{ object.hold_until|isodatetime }}
+          {% else %}<span class="text-muted">Not held</span>{% endif %}
+        </td></tr>
+        <tr><th scope="row">Started by</th><td>{{ object.created_by|placeholder }} · {{ object.created|isodatetime }}</td></tr>
+        {% if object.finished %}<tr><th scope="row">Finished</th><td>{{ object.finished|isodatetime }}</td></tr>{% endif %}
+      </table>
+      <div class="card-body">
+        <p class="text-muted small mb-2">
+          {% if object.status == 'review' %}Review the fixes below and apply them. A live apply collects {{ subject }} again, to find what hangs off the new objects (IPs and VLANs on new interfaces, LAG members).
+          {% elif object.status == 'done' %}Nothing left to apply: {{ subject }} matches what its sources report.
+          {% elif object.status == 'failed' %}The last round couldn't collect {{ subject }}. Fix what the sources below say, then collect again.
+          {% elif object.status == 'closed' %}Closed: alerts about {{ subject }} are no longer held.
+          {% else %}Each round collects {{ subject }} from every Drift data source that covers it.{% endif %}
+        </p>
+        {% if can_change %}
+          {% if not object.is_running %}
+            <form method="post" action="{% url 'plugins:netbox_drift:onboarding_collect' pk=object.pk %}" class="d-inline">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-primary"><i class="mdi mdi-refresh"></i> Collect again</button>
+            </form>
+          {% endif %}
+          {% if object.is_active %}
+            <form method="post" action="{% url 'plugins:netbox_drift:onboarding_close' pk=object.pk %}" class="d-inline">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-outline-secondary" title="Stop onboarding and stop holding its alerts">
+                <i class="mdi mdi-close"></i> Close
+              </button>
+            </form>
+          {% endif %}
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="col col-12 col-xl-7">
+    {% if coverage %}
+      <div class="card">
+        <h2 class="card-header">Data sources</h2>
+        <table class="table table-sm table-hover mb-0">
+          <thead><tr><th>Source</th><th>Collects it</th><th>Details</th></tr></thead>
+          {% for c in coverage %}
+            <tr>
+              <td>{{ c.source|linkify }}<div class="small text-muted">{{ c.source.get_type_display }}</div></td>
+              <td>
+                {% if c.usable %}<span class="badge text-bg-green">Yes</span>
+                {% elif c.covers %}<span class="badge text-bg-orange">Can't log in</span>
+                {% elif c.source in object.extra_sources.all %}<span class="badge text-bg-blue">Chosen</span>
+                {% else %}<span class="badge text-bg-gray">No</span>{% endif %}
+              </td>
+              <td class="small">
+                {% if c.reason %}<div>{{ c.reason }}</div>{% endif %}
+                {% for problem in c.problems %}<div class="text-danger">{{ problem }}</div>{% endfor %}
+                {% if c.collected_via %}<div>Logs in through stack member {{ c.collected_via|linkify }}.</div>{% endif %}
+                {% if c.credentials %}<div>Credentials: {{ c.credentials|join:", " }}</div>{% endif %}
+                {% if c.addresses %}<div>Addresses: {{ c.addresses|join:", " }}</div>{% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </table>
+      </div>
+    {% endif %}
+    {% if object.results %}
+      <div class="card">
+        <h2 class="card-header">Round {{ object.round }}</h2>
+        <table class="table table-sm table-hover mb-0">
+          <thead><tr><th>Source</th><th>Result</th><th>Snapshot</th></tr></thead>
+          {% for r in object.results %}
+            <tr>
+              <td>{{ r.name }}</td>
+              <td>
+                {% if r.ok %}<span class="badge text-bg-green">Collected</span> <span class="small text-muted">{{ r.observations }} observation{{ r.observations|pluralize }}</span>
+                {% else %}<span class="badge text-bg-red">Failed</span>{% endif %}
+                {% if r.error %}<div class="small {% if r.ok %}text-muted{% else %}text-danger{% endif %}">{{ r.error }}</div>{% endif %}
+              </td>
+              <td>{% if r.snapshot %}<a href="{% url 'plugins:netbox_drift:snapshot' pk=r.snapshot %}">#{{ r.snapshot }}</a>{% else %}—{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </table>
+      </div>
+    {% endif %}
+  </div>
+</div>
+
+{% if fix_count %}
+  <form method="post" action="{% url 'plugins:netbox_drift:onboarding_apply' pk=object.pk %}">
+    {% csrf_token %}
+    <div class="card">
+      <h2 class="card-header">
+        {{ fix_count }} fix{{ fix_count|pluralize:"es" }} to apply
+        <div class="card-actions">
+          <div class="form-check mb-0">
+            <input class="form-check-input" type="checkbox" id="drift-onboard-all" checked>
+            <label class="form-check-label small" for="drift-onboard-all">All</label>
+          </div>
+        </div>
+      </h2>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover mb-0">
+          {% for label, deviations in fix_groups %}
+            <tr class="table-active">
+              <td colspan="4">
+                <div class="form-check mb-0">
+                  <input class="form-check-input drift-onboard-group" type="checkbox" id="drift-group-{{ forloop.counter }}" data-group="{{ forloop.counter }}" checked>
+                  <label class="form-check-label fw-semibold" for="drift-group-{{ forloop.counter }}">{{ label }}
+                    <span class="small text-muted fw-normal">· {{ deviations|length }}</span></label>
+                </div>
+              </td>
+            </tr>
+            {% for d in deviations %}
+              <tr>
+                <td style="width: 2rem">
+                  <input class="form-check-input drift-onboard-fix" type="checkbox" name="pk" value="{{ d.pk }}" data-group="{{ forloop.parentloop.counter }}" checked aria-label="Apply {{ d.name }}">
+                </td>
+                <td><a href="{{ d.get_absolute_url }}">{{ d.name }}</a>{% if d.device and d.device != subject %}<div class="small text-muted">{{ d.device }}</div>{% endif %}</td>
+                <td>{{ d.problem_html }}</td>
+                <td class="small text-muted">{{ d.issue_name }}</td>
+              </tr>
+            {% endfor %}
+          {% endfor %}
+        </table>
+      </div>
+      <div class="card-footer text-end">
+        <span class="text-muted small me-2">Next: check the changes, fill in anything a fix needs, and choose live or a branch.</span>
+        <button type="submit" class="btn btn-green"{% if not can_apply %} disabled title="You don't have permission to apply fixes"{% endif %}>
+          <i class="mdi mdi-check"></i> Review and apply
+        </button>
+      </div>
+    </div>
+  </form>
+  <script>
+    (function () {
+      const all = document.getElementById("drift-onboard-all");
+      const groups = document.querySelectorAll(".drift-onboard-group");
+      const fixes = document.querySelectorAll(".drift-onboard-fix");
+      all.addEventListener("change", function () {
+        groups.forEach(function (g) { g.checked = all.checked; });
+        fixes.forEach(function (f) { f.checked = all.checked; });
+      });
+      groups.forEach(function (g) {
+        g.addEventListener("change", function () {
+          fixes.forEach(function (f) { if (f.dataset.group === g.dataset.group) { f.checked = g.checked; } });
+        });
+      });
+    })();
+  </script>
+{% elif object.status == 'review' %}
+  <div class="alert alert-success">No fixes left to apply. Collect again to check, or close the onboarding.</div>
+{% endif %}
+
+{% if other %}
+  <div class="card">
+    <h2 class="card-header">
+      <a class="text-reset" data-bs-toggle="collapse" href="#drift-onboard-other" role="button" aria-expanded="false">
+        <i class="mdi mdi-chevron-down"></i> Also open, without a fix to apply: {{ other|length }}
+      </a>
+    </h2>
+    <div id="drift-onboard-other" class="collapse">
+      <table class="table table-sm mb-0">
+        <thead><tr><th>Object</th><th>Deviation</th><th>Why</th></tr></thead>
+        {% for d, reason in other %}
+          <tr><td><a href="{{ d.get_absolute_url }}">{{ d.name }}</a></td><td>{{ d.problem_html }}</td><td class="small">{{ reason }}</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+  </div>
+{% endif %}
+
+{% if history %}
+  <div class="card">
+    <h2 class="card-header">Rounds</h2>
+    <table class="table table-sm mb-0">
+      <thead><tr><th>Round</th><th>When</th><th>Result</th><th>Fixes found</th><th>Sources</th></tr></thead>
+      {% for h in history %}
+        <tr>
+          <td>{{ h.round }}</td>
+          <td>{{ h.at|isodatetime|placeholder }}</td>
+          <td>{{ h.status|title }}</td>
+          <td>{{ h.fixes|default_if_none:"—" }}</td>
+          <td>{{ h.sources|join:", "|default:"—" }}</td>
+        </tr>
+      {% endfor %}
+    </table>
+  </div>
+{% endif %}
+{% endblock %}

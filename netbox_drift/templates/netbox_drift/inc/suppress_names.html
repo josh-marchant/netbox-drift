@@ -1,0 +1,17 @@
+{# Suppress pages: the Name follows the chosen option until someone types their own. Context: suggested_names. #}
+{{ suggested_names|json_script:"drift-suppress-names" }}
+<script>
+  (function () {
+    const names = JSON.parse(document.getElementById("drift-suppress-names").textContent);
+    const name = document.querySelector('input[name="name"]');
+    if (!name) return;
+    let suggested = name.value;
+    document.querySelectorAll('input[name="match"]').forEach(function (radio) {
+      radio.addEventListener("change", function () {
+        if (name.value === suggested && names[radio.value]) {
+          name.value = suggested = names[radio.value];
+        }
+      });
+    });
+  })();
+</script>

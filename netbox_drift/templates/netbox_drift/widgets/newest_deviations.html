@@ -1,0 +1,8 @@
+{% load helpers %}
+<table class="table table-sm mb-0">
+  {% for d in items %}
+    <tr><td>{% badge d.get_severity_display bg_color=d.get_severity_color %}</td><td><a href="{{ d.get_absolute_url }}">{{ d.object_label|truncatechars:60 }}</a>{% if d.field %} <small class="text-muted">{{ d.field_label }}</small>{% endif %}</td><td class="text-muted small text-nowrap">{{ d.first_seen|timesince }}</td></tr>
+  {% empty %}
+    <tr><td class="text-muted">No open deviations.</td></tr>
+  {% endfor %}
+</table>

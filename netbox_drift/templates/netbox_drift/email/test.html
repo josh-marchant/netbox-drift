@@ -1,0 +1,10 @@
+{% extends "_layout.html" %}
+{% block title %}Test email{% endblock %}
+{% block subtitle %}Delivery: {{ mode }}{% endblock %}
+{% block content %}
+<tr><td class="email-intro" style="padding:14px 18px;color:#36454f;">
+This is a test message from NetBox Drift. If you can read it, email delivery is working.
+<p style="margin:8px 0 0;color:#52636e;font-size:12px;">No server details or credentials are included.</p>
+</td></tr>
+{% endblock %}
+{% block footer %}Sent from Email settings in NetBox Drift.{% endblock %}

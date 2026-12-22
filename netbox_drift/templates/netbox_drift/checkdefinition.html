@@ -1,0 +1,124 @@
+{% extends 'generic/object.html' %}
+{% load helpers %}
+{% load render_table from django_tables2 %}
+
+{% block breadcrumbs %}
+  {{ block.super }}
+  {% if object.area %}<li class="breadcrumb-item"><a href="{% url 'plugins:netbox_drift:checkdefinition_list' %}?area={{ object.area }}">{{ object.area_label }}</a></li>{% endif %}
+{% endblock %}
+
+{% block subtitle %}
+  <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
+    {% if object.enabled %}<span class="badge text-bg-green">Turned on</span>{% else %}<span class="badge text-bg-secondary">Turned off</span>{% endif %}
+    {% badge object.get_default_severity_display bg_color=object.get_default_severity_color %}
+    <span class="badge text-bg-{{ object.get_kind_color }}" title="{{ object.kind_help }}">{{ object.get_kind_display }}</span>
+    <span class="text-secondary">{{ object.area_label }}</span>
+  </div>
+{% endblock %}
+
+{% block content %}
+{% if not object.is_known %}
+  <div class="alert alert-warning">
+    <i class="mdi mdi-alert"></i> This check was created by hand. Drift only runs its built-in checks, so it never finds anything. You can delete it.
+  </div>
+{% endif %}
+<div class="row">
+  <div class="col col-12 col-xl-7">
+
+    <div class="card">
+      <h2 class="card-header">What it finds</h2>
+      <div class="card-body">
+        <p class="fs-4 mb-2">{{ object.description }}</p>
+        {% if object.explain %}<p class="mb-3">{{ object.explain }}</p>{% endif %}
+        {% if object.example %}
+          <div class="text-secondary small mb-1">Example deviation</div>
+          <div class="bg-body-tertiary border rounded px-2 py-1 font-monospace small">{{ object.example }}</div>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if field_rows %}
+      <div class="card">
+        <h2 class="card-header">What is compared</h2>
+        <div class="table-responsive">
+          <table class="table table-hover mb-0">
+            <thead><tr><th>Field</th><th>How it's compared</th><th>Fix</th></tr></thead>
+            <tbody>
+              {% for row in field_rows %}
+                <tr{% if not row.enabled %} class="text-secondary"{% endif %}>
+                  <td class="text-nowrap">{{ row.label }}{% if not row.enabled %} <span class="badge text-bg-secondary">Off</span>{% endif %}</td>
+                  <td>{{ row.how }}</td>
+                  <td class="text-nowrap">{% if row.fixable %}<i class="mdi mdi-check text-success"></i> Updated{% else %}<span class="text-secondary">By hand</span>{% endif %}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    {% endif %}
+
+    {% if ignore_builtin %}
+      <div class="card">
+        <h2 class="card-header">Ignored config lines</h2>
+        <div class="card-body">
+          <p class="text-secondary small mb-2">Running-config lines matching these patterns are left out of the comparison.</p>
+          <div class="mb-2">Always ignored</div>
+          <div class="d-flex flex-wrap gap-1 mb-3">{% for pattern in ignore_builtin %}<code class="border rounded px-1">{{ pattern }}</code>{% endfor %}</div>
+          <div class="mb-2">Also ignored here</div>
+          {% if ignore_extra %}
+            <div class="d-flex flex-wrap gap-1">{% for pattern in ignore_extra %}<code class="border rounded px-1">{{ pattern }}</code>{% endfor %}</div>
+          {% else %}
+            <span class="text-secondary">Nothing else. Add patterns with Edit.</span>
+          {% endif %}
+        </div>
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="col col-12 col-xl-5">
+    {% if object.is_known %}
+      <div class="card">
+        <h2 class="card-header">Fix</h2>
+        <div class="card-body">
+          {% if object.fix_description %}
+            <p class="mb-1"><i class="mdi mdi-wrench text-success"></i> {{ object.fix_description }}</p>
+            <p class="text-secondary small mb-0">Offered on each deviation as a one-click fix, which you review before anything changes in NetBox.</p>
+          {% else %}
+            <p class="mb-1">No automatic fix.</p>
+            {% if object.no_fix_reason %}<p class="text-secondary small mb-0">{{ object.no_fix_reason }}</p>{% endif %}
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="card-header">Applies to</h2>
+        <div class="card-body">
+          {% if object.scopable %}
+            {% if scope_text %}
+              <p class="mb-2">Only {% if object.scope_kind == "vm" %}VMs{% elif object.scope_kind == "device" %}devices{% else %}devices and VMs{% endif %} matching: <strong>{{ scope_text }}</strong></p>
+            {% else %}
+              <p class="mb-2">All {% if object.scope_kind == "vm" %}VMs{% elif object.scope_kind == "device" %}devices{% else %}devices and VMs{% endif %} that data sources report.</p>
+            {% endif %}
+            <p class="text-secondary small mb-0">
+              {% if scope_counts.devices is not None %}<a href="{{ scope_links.devices }}">{{ scope_counts.devices }} device{{ scope_counts.devices|pluralize }}</a>{% endif %}
+              {% if scope_counts.devices is not None and scope_counts.vms is not None %} and {% endif %}
+              {% if scope_counts.vms is not None %}<a href="{{ scope_links.vms }}">{{ scope_counts.vms }} VM{{ scope_counts.vms|pluralize }}</a>{% endif %}
+              in NetBox {% if scope_text %}match{% else %}in total{% endif %}.
+            </p>
+          {% else %}
+            <p class="mb-1">Everything the data sources report.</p>
+            <p class="text-secondary small mb-0">{{ object.scope_reason }}</p>
+          {% endif %}
+        </div>
+      </div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="row"><div class="col col-12">
+  <div class="card">
+    <h2 class="card-header">Active deviations ({{ open_total }}) <a href="{% url 'plugins:netbox_drift:deviation_list' %}?check_id={{ object.pk }}" class="btn btn-sm btn-outline-secondary float-end">All</a></h2>
+    <div class="table-responsive">{% render_table deviations_table 'inc/table.html' %}</div>
+  </div>
+</div></div>
+{% endblock %}

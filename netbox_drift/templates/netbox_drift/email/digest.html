@@ -1,0 +1,52 @@
+{% extends "_layout.html" %}
+{% import "_rows.html" as r %}
+{% set small_th = "padding:4px 10px 4px 0;text-align:left;font-size:11px;color:#50606b;font-weight:bold;" %}
+{% set small_td = "padding:2px 10px 2px 0;font-size:13px;" %}
+{% block title %}Network drift digest: {{ rule.name }}{% endblock %}
+{% block subtitle %}{{ since.strftime('%d %b %Y %H:%M') }} &ndash; {{ now.strftime('%d %b %Y %H:%M') }} {{ tz_name }} &middot; {{ total_open }} open{% endblock %}
+{% block content %}
+<tr><td class="email-intro" style="padding:14px 18px;color:#36454f;">
+Since the last digest: <strong>{{ new_count - reopened_count }} new</strong>, <strong>{{ reopened_count }} reopened</strong> and <strong>{{ closed_count }} resolved</strong>.{% if raised_count %} {{ raised_count }} became more severe.{% endif %}
+<table role="presentation" style="border-collapse:collapse;margin-top:10px;"><tr>
+<td style="vertical-align:top;padding-right:28px;">
+<table style="border-collapse:collapse;">
+<tr><td style="{{ small_th }}">SEVERITY</td><td style="{{ small_th }}text-align:right;">OPEN</td>{% if has_previous %}<td style="{{ small_th }}text-align:right;">CHANGE</td>{% endif %}</tr>
+{% for row in severity_rows %}<tr><td style="{{ small_td }}">{{ row.label }}</td><td style="{{ small_td }}text-align:right;">{{ row.count }}</td>{% if has_previous %}<td style="{{ small_td }}text-align:right;color:#52636e;">{{ '%+d'|format(row.change) if row.change else '&ndash;'|safe }}</td>{% endif %}</tr>
+{% endfor %}
+</table>
+</td>
+<td style="vertical-align:top;">
+<table style="border-collapse:collapse;">
+<tr><td style="{{ small_th }}">KIND</td><td style="{{ small_th }}text-align:right;">OPEN</td>{% if has_previous %}<td style="{{ small_th }}text-align:right;">CHANGE</td>{% endif %}</tr>
+{% for row in kind_rows if row.count or row.change %}<tr><td style="{{ small_td }}">{{ row.label }}</td><td style="{{ small_td }}text-align:right;">{{ row.count }}</td>{% if has_previous %}<td style="{{ small_td }}text-align:right;color:#52636e;">{{ '%+d'|format(row.change) if row.change else '&ndash;'|safe }}</td>{% endif %}</tr>
+{% endfor %}
+</table>
+</td>
+</tr></table>
+{% if not has_previous %}<p style="margin:8px 0 0;color:#52636e;font-size:12px;">This is the first digest for this rule, so changes are shown from the next one.</p>{% endif %}
+</td></tr>
+<tr><td>
+<table style="width:100%;table-layout:fixed;border-collapse:collapse;">
+{{ r.columns("DEVIATION", "ISSUE") }}
+{% for g in groups %}
+{{ r.group(g.title, g.total) }}
+{% for d in g.rows %}{{ r.deviation(d, resolved=g.resolved) }}{% endfor %}
+{% if not g.rows %}{{ r.note("None.") }}{% endif %}
+{{ r.more(g.rows|length, g.total, g.url) }}
+{% endfor %}
+</table>
+</td></tr>
+{% if top_devices or top_sites or rotation_due %}
+<tr><td style="padding:14px 18px 4px;color:#36454f;">
+<table role="presentation" style="width:100%;border-collapse:collapse;"><tr>
+{% if top_devices %}<td style="vertical-align:top;padding-right:20px;"><span style="font-size:11px;color:#50606b;font-weight:bold;">MOST AFFECTED DEVICES</span>{% for name, n in top_devices %}<br><span style="font-size:13px;">{{ name }} <span style="color:#52636e;">&middot; {{ n }}</span></span>{% endfor %}</td>{% endif %}
+{% if top_sites %}<td style="vertical-align:top;padding-right:20px;"><span style="font-size:11px;color:#50606b;font-weight:bold;">MOST AFFECTED SITES</span>{% for name, n in top_sites %}<br><span style="font-size:13px;">{{ name }} <span style="color:#52636e;">&middot; {{ n }}</span></span>{% endfor %}</td>{% endif %}
+{% if rotation_due %}<td style="vertical-align:top;"><span style="font-size:11px;color:#50606b;font-weight:bold;">CREDENTIALS DUE FOR ROTATION</span>{% for c in rotation_due %}<br><span style="font-size:13px;">{{ c.name }} <span style="color:#805015;">&middot; {{ c.rotation_due.strftime('%d %b %Y') }}</span></span>{% endfor %}</td>{% endif %}
+</tr></table>
+</td></tr>
+{% endif %}
+{% endblock %}
+{% block footer %}
+<a href="{{ list_url }}" style="color:#175e58;text-decoration:underline;">All open deviations for this rule</a>{% if rule_url %} &middot; <a href="{{ rule_url }}" style="color:#175e58;text-decoration:underline;">Alert rule settings</a>{% endif %}
+<br>Acknowledge or resolve deviations in NetBox to keep this digest focused on what needs attention.
+{% endblock %}

@@ -1,0 +1,66 @@
+{% extends 'generic/object.html' %}
+{% load helpers %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12 col-xl-5">
+    <div class="card">
+      <h2 class="card-header">SSH session</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">Device</th><td>{% if object.device %}{{ object.device|linkify }}{% else %}{{ object.device_name|placeholder }}{% endif %}</td></tr>
+        <tr><th scope="row">Host</th><td><code>{{ object.host }}:{{ object.port }}</code></td></tr>
+        <tr><th scope="row">Driver</th><td><code>{{ object.driver|placeholder }}</code></td></tr>
+        <tr><th scope="row">Credential</th><td>{% if object.credential %}{{ object.credential|linkify }}{% else %}{{ object.credential_name|placeholder }}{% endif %}</td></tr>
+        <tr><th scope="row">Username</th><td>{{ object.username|placeholder }}</td></tr>
+        <tr><th scope="row">Purpose</th><td>{% badge object.get_purpose_display bg_color=object.get_purpose_color %}</td></tr>
+        <tr><th scope="row">Status</th><td>{% badge object.get_status_display bg_color=object.get_status_color %}</td></tr>
+        <tr><th scope="row">Error</th><td>{{ object.error|placeholder }}</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="col col-12 col-xl-7">
+    <div class="card">
+      <h2 class="card-header">Run</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">Data source</th><td>{{ object.data_source|linkify }}</td></tr>
+        <tr><th scope="row">Snapshot</th><td>{{ object.in_snapshot|linkify|placeholder }}</td></tr>
+        <tr><th scope="row">Started</th><td>{{ object.started|isodatetime }}</td></tr>
+        <tr><th scope="row">Finished</th><td>{{ object.finished|isodatetime|placeholder }}{% if object.duration %} <span class="text-muted">({{ object.duration.total_seconds|floatformat:1 }} s)</span>{% endif %}</td></tr>
+        <tr><th scope="row">Commands</th><td>{{ object.command_count }}</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+<div class="row">
+  <div class="col col-12">
+    <div class="card">
+      <h2 class="card-header">Commands and responses</h2>
+      <div class="card-body">
+        <p class="text-muted small mb-3">In the order they were sent. Secrets are masked; responses over 1 MB are cut
+          short and marked truncated.</p>
+        {% for command in object.commands.all %}
+          <details class="mb-2 border rounded"{% if command.error %} open{% endif %}>
+            <summary class="px-3 py-2">
+              <span class="text-muted me-2">{{ command.sequence }}.</span><code>{{ command.command }}</code>
+              <span class="text-muted small ms-2">{{ command.duration_ms }} ms</span>
+              {% if command.truncated %}<span class="badge text-bg-warning ms-2">truncated</span>{% endif %}
+              {% if command.error %}<span class="badge text-bg-danger ms-2">failed</span>{% endif %}
+            </summary>
+            <div class="px-3 pb-3">
+              {% if command.error %}<div class="text-danger small mb-2">{{ command.error }}</div>{% endif %}
+              {% if command.output %}
+                <div class="text-end mb-1">{% copy_content command.pk prefix="ssh-output-" %}</div>
+                <pre id="ssh-output-{{ command.pk }}" class="mb-0 p-2 bg-body-tertiary" style="white-space: pre-wrap; max-height: 40rem; overflow: auto">{{ command.output }}</pre>
+              {% else %}
+                <span class="text-muted small">No output.</span>
+              {% endif %}
+            </div>
+          </details>
+        {% empty %}
+          <span class="text-muted">No commands were sent{% if object.error %}: the session ended before any command ran{% endif %}.</span>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

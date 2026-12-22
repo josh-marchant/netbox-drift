@@ -1,0 +1,79 @@
+Network drift digest: {{ rule.name }}
+{{ since.strftime('%d %b %Y %H:%M') }} - {{ now.strftime('%d %b %Y %H:%M') }} {{ tz_name }}
+
+Since the last digest: {{ new_count - reopened_count }} new, {{ reopened_count }} reopened and {{ closed_count }} resolved.{% if raised_count %} {{ raised_count }} became more severe.{% endif %}
+
+
+{{ total_open }} open by severity{% if has_previous %} (change since the last digest){% endif %}:
+{% for row in severity_rows %}
+  {{ "%-9s"|format(row.label) }} {{ row.count }}{% if has_previous %} ({{ '%+d'|format(row.change) }}){% endif %}
+
+{% endfor %}
+
+By kind:
+{% for row in kind_rows if row.count or row.change %}
+  {{ "%-13s"|format(row.label) }} {{ row.count }}{% if has_previous %} ({{ '%+d'|format(row.change) }}){% endif %}
+
+{% endfor %}
+{% if not has_previous %}
+
+This is the first digest for this rule, so changes are shown from the next one.
+{% endif %}
+{% for g in groups %}
+
+{{ g.title }} ({{ g.total }})
+--------------------
+{% for d in g.rows %}
+{{ d.name }} ({{ d.kind }}{% if d.field_note %}, {{ d.field_note }}{% endif %})
+Severity: {{ d.severity }}{% if d.marker %} - {{ d.marker }}{% endif %}{% if d.flapping %} - Flapping{% endif %}
+
+{% if d.headline %}
+Issue: {{ d.headline }}
+{% endif %}
+{% for line in d.lines %}
+  {{ line }}
+{% endfor %}
+{% if d.site %}
+Site: {{ d.site }}
+{% endif %}
+{% if g.resolved %}Status: {{ d.status }}{% else %}Open: {{ d.age }}{% endif %}
+
+View: {{ d.url }}
+
+{% endfor %}
+{% if not g.rows %}
+None.
+{% endif %}
+{% if g.total > g.rows|length %}
+Showing {{ g.rows|length }} of {{ g.total }}. View all: {{ g.url }}
+{% endif %}
+{% endfor %}
+{% if top_devices %}
+
+Most affected devices
+{% for name, n in top_devices %}
+  {{ n }}  {{ name }}
+{% endfor %}
+{% endif %}
+{% if top_sites %}
+
+Most affected sites
+{% for name, n in top_sites %}
+  {{ n }}  {{ name }}
+{% endfor %}
+{% endif %}
+{% if rotation_due %}
+
+Credentials due for rotation
+{% for c in rotation_due %}
+  {{ c.name }}: {{ c.rotation_due.strftime('%d %b %Y') }}
+{% endfor %}
+{% endif %}
+
+All open deviations for this rule: {{ list_url }}
+{% if rule_url %}
+Alert rule settings: {{ rule_url }}
+{% endif %}
+
+IT Operations
+Sent by NetBox Drift, which compares the network with NetBox.

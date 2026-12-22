@@ -1,0 +1,72 @@
+{% extends 'generic/object.html' %}
+{% load helpers %}
+{% load render_table from django_tables2 %}
+
+{% block extra_controls %}
+  {% if perms.netbox_drift.test_alertrule %}
+    <form method="post" action="{% url 'plugins:netbox_drift:alertrule_test' pk=object.pk %}" class="d-inline">{% csrf_token %}
+      <button type="submit" class="btn btn-outline-primary"><i class="mdi mdi-email-fast-outline"></i> Send test to me</button></form>
+  {% endif %}
+  {% if object.mode == 'digest' and perms.netbox_drift.change_alertrule %}
+    <form method="post" action="{% url 'plugins:netbox_drift:alertrule_send_digest' pk=object.pk %}" class="d-inline"
+          onsubmit="return confirm('Send this digest to all recipients now?');">{% csrf_token %}
+      <button type="submit" class="btn btn-outline-secondary"><i class="mdi mdi-send"></i> Send digest now</button></form>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12 col-xl-6">
+    <div class="card">
+      <h2 class="card-header">Alert rule</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">Enabled</th><td>{% checkmark object.enabled %}</td></tr>
+        <tr><th scope="row">Delivery mode</th><td>{% badge object.get_mode_display bg_color=object.get_mode_color %}</td></tr>
+        <tr><th scope="row">Minimum severity</th><td>{{ object.get_min_severity_display }}</td></tr>
+        <tr><th scope="row">Deviation kinds</th><td>{{ object.get_kinds_display|join:", "|default:"All" }}</td></tr>
+        <tr><th scope="row">Checks</th><td>{% for c in object.checks.all %}{{ c|linkify }}{% if not forloop.last %}, {% endif %}{% empty %}All{% endfor %}</td></tr>
+        <tr><th scope="row">Data sources</th><td>{% for s in object.data_sources.all %}{{ s|linkify }} {% empty %}All{% endfor %}</td></tr>
+        <tr><th scope="row">Sites / regions</th><td>{% for s in object.sites.all %}{{ s|linkify }} {% endfor %}{% for r in object.regions.all %}{{ r|linkify }} {% endfor %}{% if not object.sites.exists and not object.regions.exists %}All{% endif %}</td></tr>
+        <tr><th scope="row">Tenants / device roles / device and VM tags</th><td>{% for t in object.tenants.all %}{{ t }} {% endfor %}{% for r in object.roles.all %}{{ r }} {% endfor %}{% for t in object.match_tags.all %}{{ t }} {% endfor %}</td></tr>
+        {% if object.mode == 'immediate' %}<tr><th scope="row">Triggers</th><td>{{ object.get_triggers_display|join:", "|placeholder }}{% if 'escalation' in object.triggers %} (escalate after {{ object.escalation_hours }} h){% endif %}</td></tr>{% endif %}
+        <tr><th scope="row">Currently matching</th><td><a href="{% url 'plugins:netbox_drift:deviation_list' %}?min_severity={{ object.min_severity }}&active=true">{{ matching }} active deviation(s)</a></td></tr>
+      </table>
+    </div>
+    {% include 'inc/panels/tags.html' %}
+  </div>
+  <div class="col col-12 col-xl-6">
+    <div class="card">
+      <h2 class="card-header">Delivery</h2>
+      <table class="table table-hover attr-table">
+        {% if object.mode == 'immediate' %}
+          <tr><th scope="row">Batching window</th><td>{{ object.throttle_minutes }} minutes</td></tr>
+          <tr><th scope="row">Quiet hours</th><td>{% if object.quiet_hours_start %}{{ object.quiet_hours_start }}–{{ object.quiet_hours_end }} ({{ object.timezone }}), Critical deviations still sent{% else %}&mdash;{% endif %}</td></tr>
+          <tr><th scope="row">Last dispatch</th><td>{{ object.last_immediate_at|isodatetime|placeholder }}</td></tr>
+        {% else %}
+          <tr><th scope="row">Frequency</th><td>{{ object.get_schedule_display }}{% if object.schedule == 'cron' %} <code>{{ object.schedule_cron }}</code>{% elif object.schedule != 'hourly' %} at {{ object.schedule_time }}{% if object.schedule == 'weekly' %} on {{ object.get_schedule_weekday_display }}{% endif %}{% endif %} ({{ object.timezone }})</td></tr>
+          <tr><th scope="row">Skip empty digests</th><td>{% checkmark object.skip_if_empty %}</td></tr>
+          <tr><th scope="row">Last digest</th><td>{{ object.last_digest_at|isodatetime|placeholder }}</td></tr>
+          <tr><th scope="row">Next digest</th><td>{{ object.next_digest_at|isodatetime|placeholder }}</td></tr>
+        {% endif %}
+        <tr><th scope="row">Maximum deviations listed</th><td>{{ object.item_cap }}</td></tr>
+        <tr><th scope="row">Email wording</th><td>{% if object.subject_template or object.text_template or object.html_template %}custom wording (set through the API or CSV import){% else %}standard emails{% endif %}</td></tr>
+      </table>
+    </div>
+    {% if recipient_problems %}
+      <div class="alert alert-warning" role="alert">
+        <i class="mdi mdi-alert"></i> <strong>Some alerts from this rule may reach nobody:</strong>
+        <ul class="mb-0">{% for problem in recipient_problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+      </div>
+    {% endif %}
+    <div class="card">
+      <h2 class="card-header">Recipients
+        {% if perms.netbox_drift.add_alertrecipient %}<a href="{% url 'plugins:netbox_drift:alertrecipient_add' %}?rule={{ object.pk }}&return_url={{ object.get_absolute_url }}" class="btn btn-sm btn-primary float-end">Add</a>{% endif %}</h2>
+      <div class="table-responsive">{% render_table recipients_table 'inc/table.html' %}</div>
+    </div>
+  </div>
+</div>
+<div class="row"><div class="col col-12">
+  <div class="card"><h2 class="card-header">Recent notifications</h2>
+    <div class="table-responsive">{% render_table log_table 'inc/table.html' %}</div></div>
+</div></div>
+{% endblock %}

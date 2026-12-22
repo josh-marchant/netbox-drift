@@ -1,0 +1,22 @@
+{% extends "_layout.html" %}
+{% import "_rows.html" as r %}
+{% block title %}Network drift alert: {{ rule.name }}{% endblock %}
+{% block subtitle %}{{ count }} deviation{{ '' if count == 1 else 's' }}{% for label, n in severity_summary %} &middot; {{ n }} {{ label }}{% endfor %}{% endblock %}
+{% block content %}
+<tr><td class="email-intro" style="padding:14px 18px;color:#36454f;">
+{% if summary_only %}{{ count }} deviations matched this alert rule, more than this email lists. <a href="{{ list_url }}" style="color:#175e58;text-decoration:underline;">View all {{ count }} in NetBox</a>.
+{% else %}The following deviation{{ ' was' if count == 1 else 's were' }} detected or changed and match{{ 'es' if count == 1 else '' }} this alert rule.{% endif %}
+</td></tr>
+{% if not summary_only %}
+<tr><td>
+<table style="width:100%;table-layout:fixed;border-collapse:collapse;">
+{{ r.columns("DEVIATION", "ISSUE") }}
+{% for d in deviations %}{{ r.deviation(d) }}{% endfor %}
+</table>
+</td></tr>
+{% endif %}
+{% endblock %}
+{% block footer %}
+<a href="{{ list_url }}" style="color:#175e58;text-decoration:underline;">Open these deviations in NetBox</a>{% if rule_url %} &middot; <a href="{{ rule_url }}" style="color:#175e58;text-decoration:underline;">Alert rule settings</a>{% endif %}
+<br>Acknowledge a deviation in NetBox to stop further immediate alerts about it.
+{% endblock %}

@@ -1,0 +1,1251 @@
+{
+ "/redfish/v1/": {
+  "body": {
+   "@odata.id": "/redfish/v1",
+   "Id": "RootService",
+   "Name": "Root Service",
+   "Oem": {
+    "Dell": {}
+   },
+   "ProtocolFeaturesSupported": {
+    "ExpandQuery": {
+     "ExpandAll": true,
+     "Levels": true,
+     "MaxLevels": 1
+    }
+   }
+  },
+  "status": 200
+ },
+ "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Embedded.1/NetworkDeviceFunctions?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Embedded.1/NetworkDeviceFunctions",
+   "Members": [
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Embedded.1/NetworkDeviceFunctions/NIC.Embedded.1-1-1",
+     "Ethernet": {
+      "MACAddress": "02:00:00:00:00:01",
+      "PermanentMACAddress": "02:00:00:00:00:01"
+     },
+     "Id": "NIC.Embedded.1-1-1",
+     "Name": "NetworkDeviceFunction",
+     "NetDevFuncType": "Ethernet",
+     "Oem": {
+      "Dell": {
+       "DellNIC": {
+        "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Embedded.1/NetworkDeviceFunctions/NIC.Embedded.1-1-1/Oem/Dell/DellNIC/NIC.Embedded.1-1-1",
+        "DeviceDescription": "Embedded NIC 1 Port 1 Partition 1",
+        "FQDD": "NIC.Embedded.1-1-1",
+        "Id": "NIC.Embedded.1-1-1",
+        "MediaType": "Base T",
+        "Name": "DellNIC",
+        "PartNumber": null,
+        "ProductName": "Broadcom NetXtreme Gigabit Ethernet - 02:00:00:00:00:01",
+        "SerialNumber": null
+       }
+      }
+     },
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Embedded.1/NetworkDeviceFunctions/NIC.Embedded.2-1-1",
+     "Ethernet": {
+      "MACAddress": "02:00:00:00:00:02",
+      "PermanentMACAddress": "02:00:00:00:00:02"
+     },
+     "Id": "NIC.Embedded.2-1-1",
+     "Name": "NetworkDeviceFunction",
+     "NetDevFuncType": "Ethernet",
+     "Oem": {
+      "Dell": {
+       "DellNIC": {
+        "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Embedded.1/NetworkDeviceFunctions/NIC.Embedded.2-1-1/Oem/Dell/DellNIC/NIC.Embedded.2-1-1",
+        "DeviceDescription": "Embedded NIC 1 Port 2 Partition 1",
+        "FQDD": "NIC.Embedded.2-1-1",
+        "Id": "NIC.Embedded.2-1-1",
+        "MediaType": "Base T",
+        "Name": "DellNIC",
+        "PartNumber": null,
+        "ProductName": "Broadcom NetXtreme Gigabit Ethernet - 02:00:00:00:00:02",
+        "SerialNumber": null
+       }
+      }
+     },
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    }
+   ],
+   "Name": "Network Device Function Collection"
+  },
+  "status": 200
+ },
+ "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Embedded.1/Ports?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Embedded.1/Ports",
+   "Members": [
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Embedded.1/Ports/NIC.Embedded.1-1",
+     "CurrentSpeedGbps": 1,
+     "Ethernet": {
+      "AssociatedMACAddresses": [
+       "02:00:00:00:00:01"
+      ],
+      "LLDPReceive": {}
+     },
+     "Id": "NIC.Embedded.1-1",
+     "LinkNetworkTechnology": "Ethernet",
+     "LinkStatus": "LinkUp",
+     "Name": "Network Inteface Card(NIC) Port View",
+     "PortId": "1",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Embedded.1/Ports/NIC.Embedded.2-1",
+     "CurrentSpeedGbps": 0,
+     "Ethernet": {
+      "AssociatedMACAddresses": [
+       "02:00:00:00:00:02"
+      ],
+      "LLDPReceive": {}
+     },
+     "Id": "NIC.Embedded.2-1",
+     "LinkNetworkTechnology": "Ethernet",
+     "LinkStatus": "LinkDown",
+     "Name": "Network Inteface Card(NIC) Port View",
+     "PortId": "2",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    }
+   ],
+   "Name": "Port Collection"
+  },
+  "status": 200
+ },
+ "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Integrated.1/NetworkDeviceFunctions?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Integrated.1/NetworkDeviceFunctions",
+   "Members": [
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Integrated.1/NetworkDeviceFunctions/NIC.Integrated.1-1-1",
+     "Ethernet": {
+      "MACAddress": "02:00:00:00:00:03",
+      "PermanentMACAddress": "02:00:00:00:00:03"
+     },
+     "Id": "NIC.Integrated.1-1-1",
+     "Name": "NetworkDeviceFunction",
+     "NetDevFuncType": "Ethernet",
+     "Oem": {
+      "Dell": {
+       "DellNIC": {
+        "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Integrated.1/NetworkDeviceFunctions/NIC.Integrated.1-1-1/Oem/Dell/DellNIC/NIC.Integrated.1-1-1",
+        "DeviceDescription": "Integrated NIC 1 Port 1 Partition 1",
+        "FQDD": "NIC.Integrated.1-1-1",
+        "Id": "NIC.Integrated.1-1-1",
+        "MediaType": "SFF_CAGE",
+        "Name": "DellNIC",
+        "PartNumber": "04TRD3",
+        "ProductName": "Mellanox ConnectX-5 EN 25GbE Dual-port SFP28 Adapter - 02:00:00:00:00:03",
+        "SerialNumber": "SN000017"
+       }
+      }
+     },
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Integrated.1/NetworkDeviceFunctions/NIC.Integrated.1-2-1",
+     "Ethernet": {
+      "MACAddress": "02:00:00:00:00:05",
+      "PermanentMACAddress": "02:00:00:00:00:05"
+     },
+     "Id": "NIC.Integrated.1-2-1",
+     "Name": "NetworkDeviceFunction",
+     "NetDevFuncType": "Ethernet",
+     "Oem": {
+      "Dell": {
+       "DellNIC": {
+        "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Integrated.1/NetworkDeviceFunctions/NIC.Integrated.1-2-1/Oem/Dell/DellNIC/NIC.Integrated.1-2-1",
+        "DeviceDescription": "Integrated NIC 1 Port 2 Partition 1",
+        "FQDD": "NIC.Integrated.1-2-1",
+        "Id": "NIC.Integrated.1-2-1",
+        "MediaType": "SFF_CAGE",
+        "Name": "DellNIC",
+        "PartNumber": "04TRD3",
+        "ProductName": "Mellanox ConnectX-5 EN 25GbE Dual-port SFP28 Adapter - 02:00:00:00:00:05",
+        "SerialNumber": "SN000017"
+       }
+      }
+     },
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    }
+   ],
+   "Name": "Network Device Function Collection"
+  },
+  "status": 200
+ },
+ "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Integrated.1/Ports?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Integrated.1/Ports",
+   "Members": [
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Integrated.1/Ports/NIC.Integrated.1-1",
+     "CurrentSpeedGbps": 10,
+     "Ethernet": {
+      "AssociatedMACAddresses": [
+       "02:00:00:00:00:03"
+      ],
+      "LLDPReceive": {
+       "ChassisId": "02:00:00:00:00:04",
+       "PortId": "65:74:68:65:72:6E:65:74:31:2F:31:2F:32:31"
+      }
+     },
+     "Id": "NIC.Integrated.1-1",
+     "LinkNetworkTechnology": "Ethernet",
+     "LinkStatus": "LinkUp",
+     "Name": "Network Inteface Card(NIC) Port View",
+     "PortId": "1",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Integrated.1/Ports/NIC.Integrated.1-2",
+     "CurrentSpeedGbps": 10,
+     "Ethernet": {
+      "AssociatedMACAddresses": [
+       "02:00:00:00:00:05"
+      ],
+      "LLDPReceive": {
+       "ChassisId": "02:00:00:00:00:06",
+       "PortId": "65:74:68:65:72:6E:65:74:31:2F:31:2F:31:39"
+      }
+     },
+     "Id": "NIC.Integrated.1-2",
+     "LinkNetworkTechnology": "Ethernet",
+     "LinkStatus": "LinkUp",
+     "Name": "Network Inteface Card(NIC) Port View",
+     "PortId": "2",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    }
+   ],
+   "Name": "Port Collection"
+  },
+  "status": 200
+ },
+ "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.1/NetworkDeviceFunctions?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.1/NetworkDeviceFunctions",
+   "Members": [
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.1/NetworkDeviceFunctions/NIC.Slot.1-1-1",
+     "Ethernet": {
+      "MACAddress": "02:00:00:00:00:07",
+      "PermanentMACAddress": "02:00:00:00:00:07"
+     },
+     "Id": "NIC.Slot.1-1-1",
+     "Name": "NetworkDeviceFunction",
+     "NetDevFuncType": "Ethernet",
+     "Oem": {
+      "Dell": {
+       "DellNIC": {
+        "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.1/NetworkDeviceFunctions/NIC.Slot.1-1-1/Oem/Dell/DellNIC/NIC.Slot.1-1-1",
+        "DeviceDescription": "NIC in Slot 1 Port 1 Partition 1",
+        "FQDD": "NIC.Slot.1-1-1",
+        "Id": "NIC.Slot.1-1-1",
+        "MediaType": "SFF_CAGE",
+        "Name": "DellNIC",
+        "PartNumber": "0JGWVY",
+        "ProductName": "Mellanox ConnectX-5 EN 25GbE Dual-port SFP28 Adapter - 02:00:00:00:00:07",
+        "SerialNumber": "SN000018"
+       }
+      }
+     },
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.1/NetworkDeviceFunctions/NIC.Slot.1-2-1",
+     "Ethernet": {
+      "MACAddress": "02:00:00:00:00:08",
+      "PermanentMACAddress": "02:00:00:00:00:08"
+     },
+     "Id": "NIC.Slot.1-2-1",
+     "Name": "NetworkDeviceFunction",
+     "NetDevFuncType": "Ethernet",
+     "Oem": {
+      "Dell": {
+       "DellNIC": {
+        "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.1/NetworkDeviceFunctions/NIC.Slot.1-2-1/Oem/Dell/DellNIC/NIC.Slot.1-2-1",
+        "DeviceDescription": "NIC in Slot 1 Port 2 Partition 1",
+        "FQDD": "NIC.Slot.1-2-1",
+        "Id": "NIC.Slot.1-2-1",
+        "MediaType": "SFF_CAGE",
+        "Name": "DellNIC",
+        "PartNumber": "0JGWVY",
+        "ProductName": "Mellanox ConnectX-5 EN 25GbE Dual-port SFP28 Adapter - 02:00:00:00:00:08",
+        "SerialNumber": "SN000018"
+       }
+      }
+     },
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    }
+   ],
+   "Name": "Network Device Function Collection"
+  },
+  "status": 200
+ },
+ "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.1/Ports?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.1/Ports",
+   "Members": [
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.1/Ports/NIC.Slot.1-1",
+     "CurrentSpeedGbps": 10,
+     "Ethernet": {
+      "AssociatedMACAddresses": [
+       "02:00:00:00:00:07"
+      ],
+      "LLDPReceive": {
+       "ChassisId": "02:00:00:00:00:04",
+       "PortId": "65:74:68:65:72:6E:65:74:31:2F:31:2F:35:33"
+      }
+     },
+     "Id": "NIC.Slot.1-1",
+     "LinkNetworkTechnology": "Ethernet",
+     "LinkStatus": "LinkUp",
+     "Name": "Network Inteface Card(NIC) Port View",
+     "PortId": "1",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.1/Ports/NIC.Slot.1-2",
+     "CurrentSpeedGbps": 25,
+     "Ethernet": {
+      "AssociatedMACAddresses": [
+       "02:00:00:00:00:08"
+      ],
+      "LLDPReceive": {
+       "ChassisId": "02:00:00:00:00:09",
+       "PortId": "65:74:68:65:72:6E:65:74:31:2F:31:2F:35"
+      }
+     },
+     "Id": "NIC.Slot.1-2",
+     "LinkNetworkTechnology": "Ethernet",
+     "LinkStatus": "LinkUp",
+     "Name": "Network Inteface Card(NIC) Port View",
+     "PortId": "2",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    }
+   ],
+   "Name": "Port Collection"
+  },
+  "status": 200
+ },
+ "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.2/NetworkDeviceFunctions?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.2/NetworkDeviceFunctions",
+   "Members": [
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.2/NetworkDeviceFunctions/NIC.Slot.2-1-1",
+     "Ethernet": {
+      "MACAddress": "02:00:00:00:00:0a",
+      "PermanentMACAddress": "02:00:00:00:00:0a"
+     },
+     "Id": "NIC.Slot.2-1-1",
+     "Name": "NetworkDeviceFunction",
+     "NetDevFuncType": "Ethernet",
+     "Oem": {
+      "Dell": {
+       "DellNIC": {
+        "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.2/NetworkDeviceFunctions/NIC.Slot.2-1-1/Oem/Dell/DellNIC/NIC.Slot.2-1-1",
+        "DeviceDescription": "NIC in Slot 2 Port 1 Partition 1",
+        "FQDD": "NIC.Slot.2-1-1",
+        "Id": "NIC.Slot.2-1-1",
+        "MediaType": "SFF_CAGE",
+        "Name": "DellNIC",
+        "PartNumber": "0JGWVY",
+        "ProductName": "Mellanox ConnectX-5 EN 25GbE Dual-port SFP28 Adapter - 02:00:00:00:00:0a",
+        "SerialNumber": "SN000019"
+       }
+      }
+     },
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.2/NetworkDeviceFunctions/NIC.Slot.2-2-1",
+     "Ethernet": {
+      "MACAddress": "02:00:00:00:00:0b",
+      "PermanentMACAddress": "02:00:00:00:00:0b"
+     },
+     "Id": "NIC.Slot.2-2-1",
+     "Name": "NetworkDeviceFunction",
+     "NetDevFuncType": "Ethernet",
+     "Oem": {
+      "Dell": {
+       "DellNIC": {
+        "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.2/NetworkDeviceFunctions/NIC.Slot.2-2-1/Oem/Dell/DellNIC/NIC.Slot.2-2-1",
+        "DeviceDescription": "NIC in Slot 2 Port 2 Partition 1",
+        "FQDD": "NIC.Slot.2-2-1",
+        "Id": "NIC.Slot.2-2-1",
+        "MediaType": "SFF_CAGE",
+        "Name": "DellNIC",
+        "PartNumber": "0JGWVY",
+        "ProductName": "Mellanox ConnectX-5 EN 25GbE Dual-port SFP28 Adapter - 02:00:00:00:00:0b",
+        "SerialNumber": "SN000019"
+       }
+      }
+     },
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    }
+   ],
+   "Name": "Network Device Function Collection"
+  },
+  "status": 200
+ },
+ "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.2/Ports?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.2/Ports",
+   "Members": [
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.2/Ports/NIC.Slot.2-1",
+     "CurrentSpeedGbps": 10,
+     "Ethernet": {
+      "AssociatedMACAddresses": [
+       "02:00:00:00:00:0a"
+      ],
+      "LLDPReceive": {
+       "ChassisId": "02:00:00:00:00:06",
+       "PortId": "65:74:68:65:72:6E:65:74:31:2F:31:2F:35:33"
+      }
+     },
+     "Id": "NIC.Slot.2-1",
+     "LinkNetworkTechnology": "Ethernet",
+     "LinkStatus": "LinkUp",
+     "Name": "Network Inteface Card(NIC) Port View",
+     "PortId": "1",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.2/Ports/NIC.Slot.2-2",
+     "CurrentSpeedGbps": 25,
+     "Ethernet": {
+      "AssociatedMACAddresses": [
+       "02:00:00:00:00:0b"
+      ],
+      "LLDPReceive": {
+       "ChassisId": "02:00:00:00:00:0c",
+       "PortId": "65:74:68:65:72:6E:65:74:31:2F:31:2F:35"
+      }
+     },
+     "Id": "NIC.Slot.2-2",
+     "LinkNetworkTechnology": "Ethernet",
+     "LinkStatus": "LinkUp",
+     "Name": "Network Inteface Card(NIC) Port View",
+     "PortId": "2",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    }
+   ],
+   "Name": "Port Collection"
+  },
+  "status": 200
+ },
+ "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters",
+   "Members": [
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Embedded.1",
+     "Id": "NIC.Embedded.1",
+     "Manufacturer": "Broadcom Inc. and subsidiaries",
+     "Model": null,
+     "Name": "Network Adapter View",
+     "Oem": {
+      "Dell": {}
+     },
+     "PartNumber": null,
+     "SerialNumber": null,
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Integrated.1",
+     "Id": "NIC.Integrated.1",
+     "Manufacturer": "Mellanox Technologies",
+     "Model": "MLNX 25GbE 2P ConnectX5 OCP3 NIC",
+     "Name": "Network Adapter View",
+     "Oem": {
+      "Dell": {}
+     },
+     "PartNumber": "04TRD3",
+     "SerialNumber": "SN000017",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.1",
+     "Id": "NIC.Slot.1",
+     "Manufacturer": "Mellanox Technologies",
+     "Model": "Mellanox ConnectX-5 Dual Port 25GbE SFP Network Adapter",
+     "Name": "Network Adapter View",
+     "Oem": {
+      "Dell": {}
+     },
+     "PartNumber": "0JGWVY",
+     "SerialNumber": "SN000018",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/NetworkAdapters/NIC.Slot.2",
+     "Id": "NIC.Slot.2",
+     "Manufacturer": "Mellanox Technologies",
+     "Model": "Mellanox ConnectX-5 Dual Port 25GbE SFP Network Adapter",
+     "Name": "Network Adapter View",
+     "Oem": {
+      "Dell": {}
+     },
+     "PartNumber": "0JGWVY",
+     "SerialNumber": "SN000019",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    }
+   ],
+   "Name": "Network Adapter Collection"
+  },
+  "status": 200
+ },
+ "/redfish/v1/Chassis/System.Embedded.1/PowerSubsystem/PowerSupplies?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/PowerSubsystem/PowerSupplies",
+   "Members": [
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/PowerSubsystem/PowerSupplies/PSU.Slot.1",
+     "FirmwareVersion": "00.1B.53",
+     "Id": "PSU.Slot.1",
+     "Manufacturer": "DELL",
+     "Model": "PWR SPLY,800W,RDNT,DELTA",
+     "Name": "PS1 Status",
+     "Oem": {
+      "Dell": {}
+     },
+     "PartNumber": "0MGPPCA03",
+     "PowerCapacityWatts": 800.0,
+     "SerialNumber": "SN000015",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Chassis/System.Embedded.1/PowerSubsystem/PowerSupplies/PSU.Slot.2",
+     "FirmwareVersion": "00.1B.53",
+     "Id": "PSU.Slot.2",
+     "Manufacturer": "DELL",
+     "Model": "PWR SPLY,800W,RDNT,DELTA",
+     "Name": "PS2 Status",
+     "Oem": {
+      "Dell": {}
+     },
+     "PartNumber": "0MGPPCA03",
+     "PowerCapacityWatts": 800.0,
+     "SerialNumber": "SN000016",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    }
+   ],
+   "Name": "Power Supply Collection"
+  },
+  "status": 200
+ },
+ "/redfish/v1/Managers/iDRAC.Embedded.1/EthernetInterfaces?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Managers/iDRAC.Embedded.1/EthernetInterfaces",
+   "Members": [
+    {
+     "@odata.id": "/redfish/v1/Managers/iDRAC.Embedded.1/EthernetInterfaces/NIC.1",
+     "EthernetInterfaceType": "Physical",
+     "IPv4Addresses": [
+      {
+       "Address": "192.0.2.10",
+       "SubnetMask": "255.255.0.0"
+      }
+     ],
+     "Id": "NIC.1",
+     "InterfaceEnabled": true,
+     "MACAddress": "02:00:00:00:00:0d",
+     "Name": "Manager Ethernet Interface",
+     "PermanentMACAddress": "02:00:00:00:00:0d",
+     "SpeedMbps": 1000,
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    }
+   ],
+   "Name": "Ethernet Network Interface Collection"
+  },
+  "status": 200
+ },
+ "/redfish/v1/Systems": {
+  "body": {
+   "Members": [
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "/redfish/v1/Systems/System.Embedded.1": {
+  "body": {
+   "@odata.id": "/redfish/v1/Systems/System.Embedded.1",
+   "Id": "System.Embedded.1",
+   "Manufacturer": "Dell Inc.",
+   "Model": "PowerEdge R650",
+   "Name": "System",
+   "Oem": {
+    "Dell": {}
+   },
+   "PartNumber": "0TC67CA03",
+   "SKU": "TESTTAG",
+   "SerialNumber": "TESTTAG",
+   "Status": {
+    "Health": "OK",
+    "State": "Enabled"
+   }
+  },
+  "status": 200
+ },
+ "/redfish/v1/Systems/System.Embedded.1/Memory?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Memory",
+   "Members": [
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Memory/DIMM.Socket.B1",
+     "CapacityMiB": 32768,
+     "Id": "DIMM.Socket.B1",
+     "Manufacturer": "Hynix Semiconductor",
+     "MemoryDeviceType": "DDR4",
+     "Name": "DIMM B1",
+     "Oem": {
+      "Dell": {}
+     },
+     "OperatingSpeedMhz": 3200,
+     "PartNumber": "HMAA4GR7CJR8N-XN",
+     "SerialNumber": "SN000001",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Memory/DIMM.Socket.A2",
+     "CapacityMiB": 32768,
+     "Id": "DIMM.Socket.A2",
+     "Manufacturer": "Hynix Semiconductor",
+     "MemoryDeviceType": "DDR4",
+     "Name": "DIMM A2",
+     "Oem": {
+      "Dell": {}
+     },
+     "OperatingSpeedMhz": 3200,
+     "PartNumber": "HMAA4GR7CJR8N-XN",
+     "SerialNumber": "SN000002",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Memory/DIMM.Socket.B6",
+     "CapacityMiB": 32768,
+     "Id": "DIMM.Socket.B6",
+     "Manufacturer": "Hynix Semiconductor",
+     "MemoryDeviceType": "DDR4",
+     "Name": "DIMM B6",
+     "Oem": {
+      "Dell": {}
+     },
+     "OperatingSpeedMhz": 3200,
+     "PartNumber": "HMAA4GR7CJR8N-XN",
+     "SerialNumber": "SN000003",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Memory/DIMM.Socket.B4",
+     "CapacityMiB": 32768,
+     "Id": "DIMM.Socket.B4",
+     "Manufacturer": "Hynix Semiconductor",
+     "MemoryDeviceType": "DDR4",
+     "Name": "DIMM B4",
+     "Oem": {
+      "Dell": {}
+     },
+     "OperatingSpeedMhz": 3200,
+     "PartNumber": "HMAA4GR7CJR8N-XN",
+     "SerialNumber": "SN000004",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Memory/DIMM.Socket.A3",
+     "CapacityMiB": 32768,
+     "Id": "DIMM.Socket.A3",
+     "Manufacturer": "Hynix Semiconductor",
+     "MemoryDeviceType": "DDR4",
+     "Name": "DIMM A3",
+     "Oem": {
+      "Dell": {}
+     },
+     "OperatingSpeedMhz": 3200,
+     "PartNumber": "HMAA4GR7CJR8N-XN",
+     "SerialNumber": "SN000005",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Memory/DIMM.Socket.A4",
+     "CapacityMiB": 32768,
+     "Id": "DIMM.Socket.A4",
+     "Manufacturer": "Hynix Semiconductor",
+     "MemoryDeviceType": "DDR4",
+     "Name": "DIMM A4",
+     "Oem": {
+      "Dell": {}
+     },
+     "OperatingSpeedMhz": 3200,
+     "PartNumber": "HMAA4GR7CJR8N-XN",
+     "SerialNumber": "SN000006",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Memory/DIMM.Socket.B2",
+     "CapacityMiB": 32768,
+     "Id": "DIMM.Socket.B2",
+     "Manufacturer": "Hynix Semiconductor",
+     "MemoryDeviceType": "DDR4",
+     "Name": "DIMM B2",
+     "Oem": {
+      "Dell": {}
+     },
+     "OperatingSpeedMhz": 3200,
+     "PartNumber": "HMAA4GR7CJR8N-XN",
+     "SerialNumber": "SN000007",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Memory/DIMM.Socket.A6",
+     "CapacityMiB": 32768,
+     "Id": "DIMM.Socket.A6",
+     "Manufacturer": "Hynix Semiconductor",
+     "MemoryDeviceType": "DDR4",
+     "Name": "DIMM A6",
+     "Oem": {
+      "Dell": {}
+     },
+     "OperatingSpeedMhz": 3200,
+     "PartNumber": "HMAA4GR7CJR8N-XN",
+     "SerialNumber": "SN000008",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Memory/DIMM.Socket.A1",
+     "CapacityMiB": 32768,
+     "Id": "DIMM.Socket.A1",
+     "Manufacturer": "Hynix Semiconductor",
+     "MemoryDeviceType": "DDR4",
+     "Name": "DIMM A1",
+     "Oem": {
+      "Dell": {}
+     },
+     "OperatingSpeedMhz": 3200,
+     "PartNumber": "HMAA4GR7CJR8N-XN",
+     "SerialNumber": "SN000009",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Memory/DIMM.Socket.A5",
+     "CapacityMiB": 32768,
+     "Id": "DIMM.Socket.A5",
+     "Manufacturer": "Hynix Semiconductor",
+     "MemoryDeviceType": "DDR4",
+     "Name": "DIMM A5",
+     "Oem": {
+      "Dell": {}
+     },
+     "OperatingSpeedMhz": 3200,
+     "PartNumber": "HMAA4GR7CJR8N-XN",
+     "SerialNumber": "SN000010",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Memory/DIMM.Socket.B3",
+     "CapacityMiB": 32768,
+     "Id": "DIMM.Socket.B3",
+     "Manufacturer": "Hynix Semiconductor",
+     "MemoryDeviceType": "DDR4",
+     "Name": "DIMM B3",
+     "Oem": {
+      "Dell": {}
+     },
+     "OperatingSpeedMhz": 3200,
+     "PartNumber": "HMAA4GR7CJR8N-XN",
+     "SerialNumber": "SN000011",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Memory/DIMM.Socket.B5",
+     "CapacityMiB": 32768,
+     "Id": "DIMM.Socket.B5",
+     "Manufacturer": "Hynix Semiconductor",
+     "MemoryDeviceType": "DDR4",
+     "Name": "DIMM B5",
+     "Oem": {
+      "Dell": {}
+     },
+     "OperatingSpeedMhz": 3200,
+     "PartNumber": "HMAA4GR7CJR8N-XN",
+     "SerialNumber": "SN000012",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    }
+   ],
+   "Name": "Memory Devices Collection"
+  },
+  "status": 200
+ },
+ "/redfish/v1/Systems/System.Embedded.1/NetworkPorts/Oem/Dell/DellSwitchConnections": {
+  "body": {
+   "@odata.id": "/redfish/v1/Systems/System.Embedded.1/NetworkPorts/Oem/Dell/DellSwitchConnections",
+   "Members": [
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/NetworkPorts/Oem/Dell/DellSwitchConnections/iDRAC.Embedded.1",
+     "FQDD": "iDRAC.Embedded.1",
+     "Id": "iDRAC.Embedded.1",
+     "Name": "DellSwitchConnection",
+     "StaleData": "NotStale",
+     "SwitchConnectionID": "02:00:00:00:00:04",
+     "SwitchPortConnectionID": "ethernet1/1/15"
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/NetworkPorts/Oem/Dell/DellSwitchConnections/NIC.Slot.1-1-1",
+     "FQDD": "NIC.Slot.1-1-1",
+     "Id": "NIC.Slot.1-1-1",
+     "Name": "DellSwitchConnection",
+     "StaleData": "NotStale",
+     "SwitchConnectionID": "02:00:00:00:00:04",
+     "SwitchPortConnectionID": "ethernet1/1/53"
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/NetworkPorts/Oem/Dell/DellSwitchConnections/NIC.Slot.1-2-1",
+     "FQDD": "NIC.Slot.1-2-1",
+     "Id": "NIC.Slot.1-2-1",
+     "Name": "DellSwitchConnection",
+     "StaleData": "NotStale",
+     "SwitchConnectionID": "02:00:00:00:00:09",
+     "SwitchPortConnectionID": "ethernet1/1/5"
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/NetworkPorts/Oem/Dell/DellSwitchConnections/NIC.Slot.2-1-1",
+     "FQDD": "NIC.Slot.2-1-1",
+     "Id": "NIC.Slot.2-1-1",
+     "Name": "DellSwitchConnection",
+     "StaleData": "NotStale",
+     "SwitchConnectionID": "02:00:00:00:00:06",
+     "SwitchPortConnectionID": "ethernet1/1/53"
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/NetworkPorts/Oem/Dell/DellSwitchConnections/NIC.Slot.2-2-1",
+     "FQDD": "NIC.Slot.2-2-1",
+     "Id": "NIC.Slot.2-2-1",
+     "Name": "DellSwitchConnection",
+     "StaleData": "NotStale",
+     "SwitchConnectionID": "02:00:00:00:00:0c",
+     "SwitchPortConnectionID": "ethernet1/1/5"
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/NetworkPorts/Oem/Dell/DellSwitchConnections/NIC.Embedded.1-1-1",
+     "FQDD": "NIC.Embedded.1-1-1",
+     "Id": "NIC.Embedded.1-1-1",
+     "Name": "DellSwitchConnection",
+     "StaleData": "NotStale",
+     "SwitchConnectionID": "Not Supported",
+     "SwitchPortConnectionID": "Not Supported"
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/NetworkPorts/Oem/Dell/DellSwitchConnections/NIC.Embedded.2-1-1",
+     "FQDD": "NIC.Embedded.2-1-1",
+     "Id": "NIC.Embedded.2-1-1",
+     "Name": "DellSwitchConnection",
+     "StaleData": "NotStale",
+     "SwitchConnectionID": "No Link",
+     "SwitchPortConnectionID": "No Link"
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/NetworkPorts/Oem/Dell/DellSwitchConnections/NIC.Integrated.1-1-1",
+     "FQDD": "NIC.Integrated.1-1-1",
+     "Id": "NIC.Integrated.1-1-1",
+     "Name": "DellSwitchConnection",
+     "StaleData": "NotStale",
+     "SwitchConnectionID": "02:00:00:00:00:04",
+     "SwitchPortConnectionID": "ethernet1/1/21"
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/NetworkPorts/Oem/Dell/DellSwitchConnections/NIC.Integrated.1-2-1",
+     "FQDD": "NIC.Integrated.1-2-1",
+     "Id": "NIC.Integrated.1-2-1",
+     "Name": "DellSwitchConnection",
+     "StaleData": "NotStale",
+     "SwitchConnectionID": "02:00:00:00:00:06",
+     "SwitchPortConnectionID": "ethernet1/1/19"
+    }
+   ],
+   "Name": "DellSwitchConnectionCollection"
+  },
+  "status": 200
+ },
+ "/redfish/v1/Systems/System.Embedded.1/Processors?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Processors",
+   "Members": [
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Processors/CPU.Socket.1",
+     "Id": "CPU.Socket.1",
+     "Manufacturer": "Intel",
+     "Model": "Intel(R) Xeon(R) Gold 6326 CPU @ 2.90GHz",
+     "Name": "CPU 1",
+     "Oem": {
+      "Dell": {}
+     },
+     "ProcessorType": "CPU",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     },
+     "TotalCores": 16
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Processors/CPU.Socket.2",
+     "Id": "CPU.Socket.2",
+     "Manufacturer": "Intel",
+     "Model": "Intel(R) Xeon(R) Gold 6326 CPU @ 2.90GHz",
+     "Name": "CPU 2",
+     "Oem": {
+      "Dell": {}
+     },
+     "ProcessorType": "CPU",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     },
+     "TotalCores": 16
+    }
+   ],
+   "Name": "ProcessorsCollection"
+  },
+  "status": 200
+ },
+ "/redfish/v1/Systems/System.Embedded.1/Storage/AHCI.Embedded.1-1?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage/AHCI.Embedded.1-1",
+   "Drives": [],
+   "Id": "AHCI.Embedded.1-1",
+   "Name": "C620 Series Chipset Family SSATA Controller (AHCI)",
+   "Oem": {
+    "Dell": {}
+   },
+   "Status": {
+    "Health": null,
+    "State": "Enabled"
+   },
+   "StorageControllers": [
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage/AHCI.Embedded.1-1#/StorageControllers/0",
+     "FirmwareVersion": "",
+     "Manufacturer": "DELL",
+     "MemberId": "0",
+     "Model": "C620 Series Chipset Family SSATA Controller (AHCI)",
+     "Name": "C620 Series Chipset Family SSATA Controller (AHCI)",
+     "Status": {
+      "Health": null,
+      "State": "Enabled"
+     }
+    }
+   ]
+  },
+  "status": 200
+ },
+ "/redfish/v1/Systems/System.Embedded.1/Storage/AHCI.Embedded.2-1?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage/AHCI.Embedded.2-1",
+   "Drives": [],
+   "Id": "AHCI.Embedded.2-1",
+   "Name": "C620 Series Chipset Family SATA Controller (AHCI)",
+   "Oem": {
+    "Dell": {}
+   },
+   "Status": {
+    "Health": null,
+    "State": "Enabled"
+   },
+   "StorageControllers": [
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage/AHCI.Embedded.2-1#/StorageControllers/0",
+     "FirmwareVersion": "",
+     "Manufacturer": "DELL",
+     "MemberId": "0",
+     "Model": "C620 Series Chipset Family SATA Controller (AHCI)",
+     "Name": "C620 Series Chipset Family SATA Controller (AHCI)",
+     "Status": {
+      "Health": null,
+      "State": "Enabled"
+     }
+    }
+   ]
+  },
+  "status": 200
+ },
+ "/redfish/v1/Systems/System.Embedded.1/Storage/RAID.SL.3-1?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage/RAID.SL.3-1",
+   "Drives": [
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage/RAID.SL.3-1/Drives/Disk.Bay.0:Enclosure.Internal.0-1:RAID.SL.3-1",
+     "CapacityBytes": 479559942144,
+     "Id": "Disk.Bay.0:Enclosure.Internal.0-1:RAID.SL.3-1",
+     "Manufacturer": "MICRON",
+     "MediaType": "SSD",
+     "Model": "MTFDDAK480TDS",
+     "Name": "Solid State Disk 0:1:0",
+     "Oem": {
+      "Dell": {}
+     },
+     "PartNumber": "MY-0KCT7J",
+     "SerialNumber": "SN000013",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage/RAID.SL.3-1/Drives/Disk.Bay.1:Enclosure.Internal.0-1:RAID.SL.3-1",
+     "CapacityBytes": 479559942144,
+     "Id": "Disk.Bay.1:Enclosure.Internal.0-1:RAID.SL.3-1",
+     "Manufacturer": "MICRON",
+     "MediaType": "SSD",
+     "Model": "MTFDDAK480TDS",
+     "Name": "Solid State Disk 0:1:1",
+     "Oem": {
+      "Dell": {}
+     },
+     "PartNumber": "MY-0KCT7J",
+     "SerialNumber": "SN000014",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    }
+   ],
+   "Id": "RAID.SL.3-1",
+   "Name": "PERC H755 Front",
+   "Oem": {
+    "Dell": {}
+   },
+   "Status": {
+    "Health": "OK",
+    "State": "Enabled"
+   },
+   "StorageControllers": [
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage/RAID.SL.3-1#/StorageControllers/0",
+     "FirmwareVersion": "52.39.0-7044",
+     "Manufacturer": "DELL",
+     "MemberId": "0",
+     "Model": "PERC H755 Front",
+     "Name": "PERC H755 Front",
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     }
+    }
+   ]
+  },
+  "status": 200
+ },
+ "/redfish/v1/Systems/System.Embedded.1/Storage?$expand=*($levels=1)": {
+  "body": {
+   "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage",
+   "Members": [
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage/RAID.SL.3-1",
+     "Drives": [
+      {
+       "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage/RAID.SL.3-1/Drives/Disk.Bay.0:Enclosure.Internal.0-1:RAID.SL.3-1"
+      },
+      {
+       "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage/RAID.SL.3-1/Drives/Disk.Bay.1:Enclosure.Internal.0-1:RAID.SL.3-1"
+      }
+     ],
+     "Id": "RAID.SL.3-1",
+     "Name": "PERC H755 Front",
+     "Oem": {
+      "Dell": {}
+     },
+     "Status": {
+      "Health": "OK",
+      "State": "Enabled"
+     },
+     "StorageControllers": [
+      {
+       "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage/RAID.SL.3-1#/StorageControllers/0",
+       "FirmwareVersion": "52.39.0-7044",
+       "Manufacturer": "DELL",
+       "MemberId": "0",
+       "Model": "PERC H755 Front",
+       "Name": "PERC H755 Front",
+       "Status": {
+        "Health": "OK",
+        "State": "Enabled"
+       }
+      }
+     ]
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage/AHCI.Embedded.2-1",
+     "Drives": [],
+     "Id": "AHCI.Embedded.2-1",
+     "Name": "C620 Series Chipset Family SATA Controller (AHCI)",
+     "Oem": {
+      "Dell": {}
+     },
+     "Status": {
+      "Health": null,
+      "State": "Enabled"
+     },
+     "StorageControllers": [
+      {
+       "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage/AHCI.Embedded.2-1#/StorageControllers/0",
+       "FirmwareVersion": "",
+       "Manufacturer": "DELL",
+       "MemberId": "0",
+       "Model": "C620 Series Chipset Family SATA Controller (AHCI)",
+       "Name": "C620 Series Chipset Family SATA Controller (AHCI)",
+       "Status": {
+        "Health": null,
+        "State": "Enabled"
+       }
+      }
+     ]
+    },
+    {
+     "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage/AHCI.Embedded.1-1",
+     "Drives": [],
+     "Id": "AHCI.Embedded.1-1",
+     "Name": "C620 Series Chipset Family SSATA Controller (AHCI)",
+     "Oem": {
+      "Dell": {}
+     },
+     "Status": {
+      "Health": null,
+      "State": "Enabled"
+     },
+     "StorageControllers": [
+      {
+       "@odata.id": "/redfish/v1/Systems/System.Embedded.1/Storage/AHCI.Embedded.1-1#/StorageControllers/0",
+       "FirmwareVersion": "",
+       "Manufacturer": "DELL",
+       "MemberId": "0",
+       "Model": "C620 Series Chipset Family SSATA Controller (AHCI)",
+       "Name": "C620 Series Chipset Family SSATA Controller (AHCI)",
+       "Status": {
+        "Health": null,
+        "State": "Enabled"
+       }
+      }
+     ]
+    }
+   ],
+   "Name": "Storage Collection"
+  },
+  "status": 200
+ }
+}

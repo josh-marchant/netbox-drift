@@ -1,0 +1,74 @@
+{# The Deviations filter bar, shared by the Issues, By device and All rows views. Context: quick (views/deviations.py quick_filters). #}
+<style>#drift-filter-form.show { display: flex; }</style>
+<div class="card mb-3 d-print-none" id="drift-quick-filters">
+  <div class="card-body py-2">
+    <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+      <div class="btn-group btn-group-sm" role="group" aria-label="View">
+        {% for v in quick.views %}
+          <a href="{{ v.url }}" class="btn {% if v.selected %}btn-primary{% else %}btn-outline-secondary{% endif %}"{% if v.selected %} aria-current="page"{% endif %}>{{ v.label }}</a>
+        {% endfor %}
+      </div>
+      <div class="btn-group btn-group-sm" role="group" aria-label="Show">
+        {% for s in quick.states %}
+          <a href="{{ s.url }}" class="btn {% if s.selected %}btn-primary{% else %}btn-outline-secondary{% endif %}"{% if s.selected %} aria-current="true"{% endif %}>
+            {{ s.label }} <span class="badge {% if s.selected %}text-bg-light{% else %}text-bg-secondary{% endif %} ms-1">{{ s.count }}</span>
+          </a>
+        {% endfor %}
+      </div>
+      {% if quick.narrowed %}
+        <span class="badge text-bg-blue fs-6 fw-normal d-inline-flex align-items-center gap-2">
+          Showing: {{ quick.narrowed_label }}
+          <a href="{{ quick.clear_narrowing_url }}" class="text-reset" aria-label="Show everything again"><i class="mdi mdi-close"></i></a>
+        </span>
+      {% endif %}
+      {# Narrow screens: the dropdowns fold away behind this button. #}
+      <button type="button" class="btn btn-sm btn-outline-secondary d-md-none ms-auto" data-bs-toggle="collapse"
+              data-bs-target="#drift-filter-form" aria-expanded="false" aria-controls="drift-filter-form">
+        <i class="mdi mdi-filter-variant"></i> Filters{% if quick.filter_count %} ({{ quick.filter_count }}){% endif %}
+      </button>
+    </div>
+    <form method="get" id="drift-filter-form" class="collapse d-md-flex flex-wrap gap-2 align-items-center">
+      {% for key, value in quick.hidden %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+      {% if quick.view != "rows" %}
+        <input type="search" name="q" value="{{ quick.values.q }}" class="form-control form-control-sm" style="max-width: 14rem"
+               placeholder="Search objects or messages" aria-label="Search">
+      {% elif quick.values.q %}
+        <input type="hidden" name="q" value="{{ quick.values.q }}">
+      {% endif %}
+      <select name="min_severity" class="form-select form-select-sm w-auto" onchange="this.form.submit()" aria-label="Severity">
+        <option value="">Any severity</option>
+        {% for value, label in quick.severities %}{% if value != "info" %}<option value="{{ value }}"{% if quick.values.min_severity == value %} selected{% endif %}>{{ label }}{% if value != "critical" %} and above{% endif %}</option>{% endif %}{% endfor %}
+      </select>
+      <select name="kind" class="form-select form-select-sm w-auto" onchange="this.form.submit()" aria-label="Kind">
+        <option value="">All kinds</option>
+        {% for value, label in quick.kinds %}<option value="{{ value }}"{% if quick.values.kind == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <select name="site_id" class="form-select form-select-sm w-auto" onchange="this.form.submit()" aria-label="Site">
+        <option value="">All sites</option>
+        {% for site in quick.sites %}<option value="{{ site.pk }}"{% if quick.values.site_id == site.pk|stringformat:"s" %} selected{% endif %}>{{ site }}</option>{% endfor %}
+      </select>
+      <select name="device_id" class="form-select form-select-sm w-auto" onchange="this.form.submit()" aria-label="Device">
+        <option value="">All devices</option>
+        {% for device in quick.devices %}<option value="{{ device.pk }}"{% if quick.values.device_id == device.pk|stringformat:"s" %} selected{% endif %}>{{ device }}</option>{% endfor %}
+      </select>
+      <select name="check_id" class="form-select form-select-sm w-auto" onchange="this.form.submit()" aria-label="Check">
+        <option value="">All checks</option>
+        {% for check in quick.checks %}<option value="{{ check.pk }}"{% if quick.values.check_id == check.pk|stringformat:"s" %} selected{% endif %}>{{ check }}</option>{% endfor %}
+      </select>
+      <div class="form-check form-switch mb-0 ms-1">
+        <input class="form-check-input" type="checkbox" role="switch" name="has_fix" value="true" id="drift-has-fix"
+               {% if quick.values.has_fix == "true" %}checked{% endif %} onchange="this.form.submit()">
+        <label class="form-check-label" for="drift-has-fix">Has a fix</label>
+      </div>
+      {% if quick.show_informational %}
+        <select name="informational" class="form-select form-select-sm w-auto" onchange="this.form.submit()" aria-label="Information-only differences">
+          <option value="">Include info-only</option>
+          <option value="false"{% if quick.values.informational == "false" %} selected{% endif %}>Hide info-only</option>
+          <option value="true"{% if quick.values.informational == "true" %} selected{% endif %}>Only info-only</option>
+        </select>
+      {% endif %}
+      <noscript><button type="submit" class="btn btn-sm btn-outline-primary">Apply</button></noscript>
+      {% if quick.filtered %}<a href="{{ quick.clear_url }}" class="btn btn-sm btn-link">Clear filters</a>{% endif %}
+    </form>
+  </div>
+</div>

@@ -1,0 +1,47 @@
+{# Table pieces shared by the Drift emails (see _layout.html for the style rules). #}
+{% set cell = "padding:10px 12px;border-top:1px solid #b3bec6;vertical-align:top;overflow-wrap:anywhere;word-break:break-word;" %}
+
+{% macro columns(left, right) %}
+<tr><th scope="col" class="email-column" style="width:44%;padding:8px 12px;text-align:left;font-size:11px;color:#50606b;">{{ left }}</th><th scope="col" class="email-column" style="padding:8px 12px;text-align:left;font-size:11px;color:#50606b;">{{ right }}</th></tr>
+{% endmacro %}
+
+{% macro group(title, total) %}
+<tr><th colspan="2" class="email-group" bgcolor="#dce6e7" style="padding:9px 12px;text-align:left;background:#dce6e7;color:#185954;font-size:12px;border-top:2px solid #688f90;border-bottom:1px solid #688f90;">{{ title }} ({{ total }})</th></tr>
+{% endmacro %}
+
+{# One deviation: the object on the left, the problem on the right. `resolved` shows the status instead of the age. #}
+{% macro deviation(d, resolved=False) %}
+<tr>
+<td class="email-row" style="{{ cell }}">
+<strong><a class="email-name" href="{{ d.url }}" style="color:#28333c;text-decoration:underline;">{{ d.name }}</a></strong> <span class="email-type" style="color:#52636e;font-size:11px;">{{ d.kind }}{% if d.field_note %} &middot; {{ d.field_note }}{% endif %}</span>
+{% if d.site %}<br><span class="email-site" style="color:#24615c;font-size:12px;">Site: {{ d.site }}</span>{% endif %}
+<br><span class="email-detail" style="color:#455661;font-size:12px;">{% if resolved %}{{ d.status }}{% else %}Open {{ d.age }}{% endif %}</span>
+</td>
+<td class="email-row" style="{{ cell }}">
+<strong class="email-severity" style="color:{{ d.severity_colour }};font-size:11px;">{{ d.severity|upper }}</strong>{% if d.marker %} <span class="email-marker" style="color:#805015;font-size:12px;">&middot; {{ d.marker }}</span>{% endif %}{% if d.flapping %} <span class="email-marker" style="color:#805015;font-size:12px;">&middot; Flapping</span>{% endif %}
+{% if d.headline %}<br><strong class="email-issue" style="color:#09675f;">{{ d.headline }}</strong>{% endif %}
+{% for line in d.lines %}<br><span class="email-detail" style="color:#455661;font-size:12px;">{{ line }}</span>{% endfor %}
+{% if d.more_lines %}<br><span class="email-detail" style="color:#455661;font-size:12px;">and {{ d.more_lines }} more</span>{% endif %}
+</td>
+</tr>
+{% endmacro %}
+
+{% macro note(text) %}
+<tr><td colspan="2" class="email-row" style="padding:8px 12px;border-top:1px solid #b3bec6;color:#52636e;font-size:12px;">{{ text }}</td></tr>
+{% endmacro %}
+
+{% macro more(shown, total, url) %}
+{% if total > shown %}<tr><td colspan="2" class="email-row" style="padding:8px 12px;border-top:1px solid #b3bec6;color:#455661;font-size:12px;">Showing {{ shown }} of {{ total }} &middot; <a href="{{ url }}" style="color:#175e58;text-decoration:underline;">View all {{ total }} in NetBox</a></td></tr>{% endif %}
+{% endmacro %}
+
+{# One credential due for rotation (credential_expiry). #}
+{% macro credential(c) %}
+<tr>
+<td class="email-row" style="{{ cell }}">
+<strong><a class="email-name" href="{{ c.url }}" style="color:#28333c;text-decoration:underline;">{{ c.name }}</a></strong> <span class="email-type" style="color:#52636e;font-size:11px;">{{ c.type }}</span>
+</td>
+<td class="email-row" style="padding:10px 12px;border-top:1px solid #b3bec6;vertical-align:top;">
+{{ c.due.strftime('%d %b %Y') }} <strong style="color:{{ '#a3201b' if c.overdue else '#805015' }};font-size:12px;">&middot; {{ c.when }}</strong>
+</td>
+</tr>
+{% endmacro %}

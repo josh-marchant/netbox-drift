@@ -1,0 +1,34 @@
+{% extends 'generic/_base.html' %}
+{% load form_helpers %}
+{% load render_table from django_tables2 %}
+
+{% block title %}{{ action|title }} {{ count }} deviation{{ count|pluralize }}{% endblock %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12">
+    <form method="post" action="{{ request.path }}">
+      {% csrf_token %}
+      <input type="hidden" name="_confirm" value="1">
+      <input type="hidden" name="return_url" value="{{ return_url }}">
+      {% if selected %}{% for d in selected %}<input type="hidden" name="pk" value="{{ d.pk }}">{% endfor %}{% endif %}
+      <div class="card">
+        <div class="card-body">
+          <p class="text-secondary">{% include 'netbox_drift/inc/action_help.html' %}</p>
+          {% for field in form %}{% if field.name != 'pk' %}{% render_field field %}{% else %}{{ field }}{% endif %}{% endfor %}
+          {% if require_note %}<p class="text-secondary mb-0">A reason is required.</p>{% endif %}
+        </div>
+      </div>
+      <div class="card">
+        <h2 class="card-header">{% if shown < count %}First {{ shown }} of {{ count }}{% else %}{{ count }} deviation{{ count|pluralize }}{% endif %}</h2>
+        <div class="table-responsive">{% render_table table 'inc/table.html' %}</div>
+      </div>
+      <div class="text-end">
+        <a href="{{ return_url }}" class="btn btn-outline-secondary">Cancel</a>
+        <button type="submit" class="btn btn-primary">{{ action|title }} {{ count }} deviation{{ count|pluralize }}</button>
+      </div>
+    </form>
+        {% if suggested_names %}{% include 'netbox_drift/inc/suppress_names.html' %}{% endif %}
+  </div>
+</div>
+{% endblock %}

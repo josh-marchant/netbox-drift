@@ -1,0 +1,26 @@
+{% extends 'generic/_base.html' %}
+{% load helpers %}
+
+{% block title %}Config diff: {{ device }}{% endblock %}
+
+{% block content %}
+<div class="row"><div class="col col-12">
+  <p><a href="{{ object.get_absolute_url }}">&larr; {{ object }}</a></p>
+  {% if error %}<div class="alert alert-warning">{{ error }}</div>{% endif %}
+  {% if not running %}<div class="alert alert-secondary">No running config is stored for this deviation's observation (it may have been pruned by retention).</div>{% endif %}
+  {% if lines %}
+    <div class="card">
+      <h2 class="card-header">Running config vs rendered intent
+        <small class="text-muted">+{{ summary.added }} / -{{ summary.removed }} lines; ignored sections greyed out</small></h2>
+      <div class="card-body p-0">
+        <pre class="mb-0 p-3" style="max-height:70vh;overflow:auto;">{% for kind, line in lines %}{% if kind == 'added' %}<span class="d-block bg-danger-subtle">+ {{ line }}</span>{% elif kind == 'removed' %}<span class="d-block bg-success-subtle">- {{ line }}</span>{% elif kind == 'ignored' %}<span class="d-block text-muted opacity-50">  {{ line }}</span>{% else %}<span class="d-block">  {{ line }}</span>{% endif %}{% endfor %}</pre>
+      </div>
+      <div class="card-footer small text-muted"><span class="bg-danger-subtle px-1">+ on device, not in intent</span> <span class="bg-success-subtle px-1">- in intent, missing on device</span></div>
+    </div>
+    <div class="card">
+      <h2 class="card-header">Remediation snippet <small class="text-muted">copy to the device after review; nothing is pushed automatically</small></h2>
+      <div class="card-body"><pre class="user-select-all mb-0">{{ snippet }}</pre></div>
+    </div>
+  {% endif %}
+</div></div>
+{% endblock %}

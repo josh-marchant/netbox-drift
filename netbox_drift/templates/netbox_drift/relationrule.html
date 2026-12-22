@@ -1,0 +1,22 @@
+{% extends 'generic/object.html' %}
+{% load helpers %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12 col-xl-6">
+    <div class="card">
+      <h2 class="card-header">{{ object|meta:"verbose_name"|bettertitle }}</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">Data source</th><td>{{ object.data_source|linkify }}</td></tr>
+        <tr><th scope="row">When the VM's</th><td>{{ object.get_match_on_display }}</td></tr>
+        <tr><th scope="row">Matches</th><td><code>{{ object.pattern }}</code></td></tr>
+        <tr><th scope="row">Set its</th><td>{% badge object.get_field_display bg_color=object.get_field_color %}</td></tr>
+        <tr><th scope="row">To</th><td>{{ object.target|linkify|placeholder }}</td></tr>
+        <tr><th scope="row">Weight</th><td>{{ object.weight }}</td></tr>
+        <tr><th scope="row">Description</th><td>{{ object.description|placeholder }}</td></tr>
+      </table>
+    </div>
+    {% include 'inc/panels/tags.html' %}
+  </div>
+</div>
+{% endblock %}

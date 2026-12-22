@@ -1,0 +1,8 @@
+Test email
+Delivery: {{ mode }}
+
+This is a test message from NetBox Drift. If you can read it, email delivery is working.
+No server details or credentials are included.
+
+IT Operations
+Sent by NetBox Drift, which compares the network with NetBox.

@@ -1,0 +1,12 @@
+{% extends 'generic/object_list.html' %}
+{# The All rows view of the Deviations page; Issues and By device use deviation_groups.html. #}
+
+{% block content %}
+  {% include 'netbox_drift/inc/quick_filters.html' %}
+  {{ block.super }}
+{% endblock content %}
+
+{% block modals %}
+  {{ block.super }}
+  {% include 'inc/htmx_modal.html' with size='lg' %}
+{% endblock modals %}

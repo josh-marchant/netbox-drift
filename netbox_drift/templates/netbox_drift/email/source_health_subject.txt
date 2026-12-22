@@ -1,0 +1,1 @@
+[NetBox Drift] {% if failing_count %}Data source errors: {{ failing_count }} failing ({{ failing_sources[:3]|join(', ') }}{{ ', ...' if failing_count > 3 else '' }}){% else %}Data sources recovered{% endif %}

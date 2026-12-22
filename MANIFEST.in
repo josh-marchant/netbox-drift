@@ -1,0 +1,5 @@
+include README.md
+include LICENSE
+recursive-include netbox_drift/templates *.html *.txt
+recursive-include netbox_drift/static *
+recursive-include netbox_drift/tests/fixtures *

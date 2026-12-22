@@ -1,0 +1,15 @@
+{% comment %}
+  Tick-box / radio list for CheckboxList and RadioList (forms/fields.py). Written out here instead of using Django's
+  option templates: NetBox overrides django/forms/widgets/input.html to always add class="form-control", which
+  Django's checkbox and radio options include, so they would render as broken text boxes.
+  With option_help set, options are stacked with their help text underneath; with grid, they sit in even columns.
+{% endcomment %}
+<div class="{% if widget.stacked %}d-flex flex-column row-gap-2{% elif widget.grid %}d-grid column-gap-4 row-gap-1{% else %}d-flex flex-wrap column-gap-4 row-gap-1{% endif %} pt-1"{% if widget.grid and not widget.stacked %} style="grid-template-columns: repeat(auto-fill, 10.5rem)"{% endif %}{% if widget.attrs.id %} id="{{ widget.attrs.id }}"{% endif %}>
+  {% for group_name, options, index in widget.optgroups %}{% for option in options %}
+    <div class="form-check mb-0">
+      <input type="{{ option.type }}" name="{{ option.name }}" value="{{ option.value|stringformat:'s' }}" class="form-check-input"{% for name, value in option.attrs.items %}{% if name != 'class' %}{% if value is not False %} {{ name }}{% if value is not True %}="{{ value|stringformat:'s' }}"{% endif %}{% endif %}{% endif %}{% endfor %}>
+      <label class="form-check-label{% if option.help %} fw-medium{% endif %}" for="{{ option.attrs.id }}">{{ option.label }}</label>
+      {% if option.help %}<div class="form-text mt-0">{{ option.help }}</div>{% endif %}
+    </div>
+  {% endfor %}{% endfor %}
+</div>

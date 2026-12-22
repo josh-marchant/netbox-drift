@@ -1,0 +1,35 @@
+Network drift alert: {{ rule.name }}
+{{ count }} deviation{{ '' if count == 1 else 's' }}{% for label, n in severity_summary %}, {{ n }} {{ label }}{% endfor %}
+
+
+{% if summary_only %}
+{{ count }} deviations matched this alert rule, too many to list here.
+View all {{ count }} in NetBox: {{ list_url }}
+{% else %}
+The following deviation{{ ' was' if count == 1 else 's were' }} detected or changed and match{{ 'es' if count == 1 else '' }} this alert rule.
+{% for d in deviations %}
+
+{{ d.name }} ({{ d.kind }}{% if d.field_note %}, {{ d.field_note }}{% endif %})
+Severity: {{ d.severity }}{% if d.marker %} - {{ d.marker }}{% endif %}{% if d.flapping %} - Flapping{% endif %}
+
+{% if d.headline %}
+Issue: {{ d.headline }}
+{% endif %}
+{% for line in d.lines %}
+  {{ line }}
+{% endfor %}
+{% if d.site %}
+Site: {{ d.site }}
+{% endif %}
+View: {{ d.url }}
+{% endfor %}
+
+Open these deviations in NetBox: {{ list_url }}
+{% endif %}
+{% if rule_url %}
+Alert rule settings: {{ rule_url }}
+{% endif %}
+Acknowledge a deviation in NetBox to stop further immediate alerts about it.
+
+IT Operations
+Sent by NetBox Drift, which compares the network with NetBox.

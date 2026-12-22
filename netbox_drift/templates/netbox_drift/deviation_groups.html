@@ -1,0 +1,137 @@
+{% extends 'generic/_base.html' %}
+{% load helpers %}
+{% comment %}
+  Deviations grouped by kind of problem (view=issues) or by device/VM (view=devices). Each group's buttons act on
+  every deviation in it: they post _all with the group's filters, which the review, bulk action and bulk suppress
+  views resolve through DeviationFilterSet. Context: views/deviations.py DeviationListView.get.
+{% endcomment %}
+
+{% block title %}Deviations{% endblock %}
+
+{% block subtitle %}
+  <div class="text-secondary">
+    {{ summary.count }} deviation{{ summary.count|pluralize }}
+    {% if summary.fixable %}· {{ summary.fixable }} with a fix{% endif %}
+    {% if summary.places %}· on {{ summary.places }} device{{ summary.places|pluralize }} or VM{{ summary.places|pluralize }}{% endif %}
+  </div>
+{% endblock %}
+
+{% block tabs %}{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-0">
+  {% include 'netbox_drift/inc/quick_filters.html' %}
+
+  {% if groups %}
+    <div class="card">
+      <h2 class="card-header">
+        {% if view == "issues" %}{{ groups|length }} kind{{ groups|length|pluralize }} of problem{% else %}{{ device_count }}{% if truncated %}+{% endif %} device{{ device_count|pluralize }} and VM{{ device_count|pluralize }}{% if unplaced %}, and {{ unplaced }} deviation{{ unplaced|pluralize }} on neither{% endif %}{% endif %}
+      </h2>
+      <div class="list-group list-group-flush">
+        {% for g in groups %}
+          <div class="list-group-item py-3">
+            <form method="post" id="drift-group-{{ forloop.counter }}" class="d-none">
+              {% csrf_token %}
+              <input type="hidden" name="_all" value="1">
+              <input type="hidden" name="return_url" value="{{ request.get_full_path }}">
+            </form>
+            <div class="d-flex flex-wrap flex-lg-nowrap gap-3 align-items-start">
+
+              {# What it is #}
+              <div class="flex-grow-1" style="min-width: 0">
+                {% if view == "issues" %}
+                  <div class="d-flex flex-wrap align-items-center gap-2">
+                    <a href="{{ g.rows_url }}" class="fw-semibold">{{ g.name }}</a>
+                    <span class="badge text-bg-{{ g.kind_color }}">{{ g.kind_label }}</span>
+                  </div>
+                  {% if g.description %}<div class="text-secondary">{{ g.description }}</div>{% endif %}
+                  <div class="small text-secondary mt-1 text-break">
+                    e.g. <a href="{{ g.sample.get_absolute_url }}">{{ g.sample.object_label }}</a>: {{ g.sample.problem_inline }}
+                  </div>
+                {% else %}
+                  <div class="d-flex flex-wrap align-items-center gap-2">
+                    {% if g.object %}
+                      <a href="{{ g.rows_url }}" class="fw-semibold">{{ g.object }}</a>
+                      <a href="{{ g.object.get_absolute_url }}" class="small text-secondary" title="Open in NetBox"><i class="mdi mdi-open-in-new"></i></a>
+                      {% if g.is_vm %}<span class="badge text-bg-secondary">VM</span>{% endif %}
+                    {% else %}
+                      <a href="{{ g.rows_url }}" class="fw-semibold">Not on a device or VM</a>
+                    {% endif %}
+                    {% if g.site %}<span class="small text-secondary">{{ g.site }}</span>{% endif %}
+                  </div>
+                  <div class="small text-secondary mt-1">
+                    {{ g.issues }} kind{{ g.issues|pluralize }} of problem{% if g.top %}: {{ g.top|join:", " }}{% endif %}
+                  </div>
+                {% endif %}
+              </div>
+
+              {# Size #}
+              <div class="text-lg-end text-nowrap flex-shrink-0" style="min-width: 9rem">
+                {% badge g.severity.label bg_color=g.severity.color %}
+                <div class="small mt-1">
+                  <a href="{{ g.rows_url }}">{{ g.count }} deviation{{ g.count|pluralize }}</a>{% if view == "issues" and g.places %} on {{ g.places }} device{{ g.places|pluralize }}{% endif %}
+                </div>
+                <div class="small text-secondary">{% if g.fixable %}{{ g.fixable }} with a fix{% else %}No automatic fix{% endif %}</div>
+              </div>
+
+              {# Actions #}
+              <div class="d-flex gap-1 flex-shrink-0 align-items-start">
+                {% if can_apply and g.fixable %}
+                  {% if g.fixable > apply_limit %}
+                    <button type="button" class="btn btn-sm btn-outline-success" disabled
+                            title="At most {{ apply_limit }} fixes can be reviewed at once: narrow by site or device first">
+                      <i class="mdi mdi-wrench"></i> {{ g.fixable }} fixes
+                    </button>
+                  {% else %}
+                    <button type="submit" form="drift-group-{{ forloop.counter }}" class="btn btn-sm btn-success"
+                            formaction="{% url 'plugins:netbox_drift:deviation_review' %}?{{ g.query }}">
+                      <i class="mdi mdi-wrench"></i> Review {{ g.fixable }} fix{{ g.fixable|pluralize:"es" }}
+                    </button>
+                  {% endif %}
+                {% endif %}
+                <a href="{{ g.rows_url }}" class="btn btn-sm btn-outline-secondary">Show</a>
+                {% if can_change or can_suppress %}
+                  <div class="dropdown">
+                    <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="dropdown" aria-expanded="false"
+                            aria-label="More actions for {% if view == 'issues' %}{{ g.name }}{% else %}{{ g.object|default:'these deviations' }}{% endif %}">
+                      <i class="mdi mdi-dots-horizontal"></i>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                      {% if can_change %}
+                        <li><button type="submit" form="drift-group-{{ forloop.counter }}" class="dropdown-item"
+                                    formaction="{% url 'plugins:netbox_drift:deviation_bulk_action' action='acknowledge' %}?{{ g.query }}">
+                          <i class="mdi mdi-eye-check-outline"></i> Acknowledge all {{ g.count }}</button></li>
+                        <li><button type="submit" form="drift-group-{{ forloop.counter }}" class="dropdown-item"
+                                    formaction="{% url 'plugins:netbox_drift:deviation_bulk_action' action='dismiss' %}?{{ g.query }}">
+                          <i class="mdi mdi-close-circle-outline"></i> Dismiss all {{ g.count }}…</button></li>
+                      {% endif %}
+                      {% if can_suppress %}
+                        <li><button type="submit" form="drift-group-{{ forloop.counter }}" class="dropdown-item"
+                                    formaction="{% url 'plugins:netbox_drift:deviation_bulk_suppress' %}?{{ g.query }}">
+                          <i class="mdi mdi-volume-off"></i> {% if view == "issues" %}Suppress this problem…{% else %}Suppress…{% endif %}</button></li>
+                      {% endif %}
+                    </ul>
+                  </div>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+      {% if truncated %}
+        <div class="card-footer small text-secondary">Showing the first {{ groups|length }} devices and VMs. Narrow by site to see the rest.</div>
+      {% endif %}
+    </div>
+  {% else %}
+    <div class="card">
+      <div class="card-body text-center text-secondary py-5">
+        {% if quick.filtered or quick.narrowed %}
+          No deviations match these filters. <a href="{{ quick.clear_url }}">Clear filters</a>
+        {% else %}
+          No deviations here. Everything the data sources report matches NetBox.
+        {% endif %}
+      </div>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

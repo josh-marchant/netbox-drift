@@ -1,0 +1,71 @@
+{% extends 'generic/_base.html' %}
+{% load form_helpers %}
+{% load helpers %}
+
+{% block title %}Onboard {{ inputs.address }}{% endblock %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12 col-lg-8 offset-lg-2">
+    {% if running %}
+      <meta http-equiv="refresh" content="3">
+      <div class="alert alert-info">
+        <i class="mdi mdi-progress-clock"></i> Logging in to {{ inputs.address }} with {{ credential|placeholder }}
+        (job {{ job.pk }}). This page refreshes every few seconds.
+      </div>
+    {% elif error or not result %}
+      <div class="alert alert-danger">
+        <p class="mb-1"><strong>{{ inputs.address }} couldn't be read.</strong></p>
+        <div>{{ error|default:"The probe ended without a result." }}</div>
+      </div>
+      <div class="text-end">
+        <a href="{{ return_url }}" class="btn btn-outline-secondary">Cancel</a>
+        <a href="{{ retry_url }}" class="btn btn-primary">Try again</a>
+      </div>
+    {% else %}
+      <div class="card">
+        <h2 class="card-header">What {{ inputs.address }} reported</h2>
+        <table class="table table-hover attr-table">
+          <tr><th scope="row">Hostname</th><td>{{ result.hostname|placeholder }}</td></tr>
+          <tr><th scope="row">Model</th><td>{{ result.vendor }} {{ result.model|placeholder }}</td></tr>
+          <tr><th scope="row">Serial number</th><td>{{ result.serial|placeholder }}</td></tr>
+          {% if result.os_version %}<tr><th scope="row">Software</th><td>{{ result.os_version }}</td></tr>{% endif %}
+          <tr><th scope="row">Interfaces</th><td>{{ result.interfaces }}</td></tr>
+          <tr><th scope="row">Management</th><td>{{ result.mgmt_address }}{% if result.mgmt_interface %} on {{ result.mgmt_interface }}{% endif %}</td></tr>
+          <tr><th scope="row">Read with</th><td>{{ source|linkify }} · {{ credential|linkify }} over {{ result.via }}</td></tr>
+        </table>
+      </div>
+      {% if existing %}
+        <div class="alert alert-warning">
+          <i class="mdi mdi-alert"></i> {{ existing|linkify }} is already in NetBox with this {{ matched_by }}.
+          Onboard it from its page rather than adding it again.
+        </div>
+      {% endif %}
+      <div class="card">
+        <h2 class="card-header">Device to create</h2>
+        <div class="card-body">
+          <p class="small text-secondary">
+            Drift creates the device, its management interface{% if result.mgmt_interface %} ({{ result.mgmt_interface }}){% endif %}
+            and {{ result.mgmt_address }} as its {% if source.type == "idrac" %}out-of-band{% else %}primary{% endif %} IP, in
+            one change. It then collects the device and lists its interfaces, modules, VLANs and the rest as fixes to
+            review.
+            {% if not device_type and result.model %}No device type matches "{{ result.model }}": choose one, or leave it
+            empty to create a basic one (no interface templates).{% endif %}
+          </p>
+          <form method="post">
+            {% csrf_token %}
+            {% if form.non_field_errors %}
+              <div class="alert alert-danger">{% for e in form.non_field_errors %}<div>{{ e }}</div>{% endfor %}</div>
+            {% endif %}
+            {% for field in form %}{% render_field field %}{% endfor %}
+            <div class="text-end">
+              <a href="{{ return_url }}" class="btn btn-outline-secondary">Cancel</a>
+              <button type="submit" class="btn btn-primary"><i class="mdi mdi-import"></i> Create and onboard</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

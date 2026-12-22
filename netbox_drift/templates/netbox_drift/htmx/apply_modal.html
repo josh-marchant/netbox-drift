@@ -1,0 +1,283 @@
+{% load form_helpers %}
+{% load helpers %}
+{% comment %}
+  The Apply fix pop-up. With several open fixes on the object it shows two parts:
+    Fixes   - every fix, with a tick box (the one opened is always included);
+    Changes - each change once. Field fixes to the same NetBox object are merged (remediation/preview.py
+              group_by_object), so a change two fixes both make (e.g. the 802.1Q mode set by the tagged and the
+              untagged VLAN fix) is one line; other fixes (a MAC to create, a port to choose) get a small heading.
+  Every change line carries data-fixes: it's greyed, and its inputs disabled, only when none of those is ticked.
+  With a single fix it's one plain table.
+{% endcomment %}
+{% if siblings %}<style>
+  .modal-dialog:has(#drift-apply-modal) { max-width: min(1000px, 95vw); }
+  /* The fix you opened is always included: its tick box is locked, but its name isn't greyed out. */
+  #drift-apply-modal .form-check-input:disabled ~ .form-check-label { opacity: 1; }
+</style>{% endif %}
+<form id="drift-apply-modal" hx-post="{% url 'plugins:netbox_drift:deviation_quick_apply' pk=object.pk %}" hx-target="#htmx-modal-content" hx-swap="innerHTML">
+  {% csrf_token %}
+  <div class="modal-header">
+    <h5 class="modal-title"><i class="mdi mdi-wrench"></i> Apply fix</h5>
+    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+  </div>
+  <div class="modal-body">
+    <p class="mb-1">
+      {% if object.device %}<strong>{{ object.device }}</strong> · {% elif object.virtual_machine %}<strong>{{ object.virtual_machine }}</strong> · {% endif %}
+      <a href="{{ object.get_absolute_url }}">{{ object.name }}</a>
+      <span class="text-muted">— {{ object.headline }}</span>
+    </p>
+    {% if siblings %}
+      <p class="small text-muted">This {{ object.netbox_object_type.name|default:"object" }} has {{ siblings|length }} other open fix{{ siblings|length|pluralize:"es" }}, included so it's fixed in one go. Untick any you want to leave.</p>
+    {% endif %}
+    {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+    {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+    {% if choose_ports %}
+      <p class="small text-muted mb-2"><i class="mdi mdi-information-outline"></i> For each adapter, pick the physical
+        port it is: compare its MAC address and speed with the port (iDRAC lists each port's MAC). The port gets the
+        adapter's MAC and its name as label, and the separate vmnic interface is deleted.</p>
+    {% endif %}
+
+    {% if siblings %}
+      {# ---- Fixes ---- #}
+      <div class="d-flex align-items-center mb-1">
+        <div class="small text-uppercase text-secondary fw-semibold flex-grow-1">Fixes</div>
+        {% if siblings|length > 1 %}
+          {# Ticks or unticks every other fix at once; not submitted (no name). #}
+          <div class="form-check mb-0 small">
+            <input type="checkbox" class="form-check-input" id="drift-fix-all">
+            <label class="form-check-label" for="drift-fix-all">All other fixes</label>
+          </div>
+        {% endif %}
+      </div>
+      <div class="border rounded mb-3">
+        {% for group in groups %}{% for row in group.fixes %}
+          <div class="drift-fix px-3 py-2 border-bottom{% if not row.included %} opacity-50{% endif %}" data-fix="{{ row.pk }}">
+            <div class="d-flex align-items-center gap-2">
+              <div class="form-check mb-0 flex-grow-1">
+                {% if row.main %}
+                  <input type="checkbox" class="form-check-input" id="drift-fix-{{ row.pk }}" checked disabled title="Always included">
+                {% else %}
+                  <input type="checkbox" id="drift-fix-{{ row.pk }}" class="form-check-input drift-include" name="include" value="{{ row.pk }}"{% if row.included %} checked{% endif %}>
+                {% endif %}
+                <label class="form-check-label" for="drift-fix-{{ row.pk }}">
+                  {{ row.deviation.field_label|default:row.deviation.issue_name }}{% if row.detail %} <span class="text-muted">· {{ row.detail }}</span>{% endif %}
+                </label>
+              </div>
+              {% if row.stale %}<span class="badge text-bg-warning" title="{{ row.stale_fields|join:', ' }} changed in NetBox since detection">stale: will be skipped</span>
+              {% elif row.done %}<span class="badge text-bg-green">already in NetBox</span>{% endif %}
+              {% if run %}<span class="small">{% include 'netbox_drift/inc/run_result.html' with result=row.result %}</span>{% endif %}
+            </div>
+            {% for field in row.other_fields %}
+              <div class="drift-input mt-2 ms-4">
+                {% include 'netbox_drift/inc/fix_input.html' %}
+              </div>
+            {% endfor %}
+          </div>
+        {% endfor %}{% endfor %}
+      </div>
+
+      {# ---- Changes: each once ---- #}
+      <div class="small text-uppercase text-secondary fw-semibold mb-1">Changes</div>
+      <table class="table table-sm align-middle mb-3">
+        <thead><tr><th class="text-nowrap" style="width: 13rem">Field</th><th class="text-nowrap" style="width: 9rem">Now</th><th>After</th></tr></thead>
+        <tbody>
+          {% for group in groups %}
+            {% if group.merged %}
+              {% if groups|length > 1 %}
+                <tr class="drift-change" data-fixes="{{ group.fixes_attr }}"><td colspan="3" class="small text-secondary pt-2">{{ group.target|default:"This object" }}</td></tr>
+              {% endif %}
+              {% for line in group.changes %}
+                <tr class="drift-change" data-fixes="{{ line.fixes_attr }}">
+                  <td class="text-nowrap">{{ line.field }}</td>
+                  <td>{{ line.before }}</td>
+                  <td>
+                    {% if line.conflict %}
+                      <span class="badge text-bg-danger">conflict</span>
+                      {% for after, who in line.alternatives %}<div class="small"><strong>{{ after }}</strong> <span class="text-muted">from {{ who }}</span></div>{% endfor %}
+                      <div class="small text-danger">These fixes want different values: apply them one at a time.</div>
+                    {% elif line.done %}<span class="text-muted">{{ line.after }} (already set)</span>
+                    {% else %}<strong class="text-success">{{ line.after }}</strong>{% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            {% else %}
+              {% for row in group.fixes %}
+                {% if groups|length > 1 or group.fixes|length > 1 %}
+                  <tr class="drift-change" data-fixes="{{ row.pk }}"><td colspan="3" class="small text-secondary pt-2">{{ row.deviation.field_label|default:row.deviation.issue_name }}{% if row.detail %} · {{ row.detail }}{% endif %}</td></tr>
+                {% endif %}
+                {% for change in row.changes %}
+                  <tr class="drift-change" data-fixes="{{ row.pk }}">
+                    <td class="text-nowrap">{{ change.field }}</td>
+                    <td>{{ change.before }}</td>
+                    <td>
+                      {% if change.bound_field %}
+                        <div class="drift-input">
+                          {{ change.bound_field }}
+                          {% if change.bound_field.help_text %}<div class="form-text small">{{ change.bound_field.help_text }}</div>{% endif %}
+                          {% for e in change.bound_field.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+                        </div>
+                      {% elif change.explain_target %}<span class="drift-explain small" data-explain-for="{{ change.explain_target }}">{{ change.after }}</span>
+                      {% elif change.done %}<span class="text-muted">{{ change.after }} (already set)</span>
+                      {% elif change.danger %}<strong class="text-danger">{{ change.after }}</strong>
+                      {% else %}<strong class="text-success">{{ change.after }}</strong>{% endif %}
+                    </td>
+                  </tr>
+                  {% if change.after_field %}
+                    <tr class="drift-change" data-fixes="{{ row.pk }}">
+                      <td class="small text-muted">{{ change.after_field.label }}</td>
+                      <td></td>
+                      <td>
+                        <div class="drift-input">
+                          {{ change.after_field }}
+                          {% if change.after_field.help_text %}<div class="form-text small">{{ change.after_field.help_text }}</div>{% endif %}
+                          {% for e in change.after_field.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+                        </div>
+                      </td>
+                    </tr>
+                  {% endif %}
+                {% empty %}
+                  <tr class="drift-change" data-fixes="{{ row.pk }}"><td colspan="3">{{ row.summary }}</td></tr>
+                {% endfor %}
+              {% endfor %}
+            {% endif %}
+          {% endfor %}
+        </tbody>
+      </table>
+
+    {% else %}
+      {# ---- One fix: a plain table ---- #}
+      {% for group in groups %}{% for row in group.fixes %}
+        <table class="table table-sm align-middle mb-3">
+          <thead><tr><th class="text-nowrap" style="width: 13rem">Field</th><th class="text-nowrap" style="width: 9rem">Now</th><th>After</th>{% if run %}<th>Result</th>{% endif %}</tr></thead>
+          <tbody class="drift-fix" data-fix="{{ row.pk }}">
+            {% for change in row.changes %}
+              <tr>
+                <td class="text-nowrap">{{ change.field }}</td>
+                <td>{{ change.before }}</td>
+                <td>
+                  {% if change.bound_field %}
+                    <div class="drift-input">
+                      {{ change.bound_field }}
+                      {% if change.bound_field.help_text %}<div class="form-text small">{{ change.bound_field.help_text }}</div>{% endif %}
+                      {% for e in change.bound_field.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+                    </div>
+                  {% elif change.explain_target %}<span class="drift-explain small" data-explain-for="{{ change.explain_target }}">{{ change.after }}</span>
+                  {% elif change.done %}<span class="text-muted">{{ change.after }} (already set)</span>
+                  {% elif change.danger %}<strong class="text-danger">{{ change.after }}</strong>
+                  {% else %}<strong class="text-success">{{ change.after }}</strong>{% endif %}
+                </td>
+                {% if run %}<td>{% if forloop.first %}{% include 'netbox_drift/inc/run_result.html' with result=row.result %}{% endif %}</td>{% endif %}
+              </tr>
+              {% if change.after_field %}
+                <tr>
+                  <td class="small text-muted">{{ change.after_field.label }}</td>
+                  <td></td>
+                  <td{% if run %} colspan="2"{% endif %}>
+                    <div class="drift-input">
+                      {{ change.after_field }}
+                      {% if change.after_field.help_text %}<div class="form-text small">{{ change.after_field.help_text }}</div>{% endif %}
+                      {% for e in change.after_field.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+                    </div>
+                  </td>
+                </tr>
+              {% endif %}
+            {% empty %}
+              <tr><td colspan="3">{{ row.summary }}</td>{% if run %}<td>{% include 'netbox_drift/inc/run_result.html' with result=row.result %}</td>{% endif %}</tr>
+            {% endfor %}
+            {% for field in row.other_fields %}
+              <tr>
+                <td>{% if field.widget_type != 'checkbox' %}<label class="form-label small mb-0{% if field.field.required %} required{% endif %}" for="{{ field.id_for_label }}">{{ field.label }}</label>{% endif %}</td>
+                <td colspan="{% if run %}3{% else %}2{% endif %}">
+                  <div class="drift-input">
+                    {% if field.widget_type == 'checkbox' %}{% include 'netbox_drift/inc/fix_input.html' %}{% else %}
+                    {{ field }}
+                    {% if field.help_text %}<div class="form-text small">{{ field.help_text }}</div>{% endif %}
+                    {% for e in field.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+                    {% endif %}
+                  </div>
+                </td>
+              </tr>
+            {% endfor %}
+            {% if row.stale %}
+              <tr><td colspan="{% if run %}4{% else %}3{% endif %}" class="small">
+                <span class="badge text-bg-warning">stale</span> {{ row.stale_fields|join:", " }} changed in NetBox since detection: this fix will be skipped until the next snapshot.
+              </td></tr>
+            {% elif row.done %}
+              <tr><td colspan="{% if run %}4{% else %}3{% endif %}" class="small">
+                <span class="badge text-bg-green">already in NetBox</span> nothing to write: applying closes this deviation.
+              </td></tr>
+            {% endif %}
+          </tbody>
+        </table>
+      {% endfor %}{% endfor %}
+    {% endif %}
+
+    {% include 'netbox_drift/inc/apply_target.html' %}
+    {% if run %}
+      <div class="alert {% if run.status == 'dry_run' %}alert-info{% else %}alert-danger{% endif %} mb-0">
+        <strong>{% if run.status == 'dry_run' %}Dry run: nothing written.{% else %}Nothing was written.{% endif %}</strong>
+        {% if run.error %}<div class="small">{{ run.error }}</div>{% endif %}
+      </div>
+    {% endif %}
+  </div>
+  <div class="modal-footer">
+    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+    <button type="submit" class="btn btn-green"><i class="mdi mdi-check"></i> Apply <span class="drift-apply-count"></span></button>
+  </div>
+</form>
+<script>
+  (function () {
+    // An unticked fix is greyed out; a change line (and any input in it) is greyed and disabled only when none of
+    // the fixes making it is ticked. Disabled inputs are neither required nor sent. Runs again after NetBox turns
+    // the selects into searchable pickers (htmx settle).
+    const form = document.getElementById("drift-apply-modal");
+    if (!form) return;
+    function setInputs(container, on) {
+      container.querySelectorAll(".drift-input").forEach(function (wrap) {
+        wrap.classList.toggle("d-none", !on);
+        wrap.querySelectorAll("select, input, textarea").forEach(function (el) {
+          el.disabled = !on;
+          if (el.tomselect) { on ? el.tomselect.enable() : el.tomselect.disable(); }
+        });
+      });
+    }
+    function sync() {
+      let count = 0;
+      const on = {};
+      form.querySelectorAll(".drift-fix").forEach(function (fix) {
+        // Only the fix's own include box: its inputs can be tick boxes too ("I have confirmed this prefix").
+        const box = fix.querySelector("input.drift-include");
+        const ticked = !box || box.checked;
+        on[fix.dataset.fix] = ticked;
+        if (ticked) count += 1;
+        fix.classList.toggle("opacity-50", !ticked);
+        setInputs(fix, ticked);
+      });
+      form.querySelectorAll("tr.drift-change").forEach(function (line) {
+        const active = line.dataset.fixes.split(" ").some(function (pk) { return on[pk]; });
+        line.classList.toggle("opacity-50", !active);
+        setInputs(line, active);
+      });
+      const label = form.querySelector(".drift-apply-count");
+      if (label) label.textContent = count > 1 ? count + " fixes" : "";
+      // The "All other fixes" box: ticked when all are, half-ticked when some are.
+      const all = document.getElementById("drift-fix-all");
+      if (all) {
+        const boxes = Array.from(form.querySelectorAll("input.drift-include"));
+        const ticked = boxes.filter(function (box) { return box.checked; }).length;
+        all.checked = ticked === boxes.length;
+        all.indeterminate = ticked > 0 && ticked < boxes.length;
+      }
+      if (window.driftCreateToggle) window.driftCreateToggle(form);
+    }
+    form.addEventListener("change", function (event) {
+      if (event.target.id === "drift-fix-all") {
+        form.querySelectorAll("input.drift-include").forEach(function (box) { box.checked = event.target.checked; });
+        sync();
+      } else if (event.target.matches("input.drift-include")) sync();
+    });
+    sync();
+    document.body.addEventListener("htmx:afterSettle", sync, { once: true });
+  })();
+</script>
+{% include 'netbox_drift/inc/create_option_toggle.html' %}

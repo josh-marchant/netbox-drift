@@ -1,0 +1,10 @@
+{% load helpers %}
+<ul class="list-group list-group-flush">
+  {% for r in rows %}
+    <li class="list-group-item d-flex justify-content-between py-1">
+      <a href="{% url 'plugins:netbox_drift:deviation_list' %}?severity={{ r.value }}&active=true">{% badge r.label bg_color=r.color %}</a><strong>{{ r.count }}</strong>
+    </li>
+  {% endfor %}
+  <li class="list-group-item d-flex justify-content-between py-1"><a href="{% url 'plugins:netbox_drift:deviation_list' %}?active=true">Total open</a><strong>{{ total }}</strong></li>
+  {% if flapping %}<li class="list-group-item py-1"><a href="{% url 'plugins:netbox_drift:deviation_list' %}?flapping=true&active=true">{{ flapping }} flapping</a></li>{% endif %}
+</ul>

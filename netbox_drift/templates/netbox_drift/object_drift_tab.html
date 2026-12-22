@@ -1,0 +1,16 @@
+{% extends base_template %}
+{% load helpers %}
+{% load render_table from django_tables2 %}
+
+{% block content %}
+<div class="row"><div class="col col-12">
+  <div class="card">
+    <h2 class="card-header">Drift
+      <small class="text-muted">{{ active_count }} active</small>
+      {% if ssh_sessions_url %}<a href="{{ ssh_sessions_url }}" class="btn btn-sm btn-outline-secondary float-end ms-2"><i class="mdi mdi-console"></i> SSH sessions</a>{% endif %}
+      {% if show_all %}<a href="?" class="btn btn-sm btn-outline-secondary float-end">Active only</a>{% else %}<a href="?all=1" class="btn btn-sm btn-outline-secondary float-end">Include closed</a>{% endif %}
+    </h2>
+    <div class="table-responsive">{% render_table deviations_table 'inc/table.html' %}</div>
+  </div>
+</div></div>
+{% endblock %}

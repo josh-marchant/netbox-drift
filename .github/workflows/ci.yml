@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 3 * * *"   # nightly, also picks up new NetBox releases
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        netbox: ["v4.5.5", "latest"]
+        branching: ["true", "false"]
+    name: NetBox ${{ matrix.netbox }} / branching=${{ matrix.branching }}
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: netbox
+          POSTGRES_USER: netbox
+          POSTGRES_PASSWORD: netbox
+        options: >-
+          --health-cmd "pg_isready -U netbox" --health-interval 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build test image
+        run: |
+          docker build -f development/Dockerfile --build-arg NETBOX_VERSION=${{ matrix.netbox }} \
+            --build-arg WITH_BRANCHING=${{ matrix.branching }} -t drift-ci .
+      - name: Run tests
+        run: |
+          printf 'import os\nPLUGINS=["netbox_drift"]\nPLUGINS_CONFIG={"netbox_drift":{"ingest_require_https":False}}\nif os.environ.get("ENABLE_BRANCHING")=="true":\n    from importlib import import_module\n    from netbox_branching.utilities import DynamicSchemaDict\n    PLUGINS.append("netbox_branching")\n    DATABASES=DynamicSchemaDict(import_module("netbox.configuration.configuration").DATABASES)\n    DATABASE_ROUTERS=["netbox_branching.database.BranchAwareRouter"]\n' > ci_plugins.py
+          docker run --rm --network host \
+            -e DB_HOST=127.0.0.1 -e DB_NAME=netbox -e DB_USER=netbox -e DB_PASSWORD=netbox \
+            -e REDIS_HOST=127.0.0.1 -e REDIS_CACHE_HOST=127.0.0.1 -e SECRET_KEY=ci-only-secret-key-0123456789abcdefghijklmnopqrstuvwxyz \
+            -e ENABLE_BRANCHING=${{ matrix.branching }} -e DRIFT_KEK="1=$(python3 -c 'import base64,os;print(base64.b64encode(os.urandom(32)).decode())')" \
+            -v "$PWD/ci_plugins.py:/etc/netbox/config/plugins.py:ro" \
+            --entrypoint /opt/netbox/venv/bin/python drift-ci /opt/netbox/netbox/manage.py test netbox_drift --noinput
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff==0.6.9 && ruff check netbox_drift --select E,F,W --ignore E501,F403,F405

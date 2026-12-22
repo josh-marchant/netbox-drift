@@ -1,0 +1,12 @@
+{% extends 'generic/object_children.html' %}
+{# A data source tab (site mappings, VM relation rules, identities): help text and an Add button above the table. #}
+
+{% block table_controls %}
+  <div class="d-flex align-items-start gap-3 mb-2">
+    {% if help_text %}<div class="text-muted small flex-grow-1">{{ help_text }}</div>{% endif %}
+    {% if add_url %}
+      <a href="{{ add_url }}" class="btn btn-sm btn-primary ms-auto"><i class="mdi mdi-plus-thick"></i> Add</a>
+    {% endif %}
+  </div>
+  {{ block.super }}
+{% endblock table_controls %}

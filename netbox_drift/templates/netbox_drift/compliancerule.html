@@ -1,0 +1,38 @@
+{% extends 'generic/object.html' %}
+{% load helpers %}
+{% load render_table from django_tables2 %}
+
+{% block extra_controls %}
+  {% if perms.netbox_drift.change_compliancerule %}
+    <form method="post" action="{% url 'plugins:netbox_drift:compliancerule_run' %}" class="d-inline">{% csrf_token %}
+      <input type="hidden" name="rule" value="{{ object.pk }}"><input type="hidden" name="return_url" value="{{ object.get_absolute_url }}">
+      <button type="submit" class="btn btn-primary"><i class="mdi mdi-play"></i> Evaluate now</button></form>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12 col-xl-6">
+    <div class="card">
+      <h2 class="card-header">Compliance rule</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">Description</th><td>{{ object.description|placeholder }}</td></tr>
+        <tr><th scope="row">Object type</th><td>{{ object.object_type }}</td></tr>
+        <tr><th scope="row">Condition</th><td>{{ object.get_condition_type_display }}{% if object.rule %}: <code>{{ object.rule }}</code>{% endif %}</td></tr>
+        <tr><th scope="row">Filter</th><td><code>{{ object.filter|default:"{}" }}</code></td></tr>
+        <tr><th scope="row">Parameters</th><td><code>{{ object.parameters|default:"{}" }}</code></td></tr>
+        <tr><th scope="row">Severity</th><td>{% badge object.get_severity_display bg_color=object.get_severity_color %}</td></tr>
+        <tr><th scope="row">Message</th><td>{{ object.message_template|placeholder }}</td></tr>
+        <tr><th scope="row">Enabled</th><td>{% checkmark object.enabled %}</td></tr>
+      </table>
+    </div>
+    {% include 'inc/panels/tags.html' %}
+  </div>
+</div>
+<div class="row"><div class="col col-12">
+  <div class="card">
+    <h2 class="card-header">Violations ({{ open_total }})</h2>
+    <div class="table-responsive">{% render_table deviations_table 'inc/table.html' %}</div>
+  </div>
+</div></div>
+{% endblock %}

@@ -1,0 +1,36 @@
+{% extends "_layout.html" %}
+{% import "_rows.html" as r %}
+{% block title %}{% if failing_count %}Data source errors{% else %}Data sources recovered{% endif %}{% endblock %}
+{% block subtitle %}{% if failing_count %}{{ failing_count }} source{{ '' if failing_count == 1 else 's' }} failing{% if new %} &middot; {{ new|length }} new problem{{ '' if new|length == 1 else 's' }}{% endif %}{% else %}Everything reported earlier is working again{% endif %}{% endblock %}
+{% block content %}
+<tr><td class="email-intro" style="padding:14px 18px;color:#36454f;">
+{% if failing_count %}Drift can't collect from {{ 'this source' if failing_count == 1 else 'these sources' }} properly, so NetBox may drift from the network unnoticed. You'll get a reminder while it continues.{% elif recovered %}The data source problems in earlier emails have cleared.{% else %}No data source problems right now.{% endif %}
+</td></tr>
+{% if new or still or recovered %}
+<tr><td>
+<table style="width:100%;table-layout:fixed;border-collapse:collapse;">
+{{ r.columns("DATA SOURCE", "PROBLEM") }}
+{% for title, rows in (("New problems", new), ("Still failing", still), ("Recovered since the last email", recovered)) %}
+{% if rows %}
+{{ r.group(title, rows|length) }}
+{% for i in rows %}
+<tr>
+<td class="email-row" style="padding:10px 12px;border-top:1px solid #b3bec6;vertical-align:top;overflow-wrap:anywhere;word-break:break-word;">
+<strong>{% if i.url %}<a class="email-name" href="{{ i.url }}" style="color:#28333c;text-decoration:underline;">{{ i.source }}</a>{% else %}{{ i.source }}{% endif %}</strong>{% if i.target %}<br><span class="email-site" style="color:#24615c;font-size:12px;">{{ i.target }}</span>{% endif %}
+<br><span class="email-detail" style="color:#455661;font-size:12px;">{% if i.resolved %}Recovered {{ i.resolved }} ago{% else %}For {{ i.since }}{% endif %}</span>
+</td>
+<td class="email-row" style="padding:10px 12px;border-top:1px solid #b3bec6;vertical-align:top;overflow-wrap:anywhere;word-break:break-word;">
+<strong class="email-issue" style="color:{{ '#09675f' if i.resolved else '#a3201b' }};">{{ i.category }}</strong>
+{% if i.detail and not i.resolved %}<br><span class="email-detail" style="color:#455661;font-size:12px;">{{ i.detail }}</span>{% endif %}
+</td>
+</tr>
+{% endfor %}
+{% endif %}
+{% endfor %}
+</table>
+</td></tr>
+{% endif %}
+{% endblock %}
+{% block footer %}
+<a href="{{ list_url }}" style="color:#175e58;text-decoration:underline;">Open problems in NetBox</a> &middot; <a href="{{ settings_url }}" style="color:#175e58;text-decoration:underline;">Alert settings</a>
+{% endblock %}

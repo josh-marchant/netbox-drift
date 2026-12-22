@@ -1,0 +1,24 @@
+{% load humanize %}{# What an IP addresses source covers (engine/prefix_scope.summary), for the form and the data source page. #}
+{% if summary.empty %}
+  <span class="text-warning">Nothing yet: no {% if summary.by_ranges %}IP ranges{% else %}prefixes{% endif %} match what's chosen.</span>
+{% else %}
+  <div class="d-flex flex-wrap gap-1 mb-1">
+    {% if summary.dns is not None %}<span class="badge text-bg-teal" title="Documented addresses whose DNS records are checked">DNS: {{ summary.dns|intcomma }} address{{ summary.dns|pluralize:"es" }}</span>{% endif %}
+    {% if summary.sweep is not None %}<span class="badge text-bg-cyan" title="Addresses probed by the sweep">Sweep: {{ summary.sweep|intcomma }} address{{ summary.sweep|pluralize:"es" }}</span>{% endif %}
+    {% if summary.skipped %}<span class="badge text-bg-secondary" title="Prefixes and IP ranges to skip">{{ summary.skipped }} skipped block{{ summary.skipped|pluralize }}</span>{% endif %}
+  </div>
+  <div class="text-secondary">{{ summary.what }}:</div>
+  <table class="table table-sm table-borderless mb-0 w-auto">
+    {% for item in summary.items %}
+      <tr>
+        <td class="py-0 ps-0 text-nowrap"><a href="{{ item.url }}"><code>{{ item.span }}</code></a></td>
+        <td class="py-0 text-muted">{{ item.name }}</td>
+        <td class="py-0 text-muted text-end text-nowrap">{{ item.size|intcomma }}</td>
+      </tr>
+    {% endfor %}
+  </table>
+  {% if summary.more %}<div class="text-muted">and {{ summary.more }} more</div>{% endif %}
+  {% if summary.too_large %}
+    <div class="text-warning mt-1"><i class="mdi mdi-alert"></i> Too large to sweep: {{ summary.too_large|join:", " }}</div>
+  {% endif %}
+{% endif %}

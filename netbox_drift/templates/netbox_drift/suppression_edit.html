@@ -1,0 +1,43 @@
+{% extends 'netbox_drift/generic/object_edit.html' %}
+{# The suppression form with a live preview of what it would silence (SuppressionPreviewView), placed under the  #}
+{# criteria. An HTMX redraw of the form (choosing an object type) replaces #form_fields, so the preview steps out  #}
+{# of it before the swap and goes back after.                                                                       #}
+{% block content %}
+  {{ block.super }}
+  <div class="row mb-4" id="suppression-preview-row">
+    <div class="col-sm-3"></div>
+    <div class="col">
+      <div id="suppression-preview"
+           hx-get="{% url 'plugins:netbox_drift:suppression_preview' %}"
+           hx-include="#form_fields"
+           hx-vals='{"suppression_pk": "{{ object.pk|default_if_none:"" }}"}'
+           hx-trigger="load, change from:#form_fields delay:300ms, keyup[target.name=='key_regex'] from:#form_fields delay:600ms, htmx:afterSettle[target.id=='form_fields'] from:body"
+           hx-swap="innerHTML">
+        <div class="text-secondary small">Working out what this would silence…</div>
+      </div>
+    </div>
+  </div>
+{% endblock %}
+
+{% block javascript %}
+  {{ block.super }}
+  <script>
+    (function () {
+      const row = document.getElementById("suppression-preview-row");
+      const fields = document.getElementById("form_fields");
+      if (!row || !fields) return;
+      function place() {
+        const log = fields.querySelector('[name="changelog_message"]');
+        const box = log && log.closest(".bg-primary-subtle");
+        if (box) box.before(row); else fields.append(row);
+      }
+      document.body.addEventListener("htmx:beforeSwap", function (event) {
+        if (event.detail.target === fields) fields.after(row);
+      });
+      document.body.addEventListener("htmx:afterSettle", function (event) {
+        if (event.detail.target === fields) place();
+      });
+      place();
+    })();
+  </script>
+{% endblock %}

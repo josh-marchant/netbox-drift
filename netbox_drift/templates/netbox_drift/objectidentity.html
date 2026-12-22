@@ -1,0 +1,24 @@
+{% extends 'generic/object.html' %}
+{% load helpers %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12 col-xl-6">
+    <div class="card">
+      <h2 class="card-header">{{ object|meta:"verbose_name"|bettertitle }}</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">Object</th><td>{{ object.assigned_object|linkify|placeholder }} <span class="text-muted">({{ object.object_type.name|bettertitle }})</span></td></tr>
+        <tr><th scope="row">External ID</th><td><code>{{ object.external_id }}</code></td></tr>
+        <tr><th scope="row">Data source</th><td>{% if object.data_source %}{{ object.data_source|linkify }}{% else %}Any source <span class="text-muted">(carried over from the drift_external_id custom field)</span>{% endif %}</td></tr>
+        <tr><th scope="row">Status</th><td>{% if object.pending %}{% badge "Pending merge" bg_color="cyan" %} of branch {{ object.branch_name }}{% else %}{% badge "Active" bg_color="green" %}{% endif %}</td></tr>
+        <tr><th scope="row">Recorded by</th><td>{{ object.recorded_by|placeholder }}</td></tr>
+        <tr><th scope="row">Recorded</th><td>{{ object.created|isodatetime }}</td></tr>
+      </table>
+      <div class="card-footer text-muted small">
+        Drift matches this object by its external ID first, so it is still recognised after a rename. Deleting this
+        record unlinks it: Drift then falls back to serial, name and MAC address.
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

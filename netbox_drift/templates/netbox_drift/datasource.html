@@ -1,0 +1,156 @@
+{% extends 'generic/object.html' %}
+{% load helpers %}
+{% load render_table from django_tables2 %}
+
+{% block extra_controls %}
+  {% if object.is_builtin and perms.netbox_drift.run_datasource %}
+    <form method="post" action="{% url 'plugins:netbox_drift:datasource_run' pk=object.pk %}" class="d-inline">{% csrf_token %}
+      <button type="submit" class="btn btn-primary"><i class="mdi mdi-play"></i> Run now</button></form>
+    <form method="post" action="{% url 'plugins:netbox_drift:datasource_test' pk=object.pk %}" class="d-inline">{% csrf_token %}
+      <button type="submit" class="btn btn-outline-primary"><i class="mdi mdi-lan-connect"></i> Test connection</button></form>
+  {% endif %}
+  {% if not object.is_builtin and perms.netbox_drift.change_datasource %}
+    <form method="post" action="{% url 'plugins:netbox_drift:datasource_token' pk=object.pk %}" class="d-inline"
+          onsubmit="return confirm('Generate a new ingestion token? The current token stops working immediately.');">{% csrf_token %}
+      <button type="submit" class="btn btn-warning"><i class="mdi mdi-key-change"></i> {% if object.token_hash %}Rotate{% else %}Generate{% endif %} token</button></form>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+{% if new_token %}
+  <div class="alert alert-warning">
+    <strong>New ingestion token — copy it now, it will not be shown again:</strong>
+    <div class="mt-2"><code class="user-select-all fs-5">{{ new_token }}</code></div>
+    <div class="small mt-2">Send it as <code>Authorization: Bearer &lt;token&gt;</code> to <code>{% url 'plugins-api:netbox_drift-api:ingest' %}</code>.</div>
+  </div>
+{% endif %}
+{% if unmapped %}
+  <div class="alert alert-warning">
+    {{ unmapped }} site{{ unmapped|pluralize }} from this source {{ unmapped|pluralize:"has,have" }} no NetBox site yet.
+    <a href="{% url 'plugins:netbox_drift:datasource_sitemappings' pk=object.pk %}">Map {{ unmapped|pluralize:"it,them" }}</a>
+  </div>
+{% endif %}
+<div class="row">
+  <div class="col col-12 col-xl-6">
+    <div class="card">
+      <h2 class="card-header">Data source</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">Type</th><td>{% badge object.get_type_display bg_color=object.get_type_color %}</td></tr>
+        <tr><th scope="row">Enabled</th><td>{% checkmark object.enabled %}</td></tr>
+        <tr><th scope="row">Description</th><td>{{ object.description|placeholder }}</td></tr>
+        <tr><th scope="row">Priority</th><td>{{ object.priority }}</td></tr>
+        {% if object.type == 'addresses' %}
+          <tr><th scope="row">Report IPs that stop answering</th><td>
+            {% checkmark object.authoritative %}
+            {% if missing_preview %}<div class="small {% if not object.authoritative %}text-muted{% endif %}">{% if not object.authoritative %}If turned on: {% endif %}{{ missing_preview|safe }}</div>{% endif %}
+          </td></tr>
+        {% else %}
+          <tr><th scope="row">Report what's missing</th><td>
+            {% checkmark object.authoritative %}
+            {% if missing_preview %}<div class="small {% if not object.authoritative %}text-muted{% endif %}">{% if object.authoritative %}Answers for{% else %}If turned on, would answer for{% endif %}: {{ missing_preview|safe }}</div>{% endif %}
+          </td></tr>
+        {% endif %}
+        {% if object.type == 'external' %}
+          <tr><th scope="row">Coverage</th><td>{{ coverage_text|default:'<span class="text-muted">None</span>' }}</td></tr>
+        {% endif %}
+        <tr><th scope="row">Open deviations</th><td><a href="{% url 'plugins:netbox_drift:deviation_list' %}?data_source_id={{ object.pk }}&active=true">{{ open_count }}</a></td></tr>
+      </table>
+    </div>
+    {% if addresses_summary %}
+      <div class="card">
+        <h2 class="card-header">Addresses to check</h2>
+        <div class="card-body small">
+          {% if addresses_summary.error %}<span class="text-danger">{{ addresses_summary.error }}</span>
+          {% else %}{% include 'netbox_drift/inc/address_summary.html' with summary=addresses_summary %}{% endif %}
+        </div>
+      </div>
+    {% endif %}
+    {% if object.is_builtin %}
+      <div class="card">
+        <h2 class="card-header">Collector</h2>
+        <table class="table table-hover attr-table">
+          <tr><th scope="row">Schedule</th><td>{{ object.get_schedule_type_display }}{% if object.schedule_type == 'interval' %} — every {{ object.schedule_interval }} min{% elif object.schedule_type == 'cron' %} — <code>{{ object.schedule_cron }}</code>{% endif %}</td></tr>
+          <tr><th scope="row">Next run</th><td>{{ object.next_run|isodatetime|placeholder }}</td></tr>
+          {% if object.uses_assignments %}
+            <tr><th scope="row">Devices at once</th><td>{{ object.concurrency }}</td></tr>
+          {% endif %}
+          {% if object.type != 'addresses' %}{# its lookup and probe timeouts are in its settings card #}
+            <tr><th scope="row">Timeouts</th><td>{% if object.uses_assignments %}login {{ object.login_timeout }} s, {% endif %}command {{ object.timeout }} s</td></tr>
+          {% endif %}
+          {% if object.uses_assignments %}
+            <tr><th scope="row">Credentials</th><td>Only those <a href="{% url 'plugins:netbox_drift:credentialassignment_list' %}">assigned</a> to each device (or its tag, platform, role, site or region, or a device filter it matches)</td></tr>
+          {% else %}
+            <tr><th scope="row">Credential</th><td>{{ object.credential|linkify|placeholder }}</td></tr>
+          {% endif %}
+          {% if object.uses_assignments %}
+            <tr><th scope="row">Devices to collect</th><td>
+              {% if target_devices is not None %}Specific devices: {% for d in target_devices %}{{ d|linkify }}{% if not forloop.last %}, {% endif %}{% empty %}&mdash;{% endfor %}
+              {% elif target_filters %}Devices matching {{ target_filters }}
+              {% else %}Every device in NetBox{% endif %}
+            </td></tr>
+          {% endif %}
+          {% if not type_settings %}
+            <tr><th scope="row">Parameters</th><td><code>{{ object.parameters|default:"{}" }}</code></td></tr>
+          {% endif %}
+        </table>
+      </div>
+      {% if type_settings %}
+        <div class="card">
+          <h2 class="card-header">{{ type_settings_title }}</h2>
+          <table class="table table-hover attr-table">
+            {% for heading, rows in type_settings %}
+              <tr><th colspan="2" class="text-secondary text-uppercase small pt-3">{{ heading }}</th></tr>
+              {% for label, value in rows %}
+                <tr><th scope="row">{{ label }}</th><td>
+                  {% if "text" in value %}{{ value.text }}
+                  {% elif value.names or value.patterns %}
+                    {% for name in value.names %}<span class="badge text-bg-secondary">{{ name }}</span> {% endfor %}
+                    {% for pattern in value.patterns %}<code title="Pattern">{{ pattern }}</code> {% endfor %}
+                  {% else %}<span class="text-muted">{{ value.empty }}</span>{% endif %}
+                </td></tr>
+              {% endfor %}
+              {% if heading == "Proposed changes" and object.type == 'vcenter' %}
+                <tr><th scope="row">Site, tenant, role, platform</th><td>From the
+                  <a href="{% url 'plugins:netbox_drift:datasource_relationrules' pk=object.pk %}">VM relation rules</a></td></tr>
+              {% endif %}
+            {% endfor %}
+          </table>
+        </div>
+      {% endif %}
+    {% else %}
+      <div class="card">
+        <h2 class="card-header">Ingestion</h2>
+        <table class="table table-hover attr-table">
+          <tr><th scope="row">Token</th><td>{% if object.token_hash %}<span class="badge text-bg-green">set</span> <span class="text-muted">…{{ object.token_hint }}, created {{ object.token_created|isodatetime }}</span>{% else %}<span class="badge text-bg-gray">not set</span>{% endif %}</td></tr>
+          <tr><th scope="row">Allowed networks</th><td>{% for n in object.token_allowed_networks %}<code>{{ n }}</code> {% empty %}<span class="text-muted">Any</span>{% endfor %}</td></tr>
+          <tr><th scope="row">Endpoint</th><td><code>POST {% url 'plugins-api:netbox_drift-api:ingest' %}</code></td></tr>
+          <tr><th scope="row">Schema</th><td><a href="{% url 'plugins-api:netbox_drift-api:ingest-schema' %}">JSON Schema 1.0</a></td></tr>
+        </table>
+      </div>
+    {% endif %}
+    {% include 'inc/panels/tags.html' %}
+    {% include 'inc/panels/custom_fields.html' %}
+  </div>
+  <div class="col col-12 col-xl-6">
+    <div class="card">
+      <h2 class="card-header">Health</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">Last run</th><td>{{ object.last_run|isodatetime|placeholder }}</td></tr>
+        <tr><th scope="row">Last success</th><td>{{ object.last_success|isodatetime|placeholder }}</td></tr>
+        <tr><th scope="row">Consecutive failures</th><td>{% if object.consecutive_failures %}<span class="text-danger">{{ object.consecutive_failures }}</span>{% else %}0{% endif %}</td></tr>
+        <tr><th scope="row">Last error</th><td>{{ object.last_error|placeholder }}</td></tr>
+        {% if object.last_rejected_at %}<tr><th scope="row">Last rejected data</th><td>{{ object.last_rejected_at|isodatetime }}: {{ object.last_rejected_message }}</td></tr>{% endif %}
+        {% if object.expect_data_hours %}<tr><th scope="row">Alert if no data for</th><td>{{ object.expect_data_hours }} h</td></tr>{% endif %}
+      </table>
+    </div>
+  </div>
+</div>
+<div class="row">
+  <div class="col col-12">
+    <div class="card">
+      <h2 class="card-header">Recent snapshots <a href="{% url 'plugins:netbox_drift:snapshot_list' %}?data_source_id={{ object.pk }}" class="btn btn-sm btn-outline-secondary float-end">All</a></h2>
+      <div class="table-responsive">{% render_table snapshots_table 'inc/table.html' %}</div>
+    </div>
+  </div>
+</div>
+{% endblock %}

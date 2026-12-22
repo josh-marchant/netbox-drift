@@ -1,0 +1,336 @@
+"""
+What a data source answers for: the NetBox devices and VMs a complete snapshot from it can report as "not seen".
+
+Built-in sources answer for exactly what they collect, so nobody configures it separately:
+
+- network devices and iDRACs: the devices the collector tried to collect (the snapshot's "devices");
+- vCenter: the collected clusters' VMs, and the ESXi hosts, which are the NetBox devices assigned to those clusters;
+- Meraki: devices of the Meraki manufacturers at the sites its networks are mapped to.
+
+External (pushed) sources answer for their Coverage: the source's sites, regions, device tags and prefixes, narrowed by
+the sites, devices or manufacturers a snapshot declares. With neither a coverage nor sites or devices in the snapshot,
+nothing.
+
+The checks (Evaluator._missing_devices / _missing_vms) and the preview on the data source (`preview`) both use these
+functions, so the preview shows what the checks would raise.
+"""
+
+from dataclasses import dataclass, field
+from urllib.parse import urlencode
+
+from django.urls import reverse
+
+from ..choices import DataSourceTypeChoices, SnapshotStatusChoices
+from . import identity, normalise
+
+__all__ = ("SourceCoverage", "device_candidates", "preview", "preview_scope", "sources_for", "vm_candidates")
+
+MERAKI_DEFAULT_MANUFACTURERS = ["meraki"]
+
+
+def _of_manufacturers(devices, manufacturers):
+    """Devices whose manufacturer's name contains any of these (lower case), e.g. "meraki"."""
+    wanted = [str(m).lower() for m in manufacturers or []]
+    if not wanted:
+        return list(devices)
+    return [d for d in devices if any(m in d.device_type.manufacturer.name.lower() for m in wanted)]
+
+
+def _by_name(queryset, names):
+    wanted = {normalise.hostname(n) for n in names or []}
+    return [d for d in queryset.exclude(name=None) if normalise.hostname(d.name) in wanted]
+
+
+def device_candidates(source, scope, excluded_statuses=()):
+    """
+    The devices a complete snapshot with this scope answers for, or None when nothing bounds it (then absence can't be
+    proven and no device is reported missing).
+    """
+    from dcim.models import Device, Site
+
+    scope = scope or {}
+    qs = Device.objects.exclude(status__in=list(excluded_statuses)).select_related("device_type__manufacturer")
+    kind = source.type
+    if kind in DataSourceTypeChoices.TARGETED:
+        return _by_name(qs, scope.get("devices"))
+    if kind == DataSourceTypeChoices.VCENTER:
+        clusters = scope.get("clusters") or []
+        return list(qs.filter(cluster__name__in=clusters)) if clusters else None
+    if kind == DataSourceTypeChoices.MERAKI:
+        sites = scope.get("sites") or []
+        if not sites:
+            return None
+        return _of_manufacturers(qs.filter(site__slug__in=sites),
+                                 scope.get("manufacturers") or MERAKI_DEFAULT_MANUFACTURERS)
+    # External: the source's coverage, narrowed by what the snapshot declares.
+    if scope.get("devices"):
+        qs = Device.objects.filter(pk__in=[d.pk for d in _by_name(qs, scope["devices"])]) \
+            .select_related("device_type__manufacturer")
+    declared = set(Site.objects.filter(slug__in=scope.get("sites") or []).values_list("pk", flat=True))
+    covered = source.scope_site_ids()
+    site_ids = (declared & covered) if declared and covered else (declared or covered)
+    prefixes = source.scope_prefixes or []
+    tag_ids = list(source.scope_tags.values_list("pk", flat=True))
+    if declared and covered and not site_ids:
+        return []  # the snapshot's sites are all outside the coverage
+    if not (scope.get("devices") or site_ids or prefixes or tag_ids):
+        return None
+    return _of_manufacturers(source.limit_devices(qs, site_ids, tag_ids, prefixes), scope.get("manufacturers"))
+
+
+def vm_candidates(source, scope, excluded_statuses=()):
+    """The VMs a complete snapshot with this scope answers for (VMs in its clusters), or None without clusters."""
+    from virtualization.models import VirtualMachine
+
+    scope = scope or {}
+    clusters = scope.get("clusters") or []
+    if not clusters:
+        return None
+    excluded = set(excluded_statuses) | set((source.parameters or {}).get("status_preserve") or [])
+    filtered = {str(n).lower() for n in scope.get("excluded_vms") or []}
+    identities = identity.external_ids(VirtualMachine, source) if filtered else {}
+    return [vm for vm in VirtualMachine.objects.filter(cluster__name__in=clusters).exclude(status__in=excluded)
+            if not (vm.name.lower() in filtered or identities.get(vm.pk, set()) & filtered)]
+
+
+def preview_scope(source):
+    """
+    The scope the source's next complete snapshot is expected to have, and why it can't be known yet (or "").
+    """
+    from ..collectors import CollectorError, collector_class
+
+    kind = source.type
+    if kind in DataSourceTypeChoices.TARGETED:
+        try:
+            targets = collector_class(kind)(source).target_queryset()
+        except (CollectorError, ImportError) as exc:
+            return None, f"Can't list the devices to collect: {exc}"
+        return {"devices": [d.name for d in targets if d.name]}, ""
+    if kind == DataSourceTypeChoices.MERAKI:
+        sites = sorted({m.site.slug for m in source.site_mappings.select_related("site") if m.site_id})
+        if not sites:
+            return None, "Known once its Meraki networks are mapped to NetBox sites."
+        return {"sites": sites, "manufacturers": (source.parameters or {}).get(
+            "manufacturers", MERAKI_DEFAULT_MANUFACTURERS)}, ""
+    if kind == DataSourceTypeChoices.VCENTER:
+        last = source.snapshots.filter(status=SnapshotStatusChoices.COMPLETED, complete=True) \
+            .order_by("-started").first()
+        if last is None:
+            return None, "Known after its first complete collection, which finds the clusters."
+        return last.scope or {}, ""
+    return {}, ""
+
+
+def preview(source):
+    """
+    What the source can report as "not seen", for the data source form and page:
+    {"reports": bool, "devices": [...] | None, "vms": [...] | None, "pending": str, "text": str (HTML)}.
+    Check scopes (Checks) and statuses Drift leaves alone still apply on top, as in the checks.
+    """
+    from ..constants import plugin_setting
+
+    if source.type == DataSourceTypeChoices.ADDRESSES:
+        return {"reports": source.authoritative, "devices": None, "vms": None, "pending": "",
+                "text": address_preview(source)}
+    excluded = set(plugin_setting("missing_excluded_statuses") or [])
+    scope, pending = preview_scope(source) if source.pk else (None, "Known once the source is saved.")
+    devices = vms = None
+    if scope is not None:
+        devices = device_candidates(source, scope, excluded)
+        vms = vm_candidates(source, scope, excluded)
+    result = {"reports": source.authoritative, "devices": devices, "vms": vms, "pending": pending}
+    result["text"] = _describe(source, result)
+    return result
+
+
+def address_preview(source):
+    """
+    IP addresses sources: what "Report documented IPs that stop answering" covers (checks._missing_scan_ips), as HTML.
+    Only a sweep can tell an address stopped answering; the DNS checks never report anything missing.
+    """
+    from ..constants import plugin_setting
+    from ..models import CheckDefinition
+    from .prefix_scope import build, documented_ips
+
+    params = source.parameters or {}
+    if not params.get("sweep"):
+        return "Nothing: only a sweep can tell an address stopped answering, and this source doesn't sweep."
+    if not source.pk:
+        return "Known once the source is saved."
+    active = [ip for ip in documented_ips(source, build(source, sweep=True), ["active"]) if ip.address.version == 4]
+    missed = max(int(params.get("missed_scans") or plugin_setting("missing_grace_snapshots") or 1), 1)
+    text = _link(reverse("ipam:ipaddress_list"), {"id": [ip.pk for ip in active]},
+                 _count(active, "active address", "active addresses")) +         f" in what's swept, once one misses {missed} sweep{'s' if missed != 1 else ''} in a row."
+    check = CheckDefinition.objects.filter(slug="scan-not-responding").first()
+    if check is not None and not check.enabled:
+        text += f' The <a href="{check.get_absolute_url()}">Documented IP not responding</a> check is off, so nothing is raised until '                 "it's turned on."
+    return text
+
+
+def _link(url, params, text):
+    return f'<a href="{url}?{urlencode(params, doseq=True)}">{text}</a>'
+
+
+def _count(items, one, many):
+    return f"{len(items)} {one if len(items) == 1 else many}"
+
+
+def _describe(source, result):
+    devices, vms = result["devices"], result["vms"]
+    if result["pending"]:
+        return result["pending"]
+    parts = []
+    if devices:
+        parts.append(_link(reverse("dcim:device_list"), {"id": [d.pk for d in devices]},
+                           _count(devices, "device", "devices")))
+    if vms:
+        parts.append(_link(reverse("virtualization:virtualmachine_list"), {"id": [v.pk for v in vms]},
+                           _count(vms, "VM", "VMs")))
+    if not parts:
+        if source.type == DataSourceTypeChoices.EXTERNAL and devices is None:
+            return "Nothing: set a Coverage first."
+        return "Nothing at the moment."
+    return " and ".join(parts)
+
+
+# Onboarding: which sources can collect one device or VM now -------------------------------------------------------
+
+@dataclass
+class SourceCoverage:
+    """Whether one data source can collect a device or VM, how, and (when it can't) why not."""
+
+    source: object
+    covers: bool
+    reason: str = ""  # why it doesn't cover the object, or a note when it does
+    in_scope: bool = True  # False when an onboarding run works but scheduled runs would skip the object
+    credentials: list = field(default_factory=list)  # names, best first
+    addresses: list = field(default_factory=list)  # tried in order
+    collected_via: object = None  # the stack member a session logs in to, when not the device itself
+
+    @property
+    def usable(self):
+        return self.covers and not self.problems
+
+    @property
+    def problems(self):
+        """What stops a targeted source logging in (no credential, no address)."""
+        return [p for p in (self._credential_problem, self._address_problem) if p]
+
+    _credential_problem: str = ""
+    _address_problem: str = ""
+
+
+def _targeted(source, device, chosen=False):
+    from dcim.models import Device
+
+    from ..collectors import CollectorError, collector_class
+    from ..collectors.base import CredentialResolver
+
+    result = SourceCoverage(source=source, covers=True)
+    collector = collector_class(source.type)(source)
+    try:
+        in_targets = collector.target_queryset().filter(pk=device.pk).exists()
+    except (CollectorError, ImportError) as exc:
+        return SourceCoverage(source=source, covers=False, reason=f"Can't list its targets: {exc}")
+    if not in_targets:
+        # Onboarding only uses a source that doesn't target the device when asked to (onboard by address); the
+        # reason says why scheduled runs skip it.
+        result.covers = result.in_scope = False
+        everything = Device.objects.filter(pk=device.pk)
+        if not source.devices_in_scope(everything).exists():
+            result.reason = "Outside the source's scope (sites, regions, tags or prefixes), so scheduled runs skip it."
+        else:
+            result.reason = "Not matched by the source's targets filter, so scheduled runs skip it."
+        if not chosen:
+            return result  # login details only matter for a source that will log in to it
+
+    via = device
+    if device.virtual_chassis_id:
+        from ..collectors.devices import stack_collection_device
+
+        via = stack_collection_device(list(device.virtual_chassis.members.select_related(
+            "virtual_chassis", "primary_ip4", "primary_ip6", "oob_ip", "platform")))
+    result.collected_via = via if via.pk != device.pk else None
+
+    if source.type == DataSourceTypeChoices.IDRAC:
+        from ..collectors.idrac.collector import NO_ADDRESS, REDFISH_TYPES, SNMP_TYPES, addresses_for
+
+        types = REDFISH_TYPES + SNMP_TYPES
+        result.addresses = addresses_for(via)
+        if not result.addresses:
+            result._address_problem = NO_ADDRESS
+    else:
+        from ..collectors.devices import CLI_TYPES, SNMP_TYPES, DeviceCollector, has_address
+
+        types = CLI_TYPES + SNMP_TYPES
+        result.addresses = DeviceCollector.addresses_for(via)[:3]
+        if not has_address(via):
+            result._address_problem = (f"{via} has no IP address in NetBox, so only its name ({via.name}) can be "
+                                       f"tried. Set a primary or out-of-band IP.")
+    credentials = CredentialResolver(source, types).for_device(via, types)
+    result.credentials = [c.name for c in credentials]
+    if not credentials:
+        result._credential_problem = "No credential is assigned to this device (or its stack, tags, role, site, " \
+                                     "region or platform)."
+    return result
+
+
+def _meraki(source, device):
+    scope, _ = preview_scope(source)
+    sites = set((scope or {}).get("sites") or [])
+    manufacturers = (scope or {}).get("manufacturers") or MERAKI_DEFAULT_MANUFACTURERS
+    if not _of_manufacturers([device], manufacturers):
+        return SourceCoverage(source=source, covers=False, reason="Not a Meraki device (by its manufacturer).")
+    if not device.serial:
+        return SourceCoverage(source=source, covers=False,
+                              reason="It has no serial number in NetBox, which Meraki devices are matched by.")
+    if device.site.slug not in sites:
+        return SourceCoverage(source=source, covers=False,
+                              reason="Its site isn't mapped to a network of this Meraki organisation.")
+    return SourceCoverage(source=source, covers=True)
+
+
+def _vcenter_scope(source):
+    last = source.snapshots.filter(status=SnapshotStatusChoices.COMPLETED, complete=True, purpose="full") \
+        .order_by("-started").first()
+    return set((last.scope or {}).get("clusters") or []) if last else None
+
+
+def _vcenter(source, obj, kind):
+    clusters = _vcenter_scope(source)
+    cluster = getattr(obj, "cluster", None)
+    if cluster is None:
+        what = "an ESXi host in a cluster" if kind == "device" else "in a cluster"
+        return SourceCoverage(source=source, covers=False, reason=f"It isn't {what} in NetBox.")
+    if clusters is None:
+        return SourceCoverage(source=source, covers=True,
+                              reason="The source hasn't finished a full run yet, so its clusters aren't known: it "
+                                     "will be tried.")
+    if cluster.name not in clusters:
+        return SourceCoverage(source=source, covers=False,
+                              reason=f"Its cluster ({cluster.name}) isn't one this vCenter source collects.")
+    return SourceCoverage(source=source, covers=True)
+
+
+def sources_for(obj, sources=None, chosen=()):
+    """
+    Every enabled built-in source that could collect this device or VM, with whether it covers it and why not.
+    Sources that can't hold the object at all (IP address sweeps, external sources, device-only sources for a VM) are
+    left out. Covering sources come first. `chosen` sources (onboard by address) get their login details even when
+    they don't target the device.
+    """
+    from ..models import DataSource
+
+    kind = obj._meta.model_name
+    if sources is None:
+        sources = DataSource.objects.filter(enabled=True).order_by("name")
+    results = []
+    for source in sources:
+        if kind == "device" and source.type in DataSourceTypeChoices.TARGETED:
+            results.append(_targeted(source, obj, chosen=source in chosen))
+        elif kind == "device" and source.type == DataSourceTypeChoices.MERAKI:
+            results.append(_meraki(source, obj))
+        elif source.type == DataSourceTypeChoices.VCENTER and kind in ("device", "virtualmachine"):
+            results.append(_vcenter(source, obj, "device" if kind == "device" else "vm"))
+    results.sort(key=lambda r: (not r.usable, not r.covers, r.source.name.lower()))
+    return results

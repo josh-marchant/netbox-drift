@@ -1,0 +1,7 @@
+{# What an action on deviations does, in one line. Context: action (acknowledge | dismiss | reopen | suppress | comment). #}
+{% if action == "acknowledge" %}Acknowledging marks it as being worked on: it stays open and listed, but immediate alerts stop repeating for it.
+{% elif action == "dismiss" %}Dismissing accepts it as not a problem and takes it off the open list. It comes back if the values on the network or in NetBox change.
+{% elif action == "reopen" %}Reopening puts it back on the open list.
+{% elif action == "suppress" %}A suppression silences the deviations it covers, now and as they're detected: they stay recorded but leave the open list and send no alerts. They come back when it expires, is turned off or is deleted.
+{% elif action == "comment" %}Adds a note to its history.
+{% endif %}

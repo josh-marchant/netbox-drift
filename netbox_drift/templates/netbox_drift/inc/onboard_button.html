@@ -1,0 +1,13 @@
+{% if session %}
+  <a href="{{ session.get_absolute_url }}" class="btn btn-purple" title="Onboarding is under way: see its fixes">
+    <i class="mdi mdi-progress-check" aria-hidden="true"></i> Onboarding: {{ session.get_status_display|lower }}
+  </a>
+{% else %}
+  <form method="post" action="{% url 'plugins:netbox_drift:onboarding_start' kind=kind pk=object_pk %}" class="d-inline">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-purple"
+            title="Collect this {% if kind == 'vm' %}VM{% else %}device{% endif %} now from every Drift data source that covers it, then review what NetBox is missing">
+      <i class="mdi mdi-import" aria-hidden="true"></i> Onboard
+    </button>
+  </form>
+{% endif %}
