@@ -385,14 +385,6 @@ class OnboardingViewTests(TestCase):
 
         return mock.patch("netbox_drift.jobs.OnboardJob.enqueue", return_value=SimpleNamespace(pk=pk))
 
-    def test_list_shows_discovered_devices(self):
-        response = self.client.get(reverse("plugins:netbox_drift:onboarding_list"))
-        self.assertEqual(response.status_code, 200)
-        html = response.content.decode()
-        self.assertIn("Discovered, not in NetBox", html)
-        self.assertIn("rogue-sw", html)
-        self.assertIn(f"?pk={self.rogue.pk}&amp;onboard=1", html)
-
     def test_session_page(self):
         import re
 

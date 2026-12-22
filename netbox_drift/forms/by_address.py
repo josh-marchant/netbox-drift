@@ -1,4 +1,4 @@
-"""Onboard by address: where to log in (probe), then the device to create from what it reported."""
+"""Add by address: where to log in (probe), then the device to create from what it reported."""
 from django import forms
 from django.core.exceptions import ValidationError
 

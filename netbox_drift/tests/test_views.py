@@ -654,11 +654,9 @@ class ViewTests(TestCase):
         """Regression: NetBox's input.html adds class="form-control" to Django's checkbox/radio options."""
         import re
 
-        from ..models import CheckDefinition, Onboarding
+        from ..models import CheckDefinition
 
-        onboarding = Onboarding.objects.create(device=self.fx.sw1, status="review", round=1)  # its fixes: tick boxes
         pages = [reverse("plugins:netbox_drift:settings"), reverse("plugins:netbox_drift:alertrule_add"),
-                 onboarding.get_absolute_url(),
                  reverse("plugins:netbox_drift:checkdefinition_edit",
                          args=[CheckDefinition.objects.get(slug="interface-fields").pk]),
                  reverse("plugins:netbox_drift:deviation_suppress", args=[self.mtu.pk]),

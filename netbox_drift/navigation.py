@@ -18,7 +18,7 @@ menu = PluginMenu(
         ("Drift", (
             item("overview", "Overview", f"{APP}.view_deviation"),
             item("deviation_list", "Deviations", f"{APP}.view_deviation"),
-            item("onboarding_list", "Onboarding", f"{APP}.view_onboarding"),
+            item("discovered", "Discovered", f"{APP}.view_deviation"),
             item("remediationrun_list", "Remediation Runs", f"{APP}.view_remediationrun"),
         )),
         ("Collection", (

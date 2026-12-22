@@ -1,8 +1,8 @@
 """
-Onboard by address: a device that's not in NetBox and that no source can discover (a new switch, firewall or Dell
+Add by address: a device that's not in NetBox and that no source can discover (a new switch, firewall or Dell
 server). Drift logs in to the address with the chosen credential (a probe, through the same code as collection),
 proposes the device from what it reports, then creates it with its management interface, IP and credential
-assignment, and starts an onboarding session that collects everything else.
+assignment, and collects it at once (engine/collect_now.py) so every other fix is listed together.
 
 The probe sends the credential to the address typed, so it needs the permissions that already allow aiming a
 credential at a device: adding credential assignments and running collectors.
@@ -13,7 +13,7 @@ from django.utils.text import slugify
 from ..choices import DataSourceTypeChoices
 from ..collectors import CollectorError
 
-PERMISSIONS = ("netbox_drift.add_onboarding", "netbox_drift.run_datasource",
+PERMISSIONS = ("netbox_drift.run_datasource",
                "netbox_drift.add_credentialassignment", "dcim.add_device", "dcim.add_interface",
                "ipam.add_ipaddress", "dcim.change_device")
 SOURCE_TYPES = DataSourceTypeChoices.TARGETED  # network devices (SSH/SNMP) and Dell iDRAC (Redfish/SNMP)

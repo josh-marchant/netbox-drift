@@ -248,12 +248,12 @@ def by_address_url(address, name=""):
 
 class OnboardByAddressView(ConditionalLoginRequiredMixin, View):
     """Step 1: where to log in. Queues the probe."""
-    template_name = "netbox_drift/onboarding_address.html"
+    template_name = "netbox_drift/by_address.html"
 
     def get(self, request):
         from django.shortcuts import render
 
-        from ..forms.onboarding import AddressProbeForm
+        from ..forms.by_address import AddressProbeForm
 
         _require_by_address(request)
         form = AddressProbeForm(initial={"address": request.GET.get("address", "")}, user=request.user)
@@ -264,7 +264,7 @@ class OnboardByAddressView(ConditionalLoginRequiredMixin, View):
         from django.shortcuts import render
 
         from ..constants import COLLECT_QUEUE
-        from ..forms.onboarding import AddressProbeForm
+        from ..forms.by_address import AddressProbeForm
         from ..jobs import ProbeJob
 
         _require_by_address(request)
@@ -289,7 +289,7 @@ def _list_url():
 
 class OnboardProbeView(ConditionalLoginRequiredMixin, View):
     """Step 2: the probe's progress, then what the device reported and the device to create."""
-    template_name = "netbox_drift/onboarding_probe.html"
+    template_name = "netbox_drift/by_address_probe.html"
 
     def _job(self, request, pk):
         from core.models import Job
@@ -303,7 +303,7 @@ class OnboardProbeView(ConditionalLoginRequiredMixin, View):
         from dcim.models import Platform
 
         from ..engine import by_address
-        from ..forms.onboarding import DeviceFromProbeForm
+        from ..forms.by_address import DeviceFromProbeForm
         from ..models import Credential, DataSource
 
         data = job.data or {}
@@ -341,7 +341,7 @@ class OnboardProbeView(ConditionalLoginRequiredMixin, View):
         from django.shortcuts import render
 
         from ..engine import by_address
-        from ..forms.onboarding import DeviceFromProbeForm
+        from ..forms.by_address import DeviceFromProbeForm
 
         _require_by_address(request)
         job = self._job(request, pk)

@@ -108,3 +108,34 @@ class QuietPeriodTests(TestCase):
     def test_no_quiet_period(self):
         with drift_settings(new_object_quiet_hours=0):
             self.assertEqual(self.alerted(), self.deviations.count())
+
+
+@drift_settings()
+class DiscoveredPageTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.fx = Fixtures()
+
+    def setUp(self):
+        super().setUp()
+        self.user.is_superuser = True
+        self.user.save()
+        self.client.force_login(self.user)
+
+        def mutate(obs):
+            obs.append({"type": "device", "ref": "new", "key": {"serial": "NEW123"},
+                        "data": {"hostname": "new-sw", "model": self.fx.device_type.model}})
+            obs.append({"type": "interface", "parent": "new", "key": {"name": "ethernet1/1/1"}, "data": {}})
+
+        ingest_and_process(make_source(type="meraki"), device_envelope(self.fx, key="d", mutate=mutate))
+
+    def test_add_to_netbox_reviews_the_device_and_what_it_carries(self):
+        from django.urls import reverse
+
+        page = self.client.get(reverse("plugins:netbox_drift:discovered"))
+        self.assertContains(page, "Add to NetBox")
+        self.assertContains(page, "with 1 more fix")
+        self.assertContains(page, "Add by address")
+        device = Deviation.objects.get(check_definition__slug="device-undocumented")
+        review = self.client.get(reverse("plugins:netbox_drift:deviation_review") + f"?pk={device.pk}")
+        self.assertEqual(len(review.context["deviations"]), 2)

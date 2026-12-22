@@ -2,7 +2,7 @@
 {% load form_helpers %}
 {% load helpers %}
 
-{% block title %}Onboard {{ inputs.address }}{% endblock %}
+{% block title %}Add {{ inputs.address }}{% endblock %}
 
 {% block content %}
 <div class="row">
@@ -38,7 +38,7 @@
       {% if existing %}
         <div class="alert alert-warning">
           <i class="mdi mdi-alert"></i> {{ existing|linkify }} is already in NetBox with this {{ matched_by }}.
-          Onboard it from its page rather than adding it again.
+          Use Collect now on its page rather than adding it again.
         </div>
       {% endif %}
       <div class="card">
@@ -47,8 +47,8 @@
           <p class="small text-secondary">
             Drift creates the device, its management interface{% if result.mgmt_interface %} ({{ result.mgmt_interface }}){% endif %}
             and {{ result.mgmt_address }} as its {% if source.type == "idrac" %}out-of-band{% else %}primary{% endif %} IP, in
-            one change. It then collects the device and lists its interfaces, modules, VLANs and the rest as fixes to
-            review.
+            one change. It then collects the device at once: its page lists every interface, module, VLAN, IP and cable
+            as fixes to review and apply together.
             {% if not device_type and result.model %}No device type matches "{{ result.model }}": choose one, or leave it
             empty to create a basic one (no interface templates).{% endif %}
           </p>
@@ -60,7 +60,7 @@
             {% for field in form %}{% render_field field %}{% endfor %}
             <div class="text-end">
               <a href="{{ return_url }}" class="btn btn-outline-secondary">Cancel</a>
-              <button type="submit" class="btn btn-primary"><i class="mdi mdi-import"></i> Create and onboard</button>
+              <button type="submit" class="btn btn-primary"><i class="mdi mdi-import"></i> Create and collect</button>
             </div>
           </form>
         </div>

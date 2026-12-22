@@ -1,0 +1,43 @@
+{% extends 'generic/_base.html' %}
+{% load helpers %}
+{# What Drift's sources found that isn't in NetBox yet. #}
+
+{% block title %}Discovered{% endblock %}
+
+{% block controls %}
+  {% if can_by_address %}
+    <div class="btn-list">
+      <a class="btn btn-purple" href="{% url 'plugins:netbox_drift:by_address' %}"><i class="mdi mdi-lan-connect"></i> Add by address</a>
+    </div>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+  <div class="card">
+    <h2 class="card-header">Discovered, not in NetBox</h2>
+    <div class="card-body pb-0">
+      <p class="text-muted small">
+        What Drift's data sources reported that isn't in NetBox. <strong>Add to NetBox</strong> opens one review of
+        everything collected for it (the device or VM, its interfaces, IPs, VLANs, modules and cables): you choose its
+        site, role and type there, and one apply creates it all. For a device already in NetBox, use
+        <strong>Collect now</strong> on its page. For a switch, firewall or Dell server no source lists, use
+        <strong>Add by address</strong>.
+      </p>
+    </div>
+    {% with s=discovered.devices %}
+      {% include 'netbox_drift/inc/discovered_section.html' with section=s title="Devices" empty="No undocumented devices from Meraki or vCenter." action="add" %}
+    {% endwith %}
+    {% with s=discovered.vms %}
+      {% include 'netbox_drift/inc/discovered_section.html' with section=s title="Virtual machines" empty="No undocumented VMs." action="add" %}
+    {% endwith %}
+    {% with s=discovered.clusters %}
+      {% include 'netbox_drift/inc/discovered_section.html' with section=s title="Clusters" note="Their VMs are listed once the cluster is in NetBox." action="create" %}
+    {% endwith %}
+    {% with s=discovered.hosts %}
+      {% include 'netbox_drift/inc/discovered_section.html' with section=s title="Answering hosts" note="Addresses that answered a network sweep but aren't in NetBox." action="host" %}
+    {% endwith %}
+    {% with s=discovered.logged_in %}
+      {% include 'netbox_drift/inc/discovered_section.html' with section=s title="Reported by a device Drift logged in to" note="Drift logged in to a NetBox device but couldn't match what it reported (often a wrong serial or name in NetBox). Correct that device rather than adding a new one." action="view" %}
+    {% endwith %}
+  </div>
+{% endblock %}

@@ -1,4 +1,4 @@
-"""Onboard by address: probe an address with one credential, create the device from what it reports, onboard it."""
+"""Add by address: probe an address with one credential, create the device from what it reports, collect it."""
 import uuid
 from types import SimpleNamespace
 from unittest import mock
@@ -10,7 +10,7 @@ from django.urls import reverse
 from utilities.testing import TestCase
 
 from ..engine import by_address
-from ..models import CredentialAssignment, DataSource, Onboarding
+from ..models import CredentialAssignment, DataSource
 from .test_collectors import FakeConnection, credential, os10_outputs
 from .utils import Fixtures, drift_settings
 
@@ -165,30 +165,30 @@ class ByAddressViewTests(TestCase):
                                   job_id=uuid.uuid4(), data={"inputs": inputs, **data})
 
     def test_form_page(self):
-        url = reverse("plugins:netbox_drift:onboarding_address")
+        url = reverse("plugins:netbox_drift:by_address")
         response = self.client.get(f"{url}?address={ADDRESS}&name=core-sw-09")
         self.assertContains(response, ADDRESS)
-        self.assertEqual(self.client.session["drift_onboard_name"], "core-sw-09")
+        self.assertEqual(self.client.session["drift_by_address_name"], "core-sw-09")
 
     def test_post_queues_the_probe(self):
-        url = reverse("plugins:netbox_drift:onboarding_address")
+        url = reverse("plugins:netbox_drift:by_address")
         with mock.patch("netbox_drift.jobs.ProbeJob.enqueue", return_value=SimpleNamespace(pk=5)) as enqueue:
             response = self.client.post(url, {"address": ADDRESS, "source": self.source.pk,
                                               "credential": self.ssh.pk, "platform": self.fx.platform.pk})
-        self.assertRedirects(response, reverse("plugins:netbox_drift:onboarding_probe", args=[5]),
+        self.assertRedirects(response, reverse("plugins:netbox_drift:by_address_probe", args=[5]),
                              fetch_redirect_response=False)
         self.assertEqual(enqueue.call_args.kwargs["address"], ADDRESS)
         self.assertEqual(enqueue.call_args.kwargs["queue_name"], "netbox_drift.collect")
 
     def test_only_usable_credentials_are_offered(self):
-        url = reverse("plugins:netbox_drift:onboarding_address")
+        url = reverse("plugins:netbox_drift:by_address")
         api_key = credential("dashboard", kind="meraki_api_key", secret={"api_key": "k"})
         response = self.client.post(url, {"address": ADDRESS, "source": self.source.pk, "credential": api_key.pk,
                                           "platform": self.fx.platform.pk})
         self.assertContains(response, "Select a valid choice")
 
     def test_post_rejects_a_missing_platform(self):
-        url = reverse("plugins:netbox_drift:onboarding_address")
+        url = reverse("plugins:netbox_drift:by_address")
         with mock.patch("netbox_drift.jobs.ProbeJob.enqueue") as enqueue:
             response = self.client.post(url, {"address": ADDRESS, "source": self.source.pk,
                                               "credential": self.ssh.pk})
@@ -207,25 +207,24 @@ class ByAddressViewTests(TestCase):
 
     def test_confirm_page_and_create(self):
         job = self.probe_job(result=switch_result())
-        url = reverse("plugins:netbox_drift:onboarding_probe", args=[job.pk])
+        url = reverse("plugins:netbox_drift:by_address_probe", args=[job.pk])
         response = self.client.get(url)
         self.assertContains(response, "core-sw-09")
-        self.assertContains(response, "Create and onboard")
-        with mock.patch("netbox_drift.jobs.OnboardJob.enqueue", return_value=SimpleNamespace(pk=8)) as enqueue:
+        self.assertContains(response, "Create and collect")
+        with mock.patch("netbox_drift.engine.collect_now.collect") as collect:
             response = self.client.post(url, {"name": "core-sw-09", "serial": "NEW999",
                                               "device_type": self.fx.device_type.pk, "site": self.fx.site.pk,
                                               "role": self.fx.role.pk, "status": "active", "assign_credential": "on"})
         device = Device.objects.get(name="core-sw-09")
-        session = Onboarding.objects.get(device=device)
-        self.assertRedirects(response, session.get_absolute_url(), fetch_redirect_response=False)
-        self.assertEqual(list(session.extra_sources.all()), [self.source])
-        enqueue.assert_called_once()
+        self.assertRedirects(response, device.get_absolute_url(), fetch_redirect_response=False)
+        collect.assert_called_once()  # collected at once, also with the source it was found through
+        self.assertEqual((collect.call_args.args[0], collect.call_args.kwargs["extra_sources"]), (device, [self.source]))
         self.assertEqual(str(device.primary_ip4.address), f"{ADDRESS}/24")
         self.assertTrue(CredentialAssignment.objects.filter(credential=self.ssh, scope_id=device.pk).exists())
 
     def test_create_refuses_a_duplicate(self):
         job = self.probe_job(result=switch_result(serial=self.fx.sw1.serial))
-        url = reverse("plugins:netbox_drift:onboarding_probe", args=[job.pk])
+        url = reverse("plugins:netbox_drift:by_address_probe", args=[job.pk])
         self.assertContains(self.client.get(url), "already in NetBox")
         response = self.client.post(url, {"name": "core-sw-09", "serial": self.fx.sw1.serial,
                                           "device_type": self.fx.device_type.pk, "site": self.fx.site.pk,
@@ -235,19 +234,19 @@ class ByAddressViewTests(TestCase):
 
     def test_failed_probe(self):
         job = self.probe_job(error="CLI (ssh): Authentication failed.")
-        response = self.client.get(reverse("plugins:netbox_drift:onboarding_probe", args=[job.pk]))
+        response = self.client.get(reverse("plugins:netbox_drift:by_address_probe", args=[job.pk]))
         self.assertContains(response, "Authentication failed")
         self.assertContains(response, "Try again")
 
     def test_someone_elses_probe_is_not_found(self):
         other = get_user_model().objects.create_user(username="other-prober")
         job = self.probe_job(user=other, result=switch_result())
-        response = self.client.get(reverse("plugins:netbox_drift:onboarding_probe", args=[job.pk]))
+        response = self.client.get(reverse("plugins:netbox_drift:by_address_probe", args=[job.pk]))
         self.assertEqual(response.status_code, 404)
 
     def test_needs_permissions(self):
         self.user.is_superuser = False
         self.user.save()
-        self.add_permissions("netbox_drift.add_onboarding")
-        response = self.client.get(reverse("plugins:netbox_drift:onboarding_address"))
+        self.add_permissions("netbox_drift.run_datasource")
+        response = self.client.get(reverse("plugins:netbox_drift:by_address"))
         self.assertEqual(response.status_code, 403)
