@@ -194,6 +194,7 @@ def create_device(*, source, credential, address, name, serial, site, role, stat
     """
     from dcim.choices import InterfaceTypeChoices
     from dcim.models import Device, DeviceType, Interface
+    from extras.models import CustomField
     from ipam.models import IPAddress
 
     from ..models import CredentialAssignment
@@ -214,7 +215,8 @@ def create_device(*, source, credential, address, name, serial, site, role, stat
                 device_type.save()
         device = Device(name=name or None, device_type=device_type, role=role, site=site, status=status,
                         platform=platform, serial=serial or "", tenant=tenant)
-        device.populate_custom_field_defaults()  # as NetBox's own add form does
+        # As NetBox's own add form does. (Device.populate_custom_field_defaults() is gone in NetBox 4.7.)
+        device.custom_field_data = CustomField.objects.get_defaults_for_model(Device)
         device.full_clean()
         device.save()
         if tags:

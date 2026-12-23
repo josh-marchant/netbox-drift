@@ -26,10 +26,12 @@ def transport_backend(config):
     if config.password_credential_id:
         values = resolve_secrets(config.password_credential)
         password = values.get("password") or values.get("api_key") or ""
-    return EmailBackend(host=config.host, port=config.port, username=config.username or None,
-                        password=password or None, use_tls=config.security == EmailSecurityChoices.STARTTLS,
+    # Every argument is given (empty, not None): Django 6.1 reads the EMAIL_* setting for any that is None, and those
+    # settings raise once NetBox defines MAILERS (NetBox 4.7).
+    return EmailBackend(host=config.host, port=config.port, username=config.username or "",
+                        password=password or "", use_tls=config.security == EmailSecurityChoices.STARTTLS,
                         use_ssl=config.security == EmailSecurityChoices.TLS, timeout=config.timeout,
-                        fail_silently=False)
+                        ssl_keyfile="", ssl_certfile="", fail_silently=False)
 
 
 def from_header(config):

@@ -2,6 +2,7 @@ import django_tables2 as tables
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
+from django.utils.safestring import mark_safe
 from django.utils.text import Truncator
 from django.utils.timesince import timesince, timeuntil
 
@@ -125,8 +126,8 @@ class CredentialTable(NetBoxTable):
 
     def render_secret(self, record):
         if record.is_set:
-            return format_html('<span class="badge text-bg-green">set</span>')
-        return format_html('<span class="badge text-bg-gray">not set</span>')
+            return mark_safe('<span class="badge text-bg-green">set</span>')
+        return mark_safe('<span class="badge text-bg-gray">not set</span>')
 
 
 class CredentialAssignmentTable(NetBoxTable):
@@ -429,7 +430,7 @@ class SuppressionTable(NetBoxTable):
 
     def render_expires_at(self, record, value):
         if value is None:
-            return format_html('<span class="text-warning">Never</span>')
+            return mark_safe('<span class="text-warning">Never</span>')
         now = timezone.now()
         when = f"in {timeuntil(value, now, depth=1)}" if value > now else f"{timesince(value, now, depth=1)} ago"
         return format_html('<span title="{}">{}</span>', value.strftime("%Y-%m-%d %H:%M"), when)
@@ -511,8 +512,8 @@ class SystemAlertIssueTable(NetBoxTable):
 
     def render_status(self, record):
         if record.resolved_at is None:
-            return format_html('<span class="badge text-bg-red">Open</span>')
-        return format_html('<span class="badge text-bg-green">Resolved</span>')
+            return mark_safe('<span class="badge text-bg-red">Open</span>')
+        return mark_safe('<span class="badge text-bg-green">Resolved</span>')
 
     def render_detail(self, value):
         return value if len(value) <= 160 else value[:157] + "..."
