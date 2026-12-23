@@ -72,6 +72,13 @@
                   <a href="{{ g.rows_url }}">{{ g.count }} deviation{{ g.count|pluralize }}</a>{% if view == "issues" and g.places %} on {{ g.places }} device{{ g.places|pluralize }}{% endif %}
                 </div>
                 <div class="small text-secondary">{% if g.fixable %}{{ g.fixable }} with a fix{% else %}No automatic fix{% endif %}</div>
+                {% if g.acknowledged or g.assignees %}
+                  <div class="small text-secondary">
+                    {% if g.acknowledged %}<a href="{{ g.acknowledged_url }}" class="text-reset">{{ g.acknowledged }} acknowledged</a>{% endif %}
+                    {% if g.acknowledged and g.assignees %}&middot;{% endif %}
+                    {% if g.assignees %}assigned to <span class="text-body">{{ g.assignees.names|join:", " }}</span>{% if g.assignees.more %} +{{ g.assignees.more }}{% endif %}{% endif %}
+                  </div>
+                {% endif %}
               </div>
 
               {# Actions #}

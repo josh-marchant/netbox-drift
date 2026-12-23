@@ -9,7 +9,7 @@
 {% block subtitle %}
   <div class="text-secondary">
     {{ turned_on }} of {{ total }} checks turned on ·
-    <a href="{% url 'plugins:netbox_drift:deviation_list' %}">{{ open_total }} open deviation{{ open_total|pluralize }}</a>{% if filtered %} from the checks shown{% endif %}
+    <a href="{% url 'plugins:netbox_drift:deviation_list' %}?state=open">{{ open_total }} open deviation{{ open_total|pluralize }}</a>{% if filtered %} from the checks shown{% endif %}
   </div>
 {% endblock %}
 

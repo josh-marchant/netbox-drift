@@ -49,7 +49,7 @@
     <div class="text-end flex-shrink-0 d-flex flex-column align-items-end gap-1">
       {% badge check.get_default_severity_display bg_color=check.get_default_severity_color %}
       {% if row.open %}
-        <a href="{% url 'plugins:netbox_drift:deviation_list' %}?check_id={{ check.pk }}" class="small text-nowrap">{{ row.open }} open</a>
+        <a href="{% url 'plugins:netbox_drift:deviation_list' %}?check_id={{ check.pk }}&state=open" class="small text-nowrap">{{ row.open }} open</a>
       {% else %}
         <span class="small text-secondary text-nowrap">None open</span>
       {% endif %}

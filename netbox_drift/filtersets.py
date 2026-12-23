@@ -196,6 +196,8 @@ class ComplianceRuleFilterSet(NetBoxModelFilterSet):
 
 
 STATE_CHOICES = (
+    ("attention", "Needs attention (open, stale)"),
+    ("acknowledged", "Acknowledged"),
     ("open", "Open issues (open, acknowledged, stale)"),
     ("fixed", "Applied or resolved"),
     ("all", "All"),
@@ -269,6 +271,10 @@ class DeviationFilterSet(NetBoxModelFilterSet):
         return queryset.filter(severity__in=[s for s, r in SeverityChoices.RANK.items() if r >= floor])
 
     def filter_state(self, queryset, name, value):
+        if value == "attention":
+            return queryset.filter(status__in=DeviationStatusChoices.UNHANDLED)
+        if value == "acknowledged":
+            return queryset.filter(status=DeviationStatusChoices.ACKNOWLEDGED)
         if value == "open":
             return queryset.filter(status__in=DeviationStatusChoices.OUTSTANDING)
         if value == "fixed":

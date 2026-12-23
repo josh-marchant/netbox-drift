@@ -390,6 +390,11 @@ class Deviation(NetBoxModel):
 
         return hashlib.sha256(canonical_json(self.field_diffs).encode()).hexdigest()
 
+    @property
+    def latest_note_event(self):
+        """The newest note a user wrote on it (acknowledge, comment, dismiss, reopen), or None."""
+        return user_notes(self.events.all()).select_related("user").first()
+
     def log_event(self, event, user=None, note="", data=None):
         return DeviationEvent.objects.create(deviation=self, event=event, user=user, note=note[:1000],
                                              data=data or {})
@@ -407,6 +412,23 @@ class Deviation(NetBoxModel):
             self.save()
         if event:
             self.log_event(event, user=user, note=note)
+
+
+NOTE_EVENTS = (DeviationEventChoices.ACKNOWLEDGED, DeviationEventChoices.COMMENT, DeviationEventChoices.DISMISSED,
+               DeviationEventChoices.REOPENED)
+
+
+def user_notes(events):
+    """Events with a note a person wrote, newest first; system notes ('Matched suppression ...') have no user."""
+    return events.filter(event__in=NOTE_EVENTS, user__isnull=False).exclude(note="").order_by("-time", "-pk")
+
+
+def latest_note_annotations():
+    """Annotations for a Deviation queryset: latest_note, latest_note_user and latest_note_time (one subquery each)."""
+    latest = user_notes(DeviationEvent.objects.filter(deviation=models.OuterRef("pk")))
+    return {"latest_note": models.Subquery(latest.values("note")[:1]),
+            "latest_note_user": models.Subquery(latest.values("user__username")[:1]),
+            "latest_note_time": models.Subquery(latest.values("time")[:1])}
 
 
 class DeviationEvent(NetBoxModel):

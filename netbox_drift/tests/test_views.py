@@ -332,13 +332,12 @@ class ViewTests(TestCase):
 
     def test_filter_bar(self):
         url = reverse("plugins:netbox_drift:deviation_list")
-        page = self.get(url + f"?view=rows&site_id={self.fx.site.pk}&kind=mismatch&state=open")
+        page = self.get(url + f"?view=rows&site_id={self.fx.site.pk}&kind=mismatch&state=attention")
         quick = page.context["quick"]
         states = {s["key"]: s for s in quick["states"]}
-        open_ = Deviation.objects.filter(status__in=("open", "acknowledged", "stale"), site=self.fx.site,
-                                         kind="mismatch")
-        self.assertEqual(states["open"]["count"], open_.count())
-        self.assertTrue(states["open"]["selected"])
+        open_ = Deviation.objects.filter(status__in=("open", "stale"), site=self.fx.site, kind="mismatch")
+        self.assertEqual(states["attention"]["count"], open_.count())
+        self.assertTrue(states["attention"]["selected"])
         # Other views and states keep the filters.
         views = {v["key"]: v for v in quick["views"]}
         self.assertIn(f"site_id={self.fx.site.pk}", views["issues"]["url"])
@@ -530,9 +529,9 @@ class ViewTests(TestCase):
         self.assertNotIn(self.mtu.pk, shown)
         self.assertNotIn(self.config.pk, shown)
         self.assertEqual(default.context["table"].rows.data.data.count(),
-                         Deviation.objects.filter(status__in=S.OUTSTANDING).count())
+                         Deviation.objects.filter(status__in=S.UNHANDLED).count())
         states = {s["key"]: s for s in default.context["quick"]["states"]}
-        self.assertTrue(states["open"]["selected"])
+        self.assertTrue(states["attention"]["selected"])
         base = reverse("plugins:netbox_drift:deviation_list")
         fixed = self.get(base + states["fixed"]["url"])
         self.assertEqual({r.record.pk for r in fixed.context["table"].page.object_list}, {self.mtu.pk, self.config.pk})
@@ -542,6 +541,52 @@ class ViewTests(TestCase):
         # An explicit status filter is honoured as given.
         applied = self.get(url + "&status=applied")
         self.assertEqual({r.record.pk for r in applied.context["table"].page.object_list}, {self.mtu.pk})
+
+    def test_acknowledged_status_assignee_and_note(self):
+        from ..choices import DeviationStatusChoices as S
+        from ..views.deviations import apply_action
+
+        base = reverse("plugins:netbox_drift:deviation_list")
+        rows = base + "?view=rows"
+        long_note = "Waiting on change CHG-1234. " + "x" * 2000
+        apply_action(self.mtu, "acknowledge", self.user, long_note, assigned_to=self.user)
+        # A system note written later (no user) isn't the one shown.
+        self.mtu.log_event("suppressed", note="Matched suppression 'later'.")
+
+        # Default: needs attention only, so the acknowledged one is left out.
+        default = self.get(rows)
+        shown = {d.pk for d in default.context["table"].rows.data.data}
+        self.assertNotIn(self.mtu.pk, shown)
+        self.assertEqual(len(shown), Deviation.objects.filter(status__in=S.UNHANDLED).count())
+        states = {s["key"]: s for s in default.context["quick"]["states"]}
+        self.assertEqual(states["acknowledged"]["count"], 1)
+
+        acknowledged = self.get(base + states["acknowledged"]["url"] + "&view=rows")
+        self.assertEqual({d.pk for d in acknowledged.context["table"].rows.data.data}, {self.mtu.pk})
+        table = acknowledged.context["table"]
+        for column in ("status", "assigned_to", "note"):
+            self.assertTrue(table.columns[column].visible, column)
+        self.assertContains(acknowledged, "mdi-note-text-outline")
+        self.assertContains(acknowledged, "Waiting on change CHG-1234.")
+        self.assertNotContains(acknowledged, "x" * 400)  # shortened in the hover
+        self.assertNotContains(acknowledged, "Matched suppression")
+
+        # The old Open link still lists both, and lights both buttons.
+        both = self.get(rows + "&state=open")
+        self.assertIn(self.mtu.pk, {d.pk for d in both.context["table"].rows.data.data})
+        lit = {s["key"] for s in both.context["quick"]["states"] if s["selected"]}
+        self.assertEqual(lit, {"attention", "acknowledged"})
+
+        # Grouped views say how many are acknowledged and who has them.
+        for view in ("issues", "devices"):
+            page = self.get(base + f"?view={view}&state=all")
+            self.assertContains(page, "1 acknowledged")
+            self.assertContains(page, f'assigned to <span class="text-body">{self.user.username}</span>')
+
+        # The deviation page shows the note in full.
+        detail = self.get(self.mtu.get_absolute_url())
+        self.assertContains(detail, "Latest note")
+        self.assertContains(detail, "x" * 900)  # notes are stored up to 1,000 characters
 
     def test_config_and_snapshot_diffs(self):
         response = self.get(reverse("plugins:netbox_drift:deviation_configdiff", args=[self.config.pk]))

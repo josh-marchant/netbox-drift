@@ -77,7 +77,8 @@ def card_context(request, obj):
     data = (running or last).data if (running or last) else {}
     url = obj.get_absolute_url()
     deviations_url = reverse("plugins:netbox_drift:deviation_list") + "?" + urlencode(
-        {"device_id" if obj._meta.model_name == "device" else "virtual_machine_id": obj.pk, "view": "rows"})
+        {"device_id" if obj._meta.model_name == "device" else "virtual_machine_id": obj.pk, "view": "rows",
+         "state": "open"})
     return {
         "subject": obj, "kind": "device" if obj._meta.model_name == "device" else "vm",
         "rows": rows, "no_source": "" if sources else engine.why_no_source(coverage),

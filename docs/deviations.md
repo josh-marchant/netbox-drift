@@ -29,18 +29,23 @@ kinds of problem and the same actions. The header counts devices and VMs apart f
 
 ![By device view](images/deviations-by-device.png)
 
-**All rows**: the table. Columns: severity, device/VM, object, problem, check, age and fix; status appears when the
-list mixes statuses, and more columns are under *Configure table*. Each row's **Fix** button opens the fix in a
+**All rows**: the table. Columns: severity, device/VM, object, problem, status, assigned to, note, check, age and fix;
+more columns are under *Configure table*. **Note** is an icon when someone has written one (acknowledging,
+commenting, dismissing or reopening): hover over it for the latest note, shortened, with who wrote it and when, or
+click it for the deviation's page, which shows it in full. Each row's **Fix** button opens the fix in a
 pop-up, and its **⋯** menu acknowledges, dismisses, suppresses or comments and comes back to the list. Tick rows, or
 *select all matching*, for the bulk buttons at the bottom.
 
 ![All rows view](images/deviations-all-rows.png)
 
-The filter bar is shared: **Show** (Open · Applied & resolved · All, with counts), minimum severity, kind, site,
-device, check, **Has a fix**, and info-only differences when there are any. On narrow screens the dropdowns fold
-behind a **Filters (n)** button. **Open** means open, acknowledged and
-stale; applied, resolved, dismissed and suppressed deviations drop off. An explicit status filter in the Filters tab
-replaces it. Following an issue or device leaves a removable *Showing: ...* chip.
+The filter bar is shared: **Show** (Needs attention · Acknowledged · Applied & resolved · All, with counts), minimum
+severity, kind, site, device, check, **Has a fix**, and info-only differences when there are any. On narrow screens
+the dropdowns fold behind a **Filters (n)** button. **Needs attention**, the default, means open and stale: once
+acknowledged, a deviation moves to **Acknowledged**, and applied, resolved, dismissed and suppressed ones drop off.
+Links whose count includes acknowledged ones (a check's "N open", **Related** on a deviation's page) use
+`state=open`, which lights both buttons. An explicit status filter in the Filters tab replaces Show.
+On the Issues and By device views, a group with acknowledged or assigned deviations says so under its size
+("2 acknowledged · alex, sam"); the count links to them. Following an issue or device leaves a removable *Showing: ...* chip.
 
 **Dependent fixes** (an IP, VLAN or cable on an object another fix creates, found when a new device is collected)
 are hidden by default: the row they build on shows "+N dependent", which lists them, and the dependent-fixes
@@ -57,7 +62,8 @@ other open problems on the same device. **Review fix** and **Acknowledge** are t
 
 ![A deviation](images/deviation-detail.png)
 
-The **History** table records every event: detected, acknowledged, applied, resolved, reopened, with who and when.
+**Latest note**, under *Assigned to* in the details, shows the newest note someone wrote, in full. The **History**
+table records every event: detected, acknowledged, applied, resolved, reopened, with who and when.
 **Journal** and **Changelog** tabs work as everywhere in NetBox.
 
 ## What you can do with a deviation
@@ -84,7 +90,7 @@ device; the next snapshot sees the two agree and resolves the deviation.
 | Status | Meaning | How it changes |
 | --- | --- | --- |
 | Open | Detected and unhandled | On detection, or on reopen |
-| Acknowledged | Someone is on it; stops repeat immediate alerts | User action, optional assignee and note |
+| Acknowledged | Someone is on it; stops repeat immediate alerts and leaves the default (Needs attention) list | User action, optional assignee and note |
 | Applied | Proposed change written to NetBox | Remediation run; the next snapshot resolves it or reopens it |
 | Applied (pending merge) | Written to a netbox-branching branch | Becomes Applied on merge; Open if the branch is reverted, archived or deleted |
 | Resolved | No longer observed | Automatic, when a snapshot that evaluated the object agrees with NetBox |

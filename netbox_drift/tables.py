@@ -2,6 +2,7 @@ import django_tables2 as tables
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
+from django.utils.text import Truncator
 from django.utils.timesince import timesince, timeuntil
 
 from netbox.tables import NetBoxTable, columns
@@ -12,6 +13,8 @@ from .models import (
     RelationRule, RemediationRun,
     SiteMapping, Snapshot, SSHSession, Suppression, SystemAlertIssue,
 )
+
+NOTE_PREVIEW = 300  # characters of a deviation's note shown on hover in the list
 
 
 class DataSourceTable(NetBoxTable):
@@ -307,6 +310,8 @@ class DeviationTable(NetBoxTable):
                                        empty_values=())
     age = tables.Column(empty_values=(), order_by=("first_seen",), verbose_name="Age")
     assigned_to = tables.Column()
+    # The latest note, on hover only (notes can be long): the deviation page shows it in full.
+    note = tables.Column(empty_values=(), orderable=False, verbose_name="Note")
     data_sources = columns.ManyToManyColumn(linkify_item=True, verbose_name="Sources")
     tags = columns.TagColumn(url_name="plugins:netbox_drift:deviation_list")
 
@@ -314,10 +319,10 @@ class DeviationTable(NetBoxTable):
         model = Deviation
         fields = ("pk", "id", "severity", "kind", "status", "parent", "name", "field", "message", "check_definition",
                   "netbox_object", "site", "tenant", "device", "virtual_machine", "first_seen", "last_seen", "age",
-                  "occurrences", "flapping", "informational", "has_fix", "dependents", "assigned_to", "data_sources",
-                  "branch_name", "tags", "row_actions")
-        default_columns = ("severity", "parent", "name", "message", "check_definition", "age", "has_fix",
-                           "dependents", "row_actions")
+                  "occurrences", "flapping", "informational", "has_fix", "dependents", "assigned_to", "note",
+                  "data_sources", "branch_name", "tags", "row_actions")
+        default_columns = ("severity", "parent", "name", "message", "status", "assigned_to", "note",
+                           "check_definition", "age", "has_fix", "dependents", "row_actions")
         row_attrs = {"class": lambda record: "text-secondary" if record.informational else ""}
 
     def render_severity(self, record, value):
@@ -352,6 +357,27 @@ class DeviationTable(NetBoxTable):
 
     def value_message(self, record, value):
         return value  # exports keep the plain message
+
+    @staticmethod
+    def _latest_note(record):
+        """(note, user, time) from the list's annotations; looked up on its own where they're missing."""
+        if hasattr(record, "latest_note"):
+            return record.latest_note or "", record.latest_note_user or "", record.latest_note_time
+        event = record.latest_note_event
+        return (event.note, str(event.user or ""), event.time) if event else ("", "", None)
+
+    def render_note(self, record):
+        note, user, time = self._latest_note(record)
+        if not note:
+            return "—"
+        when = timezone.localtime(time).strftime("%Y-%m-%d %H:%M") if time else ""
+        title = f"{user}, {when}: {Truncator(note).chars(NOTE_PREVIEW)}"
+        return format_html('<a href="{}" class="text-reset" data-bs-toggle="tooltip" title="{}" aria-label="Note: {}">'
+                           '<i class="mdi mdi-note-text-outline"></i></a>',
+                           record.get_absolute_url(), title, title)
+
+    def value_note(self, record, value):
+        return self._latest_note(record)[0]
 
 
 class DeviationEventTable(NetBoxTable):

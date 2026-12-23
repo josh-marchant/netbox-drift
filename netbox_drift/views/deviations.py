@@ -27,6 +27,7 @@ from ..forms import (
     AcknowledgeForm, ApplyForm, BulkActionForm, CommentForm, DeviationFilterForm, DismissForm, SuppressForm,
 )
 from ..models import Deviation, Suppression
+from ..models.deviations import latest_note_annotations
 from ..tables import DeviationEventTable, DeviationTable
 from .generic import limited
 
@@ -74,7 +75,8 @@ class DeviationListView(generic.ObjectListView):
     template_name = "netbox_drift/deviation_list.html"
     actions = (BulkExport, DeviationBulkActions)
 
-    # Parameters that already choose which statuses to show; without any of them the list shows open issues only.
+    # Parameters that already choose which statuses to show; without any of them the list shows what needs attention
+    # (open and stale: acknowledged ones have their own button).
     STATUS_PARAMS = ("state", "status", "active", "id", "fingerprint")
     # ... and which fixes: without one, fixes that build on another fix (a new device's interfaces) are left out,
     # counted on that fix's row instead.
@@ -83,7 +85,7 @@ class DeviationListView(generic.ObjectListView):
     def get(self, request):
         if not any(request.GET.get(key) for key in self.STATUS_PARAMS):
             query = request.GET.copy()
-            query["state"] = "open"
+            query["state"] = "attention"
             request.GET = query
         if not any(key in request.GET for key in self.DEPENDENT_PARAMS):
             query = request.GET.copy()
@@ -92,7 +94,8 @@ class DeviationListView(generic.ObjectListView):
         view = current_view(request)
         if view == "rows":
             self.queryset = self.queryset.annotate(
-                dependent_count=Count("dependents", filter=Q(dependents__status__in=S.OUTSTANDING), distinct=True))
+                dependent_count=Count("dependents", filter=Q(dependents__status__in=S.OUTSTANDING), distinct=True),
+                **latest_note_annotations())
             return super().get(request)
         from .deviation_groups import device_groups, issue_groups, summary
 
@@ -111,14 +114,10 @@ class DeviationListView(generic.ObjectListView):
             query = _with(base, **{k: str(v) for k, v in group["filters"].items()})
             group["query"] = query.urlencode()
             group["rows_url"] = _query(_with(query, view="rows"))
+            group["acknowledged_url"] = _query(_with(_without(query, "status", "active"), view="rows",
+                                                     state="acknowledged"))
         context["groups"] = groups
         return render(request, "netbox_drift/deviation_groups.html", context)
-
-    def get_table(self, data, request, bulk_actions=True):
-        table = super().get_table(data, request, bulk_actions)
-        if request.GET.get("state") not in (None, "", "open") or request.GET.get("status"):
-            table.columns.show("status")  # mixed statuses: say which
-        return table
 
     def get_extra_context(self, request, with_quick=True):
         from ..constants import plugin_setting
@@ -133,13 +132,17 @@ class DeviationListView(generic.ObjectListView):
 
 
 # The filter bar ------------------------------------------------------------------------------------------------------
-STATES = (("open", "Open"), ("fixed", "Applied & resolved"), ("all", "All"))
+STATES = (("attention", "Needs attention"), ("acknowledged", "Acknowledged"), ("fixed", "Applied & resolved"),
+          ("all", "All"))
+# The statuses each Show choice lists ("open", for links whose count includes acknowledged ones, has no button of its
+# own: it lights up both Needs attention and Acknowledged).
+STATE_STATUSES = {"attention": S.UNHANDLED, "acknowledged": (S.ACKNOWLEDGED,), "open": S.OUTSTANDING,
+                  "fixed": S.FIXED}
 # Controls in the bar; anything else in the query (field, compliance_rule_id, ... from a group link) is kept hidden.
 CONTROL_KEYS = ("min_severity", "kind", "site_id", "device_id", "check_id", "has_fix", "informational", "dependents",
                 "q")
 # Filters an issue/device link adds, shown as a removable "Showing one issue" chip.
 NARROWING_KEYS = ("field", "field__empty", "compliance_rule_id", "virtual_machine_id", "no_parent", "depends_on_id")
-_OPEN = Q(status__in=S.OUTSTANDING)
 
 
 def _query(params):
@@ -168,11 +171,15 @@ def quick_filters(request, view):
     # Show (state) with counts under the other filters.
     others = _without(params, "state", "status", "active")
     base = DeviationFilterSet(others, restricted).qs
-    counts = base.aggregate(open=Count("pk", filter=_OPEN), fixed=Count("pk", filter=Q(status__in=S.FIXED)),
-                            all=Count("pk"), informational=Count("pk", filter=_OPEN & Q(informational=True)))
-    dependent_count = DeviationFilterSet(_with(others, dependents="only"), restricted).qs.filter(_OPEN).count()
     state = params.get("state") if not params.get("status") else ""
-    states = [{"key": key, "label": label, "count": counts[key], "selected": state == key,
+    # Info-only and dependent counts follow the chosen Show (open issues when it's a status filter or All).
+    shown = Q(status__in=STATE_STATUSES.get(state, S.OUTSTANDING))
+    counts = base.aggregate(**{key: Count("pk", filter=Q(status__in=statuses))
+                               for key, statuses in STATE_STATUSES.items()},
+                            all=Count("pk"), informational=Count("pk", filter=shown & Q(informational=True)))
+    dependent_count = DeviationFilterSet(_with(others, dependents="only"), restricted).qs.filter(shown).count()
+    lit = ("attention", "acknowledged") if state == "open" else (state,)
+    states = [{"key": key, "label": label, "count": counts[key], "selected": key in lit,
                "url": _query(_with(_without(others), state=key))} for key, label in STATES]
     # Choices for the dropdowns: only values that have deviations in the chosen state.
     in_state = DeviationFilterSet(_without(params, *CONTROL_KEYS, *NARROWING_KEYS), restricted).qs
@@ -198,7 +205,7 @@ def quick_filters(request, view):
                         for key in (*CONTROL_KEYS, *NARROWING_KEYS)),
         # Set dropdowns, shown on the "Filters" button that folds them away on narrow screens.
         "filter_count": sum(1 for key in CONTROL_KEYS if params.get(key) and (key, params[key]) != ("dependents", "hide")),
-        "clear_url": _query(_with(_without(params, *CONTROL_KEYS, *NARROWING_KEYS), state=state or "open")),
+        "clear_url": _query(_with(_without(params, *CONTROL_KEYS, *NARROWING_KEYS), state=state or "attention")),
     }
 
 
@@ -264,6 +271,7 @@ class DeviationView(generic.ObjectView):
             "evidence": evidence,
             "proposal_json": proposal,
             "events_table": events,
+            "latest_note": instance.latest_note_event,
             "can_change": request.user.has_perm("netbox_drift.change_deviation"),
             "can_apply": request.user.has_perm("netbox_drift.apply_deviation") and instance.can_apply,
             "can_suppress": request.user.has_perm("netbox_drift.add_suppression"),
@@ -276,10 +284,10 @@ class DeviationView(generic.ObjectView):
             "explain": instance.check_definition.explain if instance.check_definition_id else
             (instance.compliance_rule.description if instance.compliance_rule_id else ""),
             "same_count": same,
-            "same_url": f"{list_url}?view=issues&{urlencode(issue)}",
+            "same_url": f"{list_url}?view=issues&state=open&{urlencode(issue)}",
             "parent": parent,
             "parent_count": on_parent,
-            "parent_url": f"{list_url}?view=issues&{parent_key}={parent.pk}" if parent else "",
+            "parent_url": f"{list_url}?view=issues&state=open&{parent_key}={parent.pk}" if parent else "",
             "runs": instance.remediation_runs.order_by("-created")[:10],
             "related_first": _related_first(request, instance),
         }

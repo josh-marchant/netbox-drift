@@ -168,6 +168,12 @@
       <table class="table table-hover attr-table">
         <tr><th scope="row">Status</th><td>{% badge object.get_status_display bg_color=object.get_status_color %}{% if object.branch_name %} <small class="text-secondary">branch {{ object.branch_name }}</small>{% endif %}</td></tr>
         <tr><th scope="row">Assigned to</th><td>{{ object.assigned_to|placeholder }}</td></tr>
+        {% if latest_note %}
+          <tr><th scope="row">Latest note</th><td>
+            <div class="text-break overflow-auto" style="max-height: 12rem">{{ latest_note.note|linebreaksbr }}</div>
+            <small class="text-secondary">{{ latest_note.get_event_display }} by {{ latest_note.user }}, {{ latest_note.time|isodatetime }} &middot; <a href="#drift-history">full history</a></small>
+          </td></tr>
+        {% endif %}
         <tr><th scope="row">Device / VM</th><td>{{ parent|linkify|placeholder }}</td></tr>
         <tr><th scope="row">Object</th><td>{% if netbox_object %}{{ netbox_object|linkify }}{% else %}{{ object.name }} <span class="text-secondary">(not in NetBox)</span>{% endif %}</td></tr>
         <tr><th scope="row">Site</th><td>{{ object.site|linkify|placeholder }}</td></tr>
@@ -218,7 +224,7 @@
 </div>
 <div class="row">
   <div class="col col-12">
-    <div class="card">
+    <div class="card" id="drift-history">
       <h2 class="card-header">History</h2>
       <div class="table-responsive">{% render_table events_table 'inc/table.html' %}</div>
     </div>

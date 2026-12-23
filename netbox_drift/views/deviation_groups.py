@@ -51,6 +51,20 @@ def _issue_description(sample):
     return getattr(check, "description", "") or ""
 
 
+ACKNOWLEDGED = Count("pk", filter=Q(status=S.ACKNOWLEDGED))
+MAX_ASSIGNEES = 3
+
+
+def _assignees(queryset, keys):
+    """Who the deviations in each group are assigned to: {group key tuple: {"names": [...], "more": n}}."""
+    found = {}
+    for row in (queryset.order_by().filter(assigned_to__isnull=False)
+                .values(*keys, "assigned_to__username").distinct()):
+        found.setdefault(tuple(row[k] for k in keys), []).append(row["assigned_to__username"])
+    return {key: {"names": sorted(names)[:MAX_ASSIGNEES], "more": max(len(names) - MAX_ASSIGNEES, 0)}
+            for key, names in found.items()}
+
+
 def issue_filters(row):
     """List filters selecting exactly one issue group."""
     filters = {}
@@ -69,11 +83,13 @@ def issue_groups(queryset):
     """One row per (check or compliance rule, field), most severe and largest first."""
     from ..models import Deviation
 
-    rows = list(queryset.order_by().values("check_definition", "compliance_rule", "field").annotate(
+    keys = ("check_definition", "compliance_rule", "field")
+    rows = list(queryset.order_by().values(*keys).annotate(
         count=Count("pk"), devices=Count("device", distinct=True), vms=Count("virtual_machine", distinct=True),
         sites=Count("site", distinct=True), fixable=Count("pk", filter=FIXABLE), rank=Max(SEVERITY_RANK),
-        first_seen=Min("first_seen"), sample=Max("pk"),
+        first_seen=Min("first_seen"), sample=Max("pk"), acknowledged=ACKNOWLEDGED,
     ))
+    assignees = _assignees(queryset, keys)
     samples = Deviation.objects.select_related("check_definition", "compliance_rule").in_bulk(
         [row["sample"] for row in rows])
     groups = []
@@ -90,6 +106,7 @@ def issue_groups(queryset):
             "sample": sample, "count": row["count"], "places": row["devices"] + row["vms"], "sites": row["sites"],
             "fixable": row["fixable"], "first_seen": row["first_seen"], "rank": row["rank"] or 0,
             "severity": _severity(row["rank"] or 0), "filters": issue_filters(row),
+            "acknowledged": row["acknowledged"], "assignees": assignees.get(tuple(row[k] for k in keys)),
         })
     groups.sort(key=lambda g: (-g["rank"], -g["count"], g["name"]))
     return groups
@@ -103,8 +120,9 @@ def device_groups(queryset):
     from ..models import Deviation
 
     rows = list(queryset.order_by().values("device", "virtual_machine").annotate(
-        count=Count("pk"), fixable=Count("pk", filter=FIXABLE), rank=Max(SEVERITY_RANK),
+        count=Count("pk"), fixable=Count("pk", filter=FIXABLE), rank=Max(SEVERITY_RANK), acknowledged=ACKNOWLEDGED,
     ).order_by("-rank", "-count")[:MAX_DEVICE_ROWS])
+    assignees = _assignees(queryset, ("device", "virtual_machine"))
     devices = Device.objects.select_related("site").in_bulk([r["device"] for r in rows if r["device"]])
     vms = VirtualMachine.objects.select_related("site", "cluster").in_bulk(
         [r["virtual_machine"] for r in rows if r["virtual_machine"]])
@@ -137,6 +155,8 @@ def device_groups(queryset):
             "issues": kinds.get((row["device"], row["virtual_machine"]), 0),
             "severity": _severity(row["rank"] or 0), "top": top.get((row["device"], row["virtual_machine"]), []),
             "filters": filters,
+            "acknowledged": row["acknowledged"],
+            "assignees": assignees.get((row["device"], row["virtual_machine"])),
         })
     return groups, len(rows) >= MAX_DEVICE_ROWS
 
