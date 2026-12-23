@@ -1,10 +1,8 @@
 """Collecting one device or VM now (Collect now), without disturbing the source's full runs."""
-from types import SimpleNamespace
 from unittest import mock
 
-from dcim.models import Device, Interface, VirtualChassis
+from dcim.models import Device, VirtualChassis
 from django.contrib.contenttypes.models import ContentType
-from django.urls import reverse
 from utilities.testing import TestCase
 from virtualization.models import Cluster, ClusterType, VirtualMachine
 
@@ -171,8 +169,8 @@ class SourcesForTests(TestCase):
     def test_targeted_sources(self):
         covering = DataSource.objects.create(name="a-switches", type="devices",
                                              targets_filter={"site": [self.fx.site.slug]})
-        filtered = DataSource.objects.create(name="b-filtered", type="devices",
-                                             targets_filter={"name": [self.fx.sw2.name]})
+        DataSource.objects.create(name="b-filtered", type="devices",
+                                  targets_filter={"name": [self.fx.sw2.name]})
         elsewhere = DataSource.objects.create(name="c-elsewhere", type="devices")
         elsewhere.scope_sites.set([self.fx.site_b])
         DataSource.objects.create(name="d-sweep", type="addresses")  # can't collect a device: not listed

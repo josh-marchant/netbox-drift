@@ -14,7 +14,7 @@ from django.db import transaction
 
 from ..choices import DataSourceTypeChoices, DeviationKindChoices, SeverityChoices
 from ..models import make_fingerprint
-from . import comparators, identity, normalise, proposals
+from . import comparators, normalise, proposals
 from . import messages as msg
 from .proposals import model_label, required_input
 from .relations import vm_vlan
@@ -1206,8 +1206,6 @@ class Evaluator:
         from .matching import is_port_candidate
 
         data = obs.data or {}
-        names = data.get("names") or []
-        reported = str((obs.natural_key or {}).get("name") or "")
         self.alias_devices.add(device.pk)  # missing ports: only physical ports count
         if port is None:
             if not data.get("mgmt_only") and self.matcher.port_candidates(device):

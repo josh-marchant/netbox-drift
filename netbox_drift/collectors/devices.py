@@ -263,7 +263,6 @@ class DeviceCollector(DeviceTargetsMixin, Collector):
         try:
             hosts = list(self.addresses.get(device.pk) or self.addresses_for(device)[:MAX_ADDRESSES])
             snmp_hosts = list(hosts)  # SSH drops addresses that refuse it; SNMP may still answer there
-            host = hosts[0]
             errors = []
             if driver and cli_credentials:
                 for credential in cli_credentials:

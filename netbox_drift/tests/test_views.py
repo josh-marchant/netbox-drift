@@ -345,7 +345,7 @@ class ViewTests(TestCase):
         self.assertEqual(quick["values"]["kind"], "mismatch")
         self.assertContains(page, f'<option value="{self.fx.sw1.pk}"')
         self.assertFalse(quick["show_informational"])  # no info-only deviations here: no control for them
-        has_fix = self.get(url + f"?view=rows&has_fix=true")
+        has_fix = self.get(url + "?view=rows&has_fix=true")
         self.assertTrue(all(r.record.proposed_change for r in has_fix.context["table"].page.object_list))
 
     def test_long_messages_are_shown_in_full(self):

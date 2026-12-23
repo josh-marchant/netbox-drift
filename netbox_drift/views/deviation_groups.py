@@ -97,7 +97,6 @@ def issue_groups(queryset):
         sample = samples.get(row["sample"])
         if sample is None:
             continue
-        source = sample.check_definition or sample.compliance_rule
         groups.append({
             "name": sample.issue_name,
             "description": _issue_description(sample),

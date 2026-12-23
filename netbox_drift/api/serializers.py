@@ -2,8 +2,6 @@ from django.contrib.contenttypes.models import ContentType
 from rest_framework import serializers
 
 from core.models import ObjectType
-from dcim.api.serializers import DeviceSerializer
-from virtualization.api.serializers import VirtualMachineSerializer
 from netbox.api.fields import ContentTypeField
 from netbox.api.serializers import NetBoxModelSerializer
 

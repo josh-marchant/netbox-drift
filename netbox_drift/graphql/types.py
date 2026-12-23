@@ -15,6 +15,7 @@ from .. import models
 
 if TYPE_CHECKING:
     from dcim.graphql.types import DeviceRoleType, DeviceType, PlatformType, SiteType
+    from ipam.graphql.types import IPRangeType, PrefixType
     from netbox.graphql.types import ContentTypeType
     from tenancy.graphql.types import ContactRoleType, ContactType, TenantType
     from virtualization.graphql.types import VirtualMachineType

@@ -22,12 +22,17 @@ jobs:
           POSTGRES_DB: netbox
           POSTGRES_USER: netbox
           POSTGRES_PASSWORD: netbox
+        # Published on the runner's localhost: the test container uses the host network.
+        ports:
+          - 5432:5432
         options: >-
           --health-cmd "pg_isready -U netbox" --health-interval 5s --health-retries 20
       redis:
         image: redis:7-alpine
+        ports:
+          - 6379:6379
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build test image
         run: |
           docker build -f development/Dockerfile --build-arg NETBOX_VERSION=${{ matrix.netbox }} \
@@ -38,6 +43,7 @@ jobs:
           docker run --rm --network host \
             -e DB_HOST=127.0.0.1 -e DB_NAME=netbox -e DB_USER=netbox -e DB_PASSWORD=netbox \
             -e REDIS_HOST=127.0.0.1 -e REDIS_CACHE_HOST=127.0.0.1 -e SECRET_KEY=ci-only-secret-key-0123456789abcdefghijklmnopqrstuvwxyz \
+            -e API_TOKEN_PEPPER_1="$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" \
             -e ENABLE_BRANCHING=${{ matrix.branching }} -e DRIFT_KEK="1=$(python3 -c 'import base64,os;print(base64.b64encode(os.urandom(32)).decode())')" \
             -v "$PWD/ci_plugins.py:/etc/netbox/config/plugins.py:ro" \
             --entrypoint /opt/netbox/venv/bin/python drift-ci /opt/netbox/netbox/manage.py test netbox_drift --noinput
@@ -45,8 +51,8 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: pip install ruff==0.6.9 && ruff check netbox_drift --select E,F,W --ignore E501,F403,F405

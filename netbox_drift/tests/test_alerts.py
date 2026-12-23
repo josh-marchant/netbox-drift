@@ -281,7 +281,7 @@ class AlertTests(TestCase):
         rule.last_digest_at = timezone.now() - datetime.timedelta(hours=6)
         rule.save()
         week_ago = timezone.now() - datetime.timedelta(days=7)
-        fresh = deviation(self.fx, "fresh", severity="low")
+        deviation(self.fx, "fresh", severity="low")
         back = deviation(self.fx, "came-back", severity="medium", created=week_ago, device=self.fx.sw1)
         back.log_event(E.REOPENED)
         worse = deviation(self.fx, "got-worse", severity="high", created=week_ago)

@@ -230,10 +230,10 @@ Po 1                            up       20G      full     T    1    10,20
 OS10_LLDP = """
 Loc PortID          Rem Host Name        Rem Port Id                    Rem Chassis Id
 --------------------------------------------------------------------------------------
-ethernet1/1/1       Not Advertised       00:60:16:a1:ed:50             00:60:16:a1:ed:50       
-ethernet1/1/1       Dell EMC PowerStore  00:60:16:a1:ed:40             CRK00231007307-A        
-ethernet1/1/49      edge-sw-01           Gi1/0/48                      f8:b1:56:89:b1:7c       
-mgmt1/1/1           DC1-CORE-02          ethernet1/1/46                e8:65:5f:00:50:00       
+ethernet1/1/1       Not Advertised       00:60:16:a1:ed:50             00:60:16:a1:ed:50
+ethernet1/1/1       Dell EMC PowerStore  00:60:16:a1:ed:40             CRK00231007307-A
+ethernet1/1/49      edge-sw-01           Gi1/0/48                      f8:b1:56:89:b1:7c
+mgmt1/1/1           DC1-CORE-02          ethernet1/1/46                e8:65:5f:00:50:00
 """
 
 OS10_ARP = """

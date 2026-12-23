@@ -2,6 +2,7 @@
 import unittest
 
 from django.apps import apps
+from django.db import connections
 from django.test import TransactionTestCase
 
 from core.models import ObjectType
@@ -37,11 +38,22 @@ class BranchingTests(TransactionTestCase):
         self.iface = Interface.objects.get(pk=self.deviation.netbox_object_id)
 
     def tearDown(self):
+        aliases = set()
         for branch in self.Branch.objects.all():
+            aliases.add(branch.connection_name)
             try:
                 branch.deprovision()
             except Exception:
                 pass
+        # Branch connections are only closed on request signals, which these tests don't send; left open, they stop
+        # the test database being dropped at the end of the run.
+        try:
+            from netbox_branching.utilities import _get_tracked_branch_aliases
+            aliases |= set(_get_tracked_branch_aliases())
+        except ImportError:
+            pass
+        for alias in aliases:
+            connections[alias].close()
         super().tearDown()
 
     def test_plugin_models_are_exempt(self):

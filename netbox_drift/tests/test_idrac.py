@@ -5,13 +5,12 @@ credential handling, hardware-port matching and checks, the ESXi-name option, so
 The fixtures in fixtures/idrac/ were captured from an iDRAC 9 on firmware 7.30 and scrubbed: the service tag is TESTTAG,
 other serials SNnnnnnn, MACs 02:00:00:00:xx:xx and the iDRAC's address 192.0.2.10.
 """
-import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from dcim.models import Cable, Device, DeviceRole, Interface, MACAddress
+from dcim.models import Cable, Device, DeviceRole, Interface
 from django.test import SimpleTestCase
 from django.urls import reverse
 from ipam.models import IPAddress
