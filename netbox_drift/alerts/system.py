@@ -15,6 +15,7 @@ from ..choices import (
     DataSourceTypeChoices, NotificationModeChoices as M, NotificationStatusChoices, ScheduleTypeChoices,
     SnapshotPurposeChoices, SnapshotStatusChoices, SystemAlertCategoryChoices as C,
 )
+from ..engine.schedule import overdue_after, schedule_period
 from . import delivery, recipients
 from .rendering import absolute, age_text, render
 
@@ -22,8 +23,6 @@ logger = logging.getLogger("netbox_drift.alerts")
 
 # Snapshots that stand for a collection run (not one still being pushed, or abandoned).
 RUN_STATES = (SnapshotStatusChoices.QUEUED, SnapshotStatusChoices.PROCESSING, SnapshotStatusChoices.COMPLETED)
-# A scheduled source is overdue once it has missed two runs, plus this margin.
-OVERDUE_MARGIN = datetime.timedelta(minutes=30)
 
 
 def _settings():
@@ -92,21 +91,6 @@ def _open(category, now, detail="", credential=None, data_source=None, target=""
 
 # Data sources -----------------------------------------------------------------------------------------------------
 
-def _schedule_period(source, now):
-    if source.schedule_type == ScheduleTypeChoices.INTERVAL and source.schedule_interval:
-        return datetime.timedelta(minutes=source.schedule_interval)
-    if source.schedule_type == ScheduleTypeChoices.CRON and source.schedule_cron:
-        from croniter import croniter
-
-        try:
-            it = croniter(source.schedule_cron, now)
-            first = it.get_next(datetime.datetime)
-            return it.get_next(datetime.datetime) - first
-        except (ValueError, KeyError):
-            return None
-    return None
-
-
 def _target_detail(snapshot, target):
     for warning in snapshot.warnings or []:
         message = warning.get("message", "") if isinstance(warning, dict) else str(warning)
@@ -140,8 +124,8 @@ def source_problems(source, config, now):
     # Scheduled sources that stopped running; external sources that went quiet.
     started = source.last_run or source.created
     if builtin and source.schedule_type != ScheduleTypeChoices.MANUAL:
-        period = _schedule_period(source, now)
-        if period and started and now - started > 2 * period + OVERDUE_MARGIN:
+        period = schedule_period(source, now)
+        if period and started and now - started > overdue_after(period):
             found.append((C.SOURCE_OVERDUE, "", f"Hasn't run for {age_text(now - started)}; it is scheduled every "
                                                 f"{age_text(period)}. Check that the Drift collect worker is "
                                                 f"running."))

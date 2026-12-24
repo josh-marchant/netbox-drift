@@ -1,0 +1,31 @@
+{# The Discovered page's Show buttons and filters. Context: views/discovered.py DiscoveredView.get_extra_context. #}
+<div class="card mb-3 d-print-none">
+  <div class="card-body py-2">
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+      <div class="btn-group btn-group-sm" role="group" aria-label="Show">
+        {% for s in states %}
+          <a href="{{ s.url }}" class="btn {% if s.selected %}btn-primary{% else %}btn-outline-secondary{% endif %}"{% if s.selected %} aria-current="true"{% endif %}>
+            {{ s.label }} <span class="badge {% if s.selected %}text-bg-light{% else %}text-bg-secondary{% endif %} ms-1">{{ s.count }}</span>
+          </a>
+        {% endfor %}
+      </div>
+      <form method="get" class="d-flex flex-wrap gap-2 align-items-center">
+        <input type="hidden" name="discovered" value="{{ tab.key }}">
+        <input type="hidden" name="state" value="{{ state }}">
+        {% if search %}<input type="hidden" name="q" value="{{ search }}">{% endif %}
+        <select name="site_id" class="form-select form-select-sm w-auto" onchange="this.form.submit()" aria-label="Site">
+          <option value="">All sites</option>
+          {% for site in sites %}<option value="{{ site.pk }}"{% if site_id == site.pk|stringformat:"s" %} selected{% endif %}>{{ site }}</option>{% endfor %}
+        </select>
+        <select name="data_source_id" class="form-select form-select-sm w-auto" onchange="this.form.submit()" aria-label="Source">
+          <option value="">All sources</option>
+          {% for source in sources %}<option value="{{ source.pk }}"{% if data_source_id == source.pk|stringformat:"s" %} selected{% endif %}>{{ source }}</option>{% endfor %}
+        </select>
+        <noscript><button type="submit" class="btn btn-sm btn-outline-primary">Apply</button></noscript>
+        {% if search %}<span class="badge text-bg-blue">Search: {{ search }}</span>{% endif %}
+        {% if filtered %}<a href="{{ clear_url }}" class="btn btn-sm btn-link">Clear filters</a>{% endif %}
+      </form>
+    </div>
+    <div class="small text-secondary mt-2">{{ tab.help }}</div>
+  </div>
+</div>

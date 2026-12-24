@@ -127,6 +127,18 @@ class ScanTests(TestCase):
         created = IPAddress.objects.get(address="10.90.0.5/29")
         self.assertEqual((created.dns_name, created.description), ("", ""))
 
+    def test_discovered_page_offers_the_address_or_the_device(self):
+        user = get_user_model().objects.create_superuser("scan-admin", "a@example.invalid", "x")
+        self.client.force_login(user)
+        _, envelope = self.scan(pings={"10.90.0.1"}, ports={"10.90.0.5": [443]})
+        ingest_and_process(self.source, envelope)
+        deviation = active("scan-undocumented").get()
+        page = self.client.get(reverse("plugins:netbox_drift:discovered"))
+        self.assertEqual(page.context["tab"].key, "hosts")
+        self.assertContains(page, "Add selected IP addresses")
+        self.assertContains(page, reverse("plugins:netbox_drift:deviation_quick_apply", args=[deviation.pk]))
+        self.assertContains(page, "?address=10.90.0.5&amp;name=app07")
+
     def test_fix_assigns_to_an_interface(self):
         from dcim.models import Device, DeviceRole, DeviceType, Interface, Manufacturer, Site
         from virtualization.models import VirtualMachine, VMInterface

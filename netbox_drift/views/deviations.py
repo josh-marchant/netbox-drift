@@ -21,7 +21,8 @@ from .. import branching
 from .. import events as drift_events
 from ..choices import DeviationEventChoices as E
 from ..choices import DeviationStatusChoices as S
-from ..choices import DeviationKindChoices, RemediationStatusChoices, RemediationTargetChoices
+from ..choices import RemediationStatusChoices, RemediationTargetChoices
+from ..engine.discovered import open_fixes
 from ..filtersets import DeviationFilterSet
 from ..forms import (
     AcknowledgeForm, ApplyForm, BulkActionForm, CommentForm, DeviationFilterForm, DismissForm, SuppressForm,
@@ -836,11 +837,9 @@ def with_related_fixes(pks, queryset):
     """
     chosen = set(pks)
     frontier = set(chosen)
-    open_fixes = (queryset.filter(status__in=(S.OPEN, S.ACKNOWLEDGED, S.STALE), proposed_change__isnull=False,
-                                  informational=False)
-                  .exclude(kind=DeviationKindChoices.CONFIG))
+    fixes = open_fixes(queryset)
     while frontier:
-        found = set(open_fixes.filter(Q(depends_on__in=frontier) | Q(dependents__in=frontier))
+        found = set(fixes.filter(Q(depends_on__in=frontier) | Q(dependents__in=frontier))
                     .exclude(pk__in=chosen).values_list("pk", flat=True))
         chosen |= found
         frontier = found

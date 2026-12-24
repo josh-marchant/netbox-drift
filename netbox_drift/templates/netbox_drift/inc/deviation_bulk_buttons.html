@@ -1,8 +1,8 @@
-{# Bulk buttons for the Deviations table (DeviationBulkActions). Also shown in NetBox's "select all matching" bar, which adds _all. #}
+{# Bulk buttons for the Deviations table (DeviationBulkActions). Also shown in NetBox's "select all matching" bar, which adds _all. The Discovered page passes review_label and review_icon, or hide_review. #}
 {% with query=request.GET.urlencode back=request.get_full_path|urlencode %}
-  {% if perms.netbox_drift.apply_deviation %}
+  {% if perms.netbox_drift.apply_deviation and not hide_review %}
     <button type="submit" name="_review" formaction="{% url 'plugins:netbox_drift:deviation_review' %}?{% if query %}{{ query }}&{% endif %}return_url={{ back }}" class="btn btn-green btn-sm">
-      <i class="mdi mdi-wrench"></i> Review fixes
+      <i class="mdi {{ review_icon|default:"mdi-wrench" }}"></i> {{ review_label|default:"Review fixes" }}
     </button>
   {% endif %}
   {% if perms.netbox_drift.change_deviation %}

@@ -1,17 +1,30 @@
 """
-Discovered: what Drift's sources found that isn't in NetBox, with Add to NetBox (the create fix and every fix that
-builds on it, reviewed and applied together), and Add by address for a device no source lists.
+Discovered: what Drift's sources found that isn't in NetBox, one tab per kind, with Add to NetBox (the create fix and
+every fix that builds on it, reviewed and applied together), and Add by address for a device no source lists.
 """
 import logging
 from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
+from django.db.models import Count, Q
+from django.http import QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.html import format_html
 from django.views import View
 
+from netbox.object_actions import BulkExport
+from netbox.views import generic
 from utilities.views import ConditionalLoginRequiredMixin
+
+from ..choices import DeviationStatusChoices as S
+from ..engine.discovered import TABS, breakdown_text, discovered_queryset, fix_breakdown
+from ..filtersets import DeviationFilterSet
+from ..models import DataSource, Deviation
+from ..models.deviations import latest_note_annotations
+from ..tables import DiscoveredTable
+from .deviations import DeviationBulkActions
 
 logger = logging.getLogger("netbox_drift")
 PROBE_TIMEOUT = 5 * 60  # seconds: one login, facts and interfaces
@@ -42,29 +55,121 @@ def by_address_url(address, name=""):
     return f"{reverse('plugins:netbox_drift:by_address')}?{urlencode(query)}"
 
 
-class DiscoveredView(ConditionalLoginRequiredMixin, View):
+class DiscoveredBulkActions(DeviationBulkActions):
+    """The Deviations bulk buttons, with the review button named after what the tab adds (none on Mismatched)."""
+    template_name = "netbox_drift/inc/discovered_bulk_buttons.html"
+
+
+class DiscoveredView(generic.ObjectListView):
+    """
+    One tab per kind of thing found. A list of deviations like the Deviations page: the tab and Show are ordinary
+    filters, so the bulk buttons and "select all matching" act on exactly what the tab lists.
+    """
+    queryset = Deviation.objects.select_related("check_definition", "site", "assigned_to") \
+        .prefetch_related("data_sources")
+    table = DiscoveredTable
+    filterset = DeviationFilterSet
     template_name = "netbox_drift/discovered.html"
+    actions = (BulkExport, DiscoveredBulkActions)
+
+    STATES = (("attention", "Needs attention", S.UNHANDLED), ("acknowledged", "Acknowledged", (S.ACKNOWLEDGED,)))
+    # Filters kept when changing tab.
+    SHARED_KEYS = ("site_id", "data_source_id")
 
     def get(self, request):
-        from ..engine.by_address import missing_permissions
-        from ..engine.discovered import discovered
-        from ..models import Deviation
-        from .deviations import with_related_fixes
+        query = request.GET.copy()
+        if query.get("state") not in [key for key, *_ in self.STATES]:
+            query["state"] = "attention"
+        restricted = Deviation.objects.restrict(request.user, "view")
+        shared = QueryDict(mutable=True)
+        for key in self.SHARED_KEYS:
+            if query.getlist(key):
+                shared.setlist(key, query.getlist(key))
+        base = DeviationFilterSet(shared, restricted).qs
+        self.counts = {key: self._counts(discovered_queryset(base, key)) for key in TABS}
+        if query.get("discovered") not in TABS:
+            query["discovered"] = next((key for key in TABS if self.counts[key]["attention"]), "devices")
+        request.GET = query
+        self.tab, self.state = TABS[query["discovered"]], query["state"]
+        self.queryset = self.queryset.annotate(**latest_note_annotations())
+        return super().get(request)
 
-        if not request.user.has_perm("netbox_drift.view_deviation"):
-            raise PermissionDenied
-        sections = discovered(request.user)
-        for row in sections["hosts"]["rows"]:
-            address, name = host_prefill(row["deviation"])
-            row["by_address_url"] = by_address_url(address, name) if address else ""
-        applicable = Deviation.objects.restrict(request.user, "apply")
-        for key in ("devices", "vms"):
-            for row in sections[key]["rows"]:
-                # What one apply builds: the device or VM and everything collected under it.
-                row["more_fixes"] = len(with_related_fixes([row["deviation"].pk], applicable)) - 1
-        return render(request, self.template_name, {
-            "discovered": sections, "can_apply": request.user.has_perm("netbox_drift.apply_deviation"),
-            "can_by_address": not missing_permissions(request.user)})
+    def _counts(self, queryset):
+        return queryset.order_by().aggregate(**{key: Count("pk", filter=Q(status__in=statuses))
+                                                for key, _, statuses in self.STATES})
+
+    def get_table(self, data, request, bulk_actions=True):
+        from ..engine.by_address import missing_permissions
+
+        table = super().get_table(data, request, bulk_actions)
+        table.empty_text = self._empty_text(request)
+        if "export" in request.GET:  # no buttons
+            return table
+        rows = [row.record for row in table.page.object_list]
+        can_apply = request.user.has_perm("netbox_drift.apply_deviation")
+        can_by_address = self.tab.key == "hosts" and not missing_permissions(request.user)
+        carries, address_urls = {}, {}
+        if self.tab.key in ("devices", "vms") and can_apply:
+            applicable = Deviation.objects.restrict(request.user, "apply")
+            carries = {pk: breakdown_text(counts)
+                       for pk, counts in fix_breakdown([d.pk for d in rows], applicable).items()}
+        if can_by_address:
+            for deviation in rows:
+                address, name = host_prefill(deviation)
+                if address:
+                    address_urls[deviation.pk] = by_address_url(address, name)
+        table.page_info = {"tab": self.tab.key, "can_apply": can_apply, "carries": carries,
+                           "address_urls": address_urls, "back": request.get_full_path()}
+        return table
+
+    def _filtered(self, request):
+        return any(request.GET.get(key) for key in (*self.SHARED_KEYS, "q"))
+
+    def _empty_text(self, request):
+        if self._filtered(request):
+            return "Nothing on this tab matches these filters."
+        if self.state == "acknowledged":
+            return "Nothing acknowledged here."
+        types = self.tab.source_types
+        if request.user.has_perm("netbox_drift.add_datasource") and \
+                not DataSource.objects.filter(type__in=types).exists():
+            return format_html('{} <a href="{}">Add a data source</a>', self.tab.empty,
+                               f"{reverse('plugins:netbox_drift:datasource_add')}?type={types[0]}")
+        return self.tab.empty
+
+    def get_extra_context(self, request):
+        from dcim.models import Site
+
+        from ..engine.by_address import missing_permissions
+
+        params = request.GET
+
+        def url(**values):
+            query = QueryDict(mutable=True)
+            for key in ("discovered", "state", *self.SHARED_KEYS):
+                if params.getlist(key):
+                    query.setlist(key, params.getlist(key))
+            for key, value in values.items():
+                query[key] = value
+            return f"?{query.urlencode()}"
+
+        shown = discovered_queryset(Deviation.objects.restrict(request.user, "view"), self.tab.key).filter(
+            status__in=dict((key, statuses) for key, _, statuses in self.STATES)[self.state])
+        return {
+            "tab": self.tab, "state": self.state,
+            "tabs": [{"tab": tab, "count": self.counts[key]["attention"], "selected": tab is self.tab,
+                      "url": url(discovered=key, state="attention")} for key, tab in TABS.items()
+                     if tab.always or tab is self.tab or any(self.counts[key].values())],
+            "states": [{"label": label, "count": self.counts[self.tab.key][key], "selected": key == self.state,
+                        "url": url(state=key)} for key, label, _ in self.STATES],
+            "sites": Site.objects.restrict(request.user, "view").filter(pk__in=shown.values("site_id")),
+            "sources": DataSource.objects.restrict(request.user, "view").filter(
+                pk__in=shown.values("data_sources")),
+            "site_id": params.get("site_id", ""), "data_source_id": params.get("data_source_id", ""),
+            "search": params.get("q", ""), "filtered": self._filtered(request),
+            "clear_url": f"?{urlencode({'discovered': self.tab.key, 'state': self.state})}",
+            "can_by_address": not missing_permissions(request.user),
+        }
 
 
 def _require_by_address(request):

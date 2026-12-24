@@ -1,0 +1,12 @@
+{# Bulk buttons for the Discovered page (DiscoveredBulkActions): the review button is named after what the tab adds. #}
+{% with tab=request.GET.discovered %}
+  {% if tab == "mismatched" %}
+    {% include 'netbox_drift/inc/deviation_bulk_buttons.html' with hide_review=True %}
+  {% elif tab == "hosts" %}
+    {% include 'netbox_drift/inc/deviation_bulk_buttons.html' with review_label="Add selected IP addresses" review_icon="mdi-plus" %}
+  {% elif tab == "clusters" %}
+    {% include 'netbox_drift/inc/deviation_bulk_buttons.html' with review_label="Create selected" review_icon="mdi-plus" %}
+  {% else %}
+    {% include 'netbox_drift/inc/deviation_bulk_buttons.html' with review_label="Add selected to NetBox" review_icon="mdi-import" %}
+  {% endif %}
+{% endwith %}

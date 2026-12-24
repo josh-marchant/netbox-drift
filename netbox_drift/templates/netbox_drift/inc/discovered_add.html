@@ -1,0 +1,20 @@
+{# The main button of a Discovered row (DiscoveredTable.render_add). #}
+{% if tab == "mismatched" %}
+  <a class="btn btn-sm btn-outline-secondary" href="{{ record.get_absolute_url }}">View</a>
+{% elif tab == "hosts" %}
+  <div class="d-inline-flex flex-wrap gap-1 justify-content-end">
+    {% if can_apply and record.can_apply %}
+      <a href="#" class="btn btn-sm btn-purple text-nowrap" hx-get="{% url 'plugins:netbox_drift:deviation_quick_apply' pk=record.pk %}"
+         hx-target="#htmx-modal-content" hx-swap="innerHTML" data-bs-toggle="modal" data-bs-target="#htmx-modal"
+         title="Record this address in NetBox"><i class="mdi mdi-plus"></i> Add IP address</a>
+    {% endif %}
+    {% if by_address_url %}
+      <a class="btn btn-sm btn-outline-secondary text-nowrap" href="{{ by_address_url }}"
+         title="Log in to it and create the device: for a switch, firewall or Dell server"><i class="mdi mdi-lan-connect"></i> Add by address</a>
+    {% endif %}
+  </div>
+{% elif can_apply and record.can_apply %}
+  <a class="btn btn-sm btn-purple text-nowrap" href="{% url 'plugins:netbox_drift:deviation_review' %}?pk={{ record.pk }}&amp;return_url={{ back|urlencode:"" }}">
+    {% if tab == "clusters" %}<i class="mdi mdi-plus"></i> Create{% else %}<i class="mdi mdi-import"></i> Add to NetBox{% endif %}</a>
+  {% if carries %}<div class="small text-secondary mt-1" title="Created or changed in the same review">with {{ carries }}</div>{% endif %}
+{% endif %}

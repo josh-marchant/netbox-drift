@@ -1,7 +1,8 @@
 import django_tables2 as tables
 from django.urls import reverse
+from django.template.loader import render_to_string
 from django.utils import timezone
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join
 from django.utils.safestring import mark_safe
 from django.utils.text import Truncator
 from django.utils.timesince import timesince, timeuntil
@@ -379,6 +380,79 @@ class DeviationTable(NetBoxTable):
 
     def value_note(self, record, value):
         return self._latest_note(record)[0]
+
+
+class DiscoveredTable(DeviationTable):
+    """
+    One tab of the Discovered page. The view sets `page_info` (what its buttons need: the tab, the user's permissions,
+    the address links and the fixes each row's review carries) for the rows of the current page.
+    """
+    name = tables.Column(verbose_name="Name", order_by=("name",))
+    seen_as = tables.Column(empty_values=(), orderable=False, verbose_name="Seen as")
+    data_sources = columns.ManyToManyColumn(linkify_item=True, verbose_name="Source")
+    last_seen = tables.Column(verbose_name="Last seen")
+    add = tables.Column(empty_values=(), orderable=False, verbose_name="",
+                        attrs={"td": {"class": "text-end noprint"}})
+
+    page_info = None
+
+    class Meta(NetBoxTable.Meta):
+        model = Deviation
+        fields = ("pk", "id", "name", "seen_as", "data_sources", "site", "first_seen", "last_seen", "status",
+                  "severity", "assigned_to", "note", "tags", "add", "row_actions")
+        default_columns = ("name", "seen_as", "data_sources", "last_seen", "assigned_to", "note", "add",
+                           "row_actions")
+
+    def render_name(self, record, value):
+        html = format_html('<a href="{}">{}</a>', record.get_absolute_url(), value)
+        if record.site_id:
+            html += format_html('<div class="small text-secondary">{}</div>', record.site)
+        return html
+
+    def value_name(self, record, value):
+        return value
+
+    @staticmethod
+    def _seen_lines(record):
+        lines = (record.message_parts or {}).get("lines") or []
+        return [(line["label"], line["value"]) for line in lines if line.get("label") and line.get("value")]
+
+    def render_seen_as(self, record):
+        lines = self._seen_lines(record)
+        if not lines:
+            return record.problem
+        return format_html_join("", '<div class="small"><span class="text-secondary">{}:</span> {}</div>', lines)
+
+    def value_seen_as(self, record):
+        return "; ".join(f"{label}: {value}" for label, value in self._seen_lines(record)) or record.problem
+
+    def render_last_seen(self, record, value):
+        from .engine.discovered import not_reported
+
+        now = timezone.now()
+        ago = "Just now" if (now - value).total_seconds() < 60 else f"{timesince(value, now, depth=1)} ago"
+        html = format_html('<span class="text-nowrap" title="{}">{}</span>',
+                           timezone.localtime(value).strftime("%Y-%m-%d %H:%M"), ago)
+        late = not_reported(value, list(record.data_sources.all()), now)
+        if late:
+            html += format_html('<div><span class="badge text-bg-yellow" title="{}">{}</span></div>',
+                                "No data source has reported it recently: it may be gone. Check before adding it.",
+                                late)
+        return html
+
+    def value_last_seen(self, record, value):
+        return value
+
+    def render_add(self, record):
+        if self.page_info is None:
+            return ""
+        info = self.page_info
+        return render_to_string("netbox_drift/inc/discovered_add.html", {
+            **info, "record": record, "carries": info["carries"].get(record.pk, ""),
+            "by_address_url": info["address_urls"].get(record.pk, "")})
+
+    def value_add(self, record):
+        return ""
 
 
 class DeviationEventTable(NetBoxTable):

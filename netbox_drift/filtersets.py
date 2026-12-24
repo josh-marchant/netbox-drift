@@ -17,6 +17,7 @@ from .choices import (
     RelationFieldChoices, RelationMatchChoices, SecretBackendChoices, SeverityChoices, SnapshotStatusChoices,
     SSHSessionPurposeChoices, SSHSessionStatusChoices, SystemAlertCategoryChoices,
 )
+from .engine.discovered import TABS as DISCOVERED_TABS, discovered_queryset
 from .models import (
     AlertRecipient, AlertRule, CheckDefinition, ComplianceRule, Credential, CredentialAssignment, DataSource,
     Deviation, DeviationEvent, DnsDomainRule, NotificationLog, ObjectIdentity, Observation,
@@ -246,6 +247,10 @@ class DeviationFilterSet(NetBoxModelFilterSet):
     dependents = django_filters.ChoiceFilter(
         choices=(("hide", "Hide dependent fixes"), ("include", "Include dependent fixes"),
                  ("only", "Only dependent fixes")), method="filter_dependents", label="Dependent fixes")
+    # A tab of the Discovered page: its bulk buttons' "select all matching" is resolved through this filterset.
+    discovered = django_filters.ChoiceFilter(
+        choices=[(tab.key, tab.label) for tab in DISCOVERED_TABS.values()], method="filter_discovered",
+        label="Discovered, not in NetBox")
 
     class Meta:
         model = Deviation
@@ -300,6 +305,9 @@ class DeviationFilterSet(NetBoxModelFilterSet):
         if value == "only":
             return queryset.filter(depends_on__isnull=False)
         return queryset
+
+    def filter_discovered(self, queryset, name, value):
+        return discovered_queryset(queryset, value)
 
     def filter_region(self, queryset, name, value):
         if not value:
