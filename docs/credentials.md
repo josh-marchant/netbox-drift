@@ -84,6 +84,26 @@ The **Assignments** tab on the Credentials list shows every assignment and what 
 A vault secret is either a single value (the type's main field) or a JSON object of secret fields, e.g.
 `{"password": "...", "enable_secret": "..."}`.
 
+### Which Azure Key Vault option?
+
+Use the **reference** unless you have a reason not to. The difference is what Azure holds: the secret itself, or the
+key that unlocks it.
+
+| | Reference (recommended) | Key-wrap |
+| --- | --- | --- |
+| Azure holds | The secret | An encryption key, which never leaves the vault |
+| NetBox's database holds | Only the vault and secret names | The secret, encrypted |
+| Change a password | In the vault, or in NetBox | In NetBox |
+| Other tools can share the secret | Yes | No |
+| Set up in the vault | One secret and role assignment per credential | One key and role assignment for all credentials |
+| Azure's log shows | Which secret was read | Only that the key was used |
+
+Both need Azure to be reachable each time a credential is used: key-wrap has to ask the vault to unlock the secret, so
+it is no protection against an Azure outage. Only *Local encrypted* works without Azure.
+
+Choose key-wrap when you have many credentials and don't want a vault secret for each, but still want Azure to control
+whether they can be decrypted.
+
 **Authenticating to Azure:** the worker uses `DefaultAzureCredential`: a managed identity in Azure, or a service
 principal from `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_CERTIFICATE_PATH` (or `AZURE_CLIENT_SECRET`).
 Developer sign-ins on the server (`az login`, PowerShell) are never used. Give the same identity to the NetBox web
