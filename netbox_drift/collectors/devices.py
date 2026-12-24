@@ -2,6 +2,7 @@
 Network device collector: Cisco IOS / IOS-XE through NAPALM, Dell OS6 / OS10 through Netmiko with plugin parsers,
 and SNMP as the fallback when CLI collection fails. Targets are NetBox devices selected by the source's filter.
 """
+import base64
 import re
 import socket
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -43,6 +44,12 @@ def driver_for(device):
 MAX_ADDRESSES = 3
 
 
+# The start of a version 2 PKCS#8 Ed25519 key, up to its 32-byte private part (the public key follows that), and of
+# version 1, which has only the private part.
+ED25519_V2 = bytes.fromhex("3051020101300506032b657004220420")
+ED25519_V1 = bytes.fromhex("302e020100300506032b657004220420")
+
+
 def openssh_key(text, passphrase=None):
     """A PKCS#8 private key ("BEGIN PRIVATE KEY", as 1Password returns) in the OpenSSH format Paramiko needs."""
     if "BEGIN PRIVATE KEY" not in text and "BEGIN ENCRYPTED PRIVATE KEY" not in text:
@@ -51,7 +58,11 @@ def openssh_key(text, passphrase=None):
 
     password = passphrase.encode() if passphrase and "BEGIN ENCRYPTED" in text else None
     try:
-        key = serialization.load_pem_private_key(text.strip().encode(), password)
+        der = b"" if password else base64.b64decode("".join(text.split("-----")[2].split()))
+        if der.startswith(ED25519_V2):  # what 1Password returns, but the cryptography library only reads version 1
+            key = serialization.load_der_private_key(ED25519_V1 + der[len(ED25519_V2):][:32], None)
+        else:
+            key = serialization.load_pem_private_key(text.strip().encode(), password)
         return key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
                                  serialization.NoEncryption()).decode()
     except Exception:

@@ -545,6 +545,21 @@ class PrivateKeyFormatTests(TestCase):
                 self.assertIsNotNone(params["pkey"])
                 self.assertEqual(params["username"], "op-user")
 
+    def test_ed25519_version_2_keys_load(self):
+        """1Password's Ed25519 keys include the public key (PKCS#8 version 2) and have Windows line ends."""
+        import base64
+
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+
+        from ..collectors.devices import key_login
+
+        key = ed25519.Ed25519PrivateKey.generate()
+        public = key.public_key().public_bytes_raw()
+        der = bytes.fromhex("3051020101300506032b657004220420") + key.private_bytes_raw() + b"\x81\x21\x00" + public
+        body = base64.b64encode(der).decode()
+        pem = "\r\n".join(["-----BEGIN PRIVATE KEY-----", body[:64], body[64:], "-----END PRIVATE KEY-----", ""])
+        self.assertTrue(key_login({"private_key": pem})["pkey"].asbytes().endswith(public))
+
 
 class ExportTemplateGuardTests(TestCase):
     def test_credentials_cannot_have_export_templates(self):
