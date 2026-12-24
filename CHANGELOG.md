@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Removed:** the HashiCorp Vault and AWS Secrets Manager credential backends, their settings (`hashicorp_*`,
+  `aws_region`) and the `aws` extra. Move any credential that uses them to another backend before upgrading.
+
 ## 1.0.0 (2026-11-23)
 
 First release, covering delivery phases 1 to 3 of the design plan (v1.0) and most of phases 4 and 5.

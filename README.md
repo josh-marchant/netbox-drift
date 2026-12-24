@@ -26,7 +26,7 @@ NetBox without a person approving it: every fix is previewed first and recorded 
 | [Suppressions](docs/suppressions.md) | Hide known, accepted differences for a time or for good, with a reason. |
 | [Adding devices](docs/adding-devices.md) | Bring a new switch, server or VM into NetBox in one collection and one apply, from what Drift discovered or from just its address. |
 | [Alerting](docs/alerting.md) | Immediate and digest emails to users, groups or NetBox contacts, plus system alerts about Drift itself. |
-| [Credentials](docs/credentials.md) | Write-only, encrypted device credentials, or references to Azure Key Vault, HashiCorp Vault and AWS Secrets Manager. |
+| [Credentials](docs/credentials.md) | Write-only, encrypted device credentials, or references to Azure Key Vault. |
 | [NetBox Branching](docs/branching.md) | Apply fixes into a branch for review before they reach main. |
 | [Operations](docs/operations.md) | Dashboard widgets, background jobs, health, retention, management commands and troubleshooting. |
 

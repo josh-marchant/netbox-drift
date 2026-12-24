@@ -50,7 +50,6 @@ pip install "/path/to/netbox-drift[napalm,snmp,vcenter,meraki,dns,scan]"   # sou
 | `dns` | dnspython | [IP addresses](ip-addresses.md) sources: DNS records |
 | `scan` | icmplib, dnspython | [IP addresses](ip-addresses.md) sources: network sweep |
 | `azure` | azure-identity, Key Vault secrets and keys | [Azure Key Vault](credentials.md#backends) credentials or key-wrap |
-| `aws` | boto3 | AWS Secrets Manager credentials |
 | `all` | all of the above | |
 
 A source that only receives data through the [ingestion API](ingestion-api.md) needs no extras.

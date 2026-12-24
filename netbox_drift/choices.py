@@ -104,18 +104,14 @@ class SecretBackendChoices(ChoiceSet):
     LOCAL = "local"
     AZURE_REFERENCE = "azure_reference"
     AZURE_KEYWRAP = "azure_keywrap"
-    HASHICORP = "hashicorp"
-    AWS = "aws"
 
     CHOICES = [
         (LOCAL, "Local encrypted (NetBox database)", "blue"),
         (AZURE_REFERENCE, "Azure Key Vault reference", "purple"),
         (AZURE_KEYWRAP, "Azure Key Vault key-wrap", "indigo"),
-        (HASHICORP, "HashiCorp Vault reference", "yellow"),
-        (AWS, "AWS Secrets Manager reference", "orange"),
     ]
 
-    REFERENCE = (AZURE_REFERENCE, HASHICORP, AWS)
+    REFERENCE = (AZURE_REFERENCE,)
     STORED = (LOCAL, AZURE_KEYWRAP)
 
 

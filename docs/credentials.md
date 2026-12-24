@@ -78,8 +78,6 @@ The **Assignments** tab on the Credentials list shows every assignment and what 
 | Local encrypted | NetBox database, envelope-encrypted | KEK from `DRIFT_KEK` or a key file; never in the database |
 | Azure Key Vault reference (recommended) | Only in Key Vault | NetBox stores vault name, secret name, optional version. Rotating the secret in the vault takes effect on the next run. Entering a value in NetBox writes it straight to the vault (needs *set* permission) and keeps no copy; fields left blank keep their value in the vault, which also needs *get*. |
 | Azure Key Vault key-wrap | NetBox database, envelope-encrypted | The KEK is a Key Vault key used through wrap/unwrap; it never leaves the vault |
-| HashiCorp Vault reference | KV v2 path | `vault_name` = mount, `vault_secret_name` = path |
-| AWS Secrets Manager reference | Secret ID | `vault_name` = region |
 
 A vault secret is either a single value (the type's main field) or a JSON object of secret fields, e.g.
 `{"password": "...", "enable_secret": "..."}`.

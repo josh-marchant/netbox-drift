@@ -26,11 +26,6 @@ class DriftConfig(PluginConfig):
         # service principal from AZURE_TENANT_ID / AZURE_CLIENT_ID / AZURE_CLIENT_CERTIFICATE_PATH).
         "azure_vault_url_template": "https://{vault}.vault.azure.net",
         "azure_keywrap_key_id": None,
-        # HashiCorp Vault (KV v2) and AWS Secrets Manager reference backends.
-        "hashicorp_vault_url": None,
-        "hashicorp_token_env": "VAULT_TOKEN",
-        "hashicorp_mount": "secret",
-        "aws_region": None,
         # Optional in-memory secret cache inside the collector worker (seconds; 0 disables).
         "vault_cache_seconds": 0,
         # Detection behaviour.

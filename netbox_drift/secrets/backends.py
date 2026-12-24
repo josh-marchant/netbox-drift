@@ -293,100 +293,10 @@ class AzureReferenceBackend(SecretBackend):
         return secret
 
 
-class HashiCorpBackend(SecretBackend):
-    """HashiCorp Vault KV v2. vault_name is the mount (default from settings), vault_secret_name the path."""
-
-    name = SecretBackendChoices.HASHICORP
-    reference = True
-
-    def _request(self, method, credential, payload=None):
-        import os
-
-        import requests
-
-        url = plugin_setting("hashicorp_vault_url")
-        token = os.environ.get(plugin_setting("hashicorp_token_env") or "VAULT_TOKEN", "")
-        if not url or not token:
-            raise VaultError("Configure hashicorp_vault_url and a Vault token environment variable.")
-        mount = credential.vault_name or plugin_setting("hashicorp_mount")
-        endpoint = f"{url.rstrip('/')}/v1/{mount}/data/{credential.vault_secret_name}"
-        params = {"version": credential.vault_secret_version} if credential.vault_secret_version and method == "GET" \
-            else None
-        try:
-            response = requests.request(method, endpoint, headers={"X-Vault-Token": token}, json=payload,
-                                        params=params, timeout=15)
-        except requests.RequestException as exc:
-            raise VaultError(f"HashiCorp Vault unreachable: {type(exc).__name__}") from None
-        if response.status_code == 404:
-            raise VaultNotFound(f"HashiCorp Vault has nothing at '{credential.vault_secret_name}'.")
-        if response.status_code >= 400:
-            raise VaultError(f"HashiCorp Vault returned HTTP {response.status_code}.")
-        return response.json() if response.content else {}
-
-    def get(self, credential):
-        cache_key = ("hashicorp", credential.vault_name, credential.vault_secret_name, credential.vault_secret_version)
-        cached = _cache_get(cache_key)
-        if cached is not None:
-            return dict(cached)
-        data = self._request("GET", credential).get("data", {}).get("data", {})
-        values = _decode_reference_value(credential, data)
-        _cache_put(cache_key, values)
-        return values
-
-    def set(self, credential, values):
-        self._request("POST", credential, {"data": {k: v for k, v in values.items() if v}})
-        clear_cache()
-
-
-class AWSBackend(SecretBackend):
-    """AWS Secrets Manager. vault_name is the region (or the configured default), vault_secret_name the secret ID."""
-
-    name = SecretBackendChoices.AWS
-    reference = True
-
-    def _client(self, credential):
-        try:
-            import boto3
-        except ImportError:
-            raise VaultDependencyMissing("Install netbox-drift[aws] to use AWS Secrets Manager.") from None
-        return boto3.client("secretsmanager", region_name=credential.vault_name or plugin_setting("aws_region"))
-
-    def get(self, credential):
-        cache_key = ("aws", credential.vault_name, credential.vault_secret_name, credential.vault_secret_version)
-        cached = _cache_get(cache_key)
-        if cached is not None:
-            return dict(cached)
-        kwargs = {"SecretId": credential.vault_secret_name}
-        if credential.vault_secret_version:
-            kwargs["VersionId"] = credential.vault_secret_version
-        try:
-            response = self._client(credential).get_secret_value(**kwargs)
-        except VaultError:
-            raise
-        except Exception as exc:
-            kind = VaultNotFound if type(exc).__name__ == "ResourceNotFoundException" else VaultError
-            raise kind(f"AWS Secrets Manager read failed: {type(exc).__name__}") from None
-        values = _decode_reference_value(credential, response.get("SecretString"))
-        _cache_put(cache_key, values)
-        return values
-
-    def set(self, credential, values):
-        try:
-            self._client(credential).put_secret_value(SecretId=credential.vault_secret_name,
-                                                      SecretString=_encode_reference_value(credential, values))
-        except VaultError:
-            raise
-        except Exception as exc:
-            raise VaultError(f"AWS Secrets Manager write failed: {type(exc).__name__}") from None
-        clear_cache()
-
-
 BACKENDS = {
     SecretBackendChoices.LOCAL: LocalBackend(),
     SecretBackendChoices.AZURE_KEYWRAP: AzureKeyWrapBackend(),
     SecretBackendChoices.AZURE_REFERENCE: AzureReferenceBackend(),
-    SecretBackendChoices.HASHICORP: HashiCorpBackend(),
-    SecretBackendChoices.AWS: AWSBackend(),
 }
 
 

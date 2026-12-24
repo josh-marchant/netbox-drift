@@ -1386,14 +1386,10 @@ class CredentialForm(NetBoxModelForm):
             "azure_reference": "Kept only in Azure Key Vault and read when needed. Change it in the vault and Drift "
                                "uses the new value on its next run.",
             "azure_keywrap": "Encrypted in NetBox's database with a key that never leaves Azure Key Vault. An "
-                             "administrator sets the key in NetBox's configuration.",
-            "hashicorp|aws": "Kept only in the vault and read when needed."})
-        help_when(self.fields["vault_name"], "backend", {
-            "azure_reference": "The Key Vault's name, e.g. kv-network (not its URL).",
-            "hashicorp": "KV mount path. Leave empty for the default.",
-            "aws": "AWS region. Leave empty for the default."})
+                             "administrator sets the key in NetBox's configuration."})
+        self.fields["vault_name"].help_text = "The Key Vault's name, e.g. kv-network (not its URL)."
         self.fields["vault_secret_name"].help_text = (
-            "The secret's name (or path) in the vault. It holds one value, or JSON when there are several fields, e.g. "
+            "The secret's name in the vault. It holds one value, or JSON when there are several fields, e.g. "
             '{"password": "...", "enable_secret": "..."}.')
         self.fields["vault_secret_version"].help_text = "Leave empty to always use the latest version."
 

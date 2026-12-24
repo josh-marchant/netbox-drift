@@ -358,7 +358,7 @@ class Credential(NetBoxModel):
     secret_fields_set = models.JSONField(default=list, blank=True, editable=False)
     # Reference backends: where the secret lives; NetBox never holds a copy.
     vault_name = models.CharField(max_length=200, blank=True,
-                                  help_text="Azure Key Vault name, HashiCorp mount path or AWS region")
+                                  help_text="Azure Key Vault name")
     vault_secret_name = models.CharField(max_length=200, blank=True)
     vault_secret_version = models.CharField(max_length=100, blank=True)
     rotation_due = models.DateField(null=True, blank=True)

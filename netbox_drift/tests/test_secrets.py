@@ -308,22 +308,6 @@ class VaultBackendTests(TestCase):
             with self.assertRaisesMessage(CommandError, "nothing changed"):
                 call_command("drift_rotate_kek", stdout=io.StringIO())
 
-    def test_hashicorp_and_aws(self):
-        credential = Credential(name="hv", type="ssh_password", backend="hashicorp", vault_secret_name="net/sw")
-        response = mock.Mock(status_code=200, content=b"{}")
-        response.json.return_value = {"data": {"data": {"password": "hv-pass"}}}
-        with drift_settings(hashicorp_vault_url="https://vault.example.net"), \
-                mock.patch.dict("os.environ", {"VAULT_TOKEN": "t"}), \
-                mock.patch("requests.request", return_value=response) as request:
-            self.assertEqual(resolve_secrets(credential), {"password": "hv-pass"})
-            self.assertIn("/v1/secret/data/net/sw", request.call_args[0][1])
-        aws = Credential(name="aws", type="api_token", backend="aws", vault_name="eu-west-2",
-                         vault_secret_name="drift/token")
-        client = mock.Mock()
-        client.get_secret_value.return_value = {"SecretString": "tok"}
-        with mock.patch("netbox_drift.secrets.backends.AWSBackend._client", return_value=client):
-            self.assertEqual(resolve_secrets(aws), {"api_key": "tok"})
-
 
 class ExportTemplateGuardTests(TestCase):
     def test_credentials_cannot_have_export_templates(self):
