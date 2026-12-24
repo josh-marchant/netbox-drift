@@ -421,7 +421,10 @@ class DiscoveredTable(DeviationTable):
         lines = self._seen_lines(record)
         if not lines:
             return record.problem
-        return format_html_join("", '<div class="small"><span class="text-secondary">{}:</span> {}</div>', lines)
+        # A "Seen as" line needs no label: it's the column's heading.
+        return format_html_join("", '<div class="small">{}{}</div>', (
+            ("" if label == "Seen as" else format_html('<span class="text-secondary">{}:</span> ', label), value)
+            for label, value in lines))
 
     def value_seen_as(self, record):
         return "; ".join(f"{label}: {value}" for label, value in self._seen_lines(record)) or record.problem
