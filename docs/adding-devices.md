@@ -37,21 +37,33 @@ can read: switches, routers and firewalls (SSH/SNMP), Dell servers (iDRAC), Mera
 
 ### Discovered
 
-A view of open "undocumented" deviations. Nothing is stored separately, and dismissed or suppressed deviations don't
-show. Rows disappear once the fix is applied or the deviation resolves.
+A list of open "undocumented" deviations, one tab per kind. Nothing is stored separately. Rows disappear once the fix
+is applied, the deviation resolves, or you dismiss or suppress it.
 
 ![Discovered page](images/discovered.png)
 
-| Section | Check | Raised by | Action |
+| Tab | Check | Raised by | Action |
 | --- | --- | --- | --- |
-| Devices | Undocumented device | Meraki (organisation devices), vCenter (ESXi hosts) | **Add to NetBox**: the create-device fix (device type from the model; site and role guessed) together with every fix found under it ("with N more fixes") |
+| Devices | Undocumented device | Meraki (organisation devices), vCenter (ESXi hosts) | **Add to NetBox**: the create-device fix (device type from the model; site and role guessed) together with every fix found under it |
 | Virtual machines | Undocumented VM | vCenter | **Add to NetBox**, as for devices |
 | Clusters | Undocumented cluster | vCenter | **Create**: a cluster's VMs are only checked once it exists |
-| Answering hosts | Host online but not in NetBox | IP address sources with the network sweep | **Add by address**, prefilled with the IP and the PTR name |
-| Reported by a device Drift logged in to | Undocumented device | Network devices, iDRAC | **View**: Drift logged in to a NetBox device but couldn't match what it reported. Usually that device's serial or name is wrong in NetBox: correct it rather than adding a duplicate |
+| Answering hosts | Host online but not in NetBox | IP address sources with the network sweep | **Add IP address** records just the address, for a PC, printer or server Drift can't log in to. **Add by address** creates the device, prefilled with the IP and the PTR name |
+| Mismatched | Undocumented device | Network devices, iDRAC | **View**: Drift logged in to a NetBox device but couldn't match what it reported. Usually that device's serial or name is wrong in NetBox: correct it rather than adding a duplicate |
 
-**Add to NetBox** opens the review page with one fix for the new object and all its dependent fixes, so one apply
-builds the whole device or VM. Afterwards you land on its page, where the card shows the check of the result.
+The number on each tab is what needs attention. The page opens on the first tab with any. Clusters and Mismatched
+appear only when they have something.
+
+* **Add to NetBox** opens the review page with one fix for the new object and all its dependent fixes, so one apply
+  builds the whole device or VM. The line under the button says what comes with it ("with 8 interfaces, 4 IP
+  addresses, 2 cables"). Afterwards you land on its page, where the card shows the check of the result.
+* **Several at once:** tick rows, or select everything matching the filters, and use the buttons under the table to
+  add, acknowledge, dismiss or suppress them. One review holds at most `bulk_apply_limit` fixes (200 by default),
+  counting the dependent ones.
+* **Not adding it?** The row's ⋯ menu acknowledges, dismisses or suppresses it. Acknowledged rows move behind the
+  **Acknowledged** button, with who they're assigned to and the latest note.
+* **Not reported lately** marks a row none of its sources has reported for more than two scheduled runs (plus 30
+  minutes), or for 7 days if a source has no schedule. It may be gone: check before adding it. **Source removed**
+  means the data source that reported it no longer exists.
 
 ### Add by address
 
