@@ -230,6 +230,20 @@ class RestAPITests(TestCase):
         test = self.api.post(reverse(f"{API}:credential-test-access", args=[credential.pk]))
         self.assertTrue(test.json()["success"])
 
+    def test_credential_moved_to_a_vault_writes_there(self):
+        """Storage details and a secret in one request: the secret goes to the new backend, not the old one."""
+        credential = Credential(name="move", type="http_basic", backend="local")
+        credential.set_secrets({"password": "old-pw"})
+        credential.save()
+        url = reverse(f"{API}:credential-detail", args=[credential.pk])
+        body = {"backend": "azure_reference", "vault_name": "kv-one", "vault_secret_name": "sw", "password": "new-pw"}
+        with mock.patch("netbox_drift.secrets.backends.AzureReferenceBackend.set") as write:
+            response = self.api.patch(url, body, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        write.assert_called_once_with(mock.ANY, {"password": "new-pw"})
+        credential.refresh_from_db()
+        self.assertEqual((credential.backend, credential.ciphertext), ("azure_reference", ""))
+
     def test_token_rotation_endpoint(self):
         external = DataSource.objects.create(name="ext", type="external")
         response = self.api.post(reverse(f"{API}:datasource-rotate-token", args=[external.pk]))

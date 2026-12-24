@@ -1,11 +1,14 @@
 """Credential secret handling. Secrets are decrypted only here, inside the worker, at connection time."""
-from .backends import VaultError, get_backend
+from django.utils import timezone
+
+from ..choices import SecretBackendChoices
+from .backends import VaultError, VaultNotFound, clear_cache, get_backend
 from .crypto import EncryptionError
 from .masking import register_secret, sanitise, secret_scope
 
 __all__ = (
     "EncryptionError", "VaultError", "resolve_secrets", "rewrap_credential", "sanitise", "secret_scope",
-    "store_secrets", "test_access",
+    "store_secrets", "sync_storage", "test_access",
 )
 
 
@@ -26,9 +29,10 @@ def store_secrets(credential, values, merge=True):
     backend = get_backend(credential.backend)
     if backend.reference:
         if new:
-            backend.set(credential, new)
+            values = new if allowed == set(new) else {**_values_to_keep(credential, backend), **new}
+            backend.set(credential, values)
+            credential.secret_fields_set = sorted(values)
         credential.ciphertext = credential.wrapped_key = credential.kek_version = ""
-        credential.secret_fields_set = sorted(new) or credential.secret_fields_set
         return
     current = {}
     if merge and credential.ciphertext:
@@ -46,6 +50,56 @@ def store_secrets(credential, values, merge=True):
     credential.secret_fields_set = sorted(current)
 
 
+def _values_to_keep(credential, backend):
+    """
+    Fields that a partial update must carry over: a vault write replaces the whole secret, so writing only the enable
+    secret would otherwise lose the password. Values still stored in NetBox (moving to a vault) count too.
+    """
+    from . import crypto
+
+    kept = crypto.decrypt_values(credential.ciphertext, credential.wrapped_key, credential.kek_version)
+    clear_cache()
+    try:
+        kept.update(backend.get(credential))
+    except VaultNotFound:
+        pass  # a new secret
+    except VaultError as exc:
+        raise VaultError(f"Nothing was changed. NetBox has to read the current value to keep the fields you left "
+                         f"blank: {exc}") from None
+    return {k: v for k, v in kept.items() if k in credential.secret_field_names and v}
+
+
+def sync_storage(credential):
+    """
+    Bring stored key material in line with the chosen backend when it is saved without new secret values. Moving to a
+    vault removes NetBox's copy, but only once the vault's own can be read; moving between the local and Azure KEK
+    re-wraps the data key.
+    """
+    backend = get_backend(credential.backend)
+    if not credential.ciphertext:
+        if not backend.reference:
+            credential.secret_fields_set = []
+        return
+    if backend.reference:
+        clear_cache()
+        try:
+            values = backend.get(credential)
+        except VaultError as exc:
+            raise VaultError(f"NetBox's stored copy was kept, because the vault's could not be read: {exc} To write it "
+                             "to the vault from here, enter it below.") from None
+        if not values.get(credential.secret_field_names[0]):
+            raise VaultError("NetBox's stored copy was kept, because the vault's has no "
+                             f"'{credential.secret_field_names[0]}' field.")
+        credential.ciphertext = credential.wrapped_key = credential.kek_version = ""
+        credential.secret_fields_set = sorted(k for k, v in values.items() if v)
+        return
+    from . import crypto
+
+    is_azure = credential.kek_version.startswith(crypto.AZURE_PREFIX)
+    if is_azure != (credential.backend == SecretBackendChoices.AZURE_KEYWRAP):
+        rewrap_credential(credential, backend.kek_version())
+
+
 def clear_secret_fields(credential, fields):
     backend = get_backend(credential.backend)
     if backend.reference or not credential.ciphertext:
@@ -60,13 +114,17 @@ def test_access(credential):
     try:
         values = get_backend(credential.backend).get(credential)
     except (VaultError, EncryptionError) as exc:
-        return False, sanitise(str(exc))
+        return False, str(exc)  # our own wording, never the vault's
     except Exception as exc:  # pragma: no cover - defensive
         return False, f"Unexpected error: {type(exc).__name__}"
     missing = [f for f in credential.secret_field_names[:1] if not values.get(f)]
     if missing:
         return False, f"Secret readable but missing field(s): {', '.join(missing)}"
-    return True, f"Secret readable ({len(values)} field(s) present)."
+    message = f"Secret readable. Fields present: {', '.join(sorted(k for k, v in values.items() if v))}."
+    expires = getattr(credential, "vault_expires_on", None)
+    if expires and expires <= timezone.now():
+        message += f" It passed its expiry date in the vault on {expires:%Y-%m-%d}, so it may no longer work."
+    return True, message
 
 
 def rewrap_credential(credential, new_version):

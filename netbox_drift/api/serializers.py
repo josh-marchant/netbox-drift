@@ -151,25 +151,33 @@ class CredentialSerializer(NetBoxModelSerializer):
         return super().validate(data)
 
     def _store(self, instance, secrets):
-        from ..secrets import EncryptionError, VaultError, store_secrets
+        from ..secrets import EncryptionError, VaultError, store_secrets, sync_storage
 
-        if any(secrets.values()):
-            try:
+        try:
+            if any(secrets.values()):
                 store_secrets(instance, secrets, merge=bool(instance.ciphertext))
-            except (EncryptionError, VaultError) as exc:
-                raise serializers.ValidationError({"secret": str(exc)})
+            else:
+                sync_storage(instance)
+        except (EncryptionError, VaultError) as exc:
+            raise serializers.ValidationError({"secret": str(exc)}) from None
 
     def create(self, validated_data):
         secrets = self._pop_secrets(validated_data)
         instance = Credential(**{k: v for k, v in validated_data.items() if k not in ("tags", "custom_fields")})
         self._store(instance, secrets)
         validated_data.update(ciphertext=instance.ciphertext, wrapped_key=instance.wrapped_key,
-                              kek_version=instance.kek_version, secret_fields_set=instance.secret_fields_set)
+                              kek_version=instance.kek_version, secret_fields_set=instance.secret_fields_set,
+                              vault_secret_version=instance.vault_secret_version)
         return super().create(validated_data)
 
     def update(self, instance, validated_data):
         secrets = self._pop_secrets(validated_data)
+        # Storage details sent in the same request decide where the secret goes, so apply them first.
+        for name in ("type", "backend", "vault_name", "vault_secret_name", "vault_secret_version"):
+            if name in validated_data:
+                setattr(instance, name, validated_data[name])
         self._store(instance, secrets)
+        validated_data.pop("vault_secret_version", None)  # a write moves it back to the latest version
         return super().update(instance, validated_data)
 
 

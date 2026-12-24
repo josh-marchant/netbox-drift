@@ -4,7 +4,7 @@ from django.db import transaction
 
 from netbox_drift.choices import SecretBackendChoices
 from netbox_drift.models import Credential
-from netbox_drift.secrets import EncryptionError, rewrap_credential
+from netbox_drift.secrets import EncryptionError, VaultError, rewrap_credential
 from netbox_drift.secrets.backends import get_backend
 
 
@@ -20,10 +20,13 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         backends = [options["backend"]] if options["backend"] else list(SecretBackendChoices.STORED)
         rewrapped = skipped = 0
+        targets = {}
         try:
             with transaction.atomic():
                 for credential in Credential.objects.filter(backend__in=backends).exclude(ciphertext=""):
-                    target = get_backend(credential.backend).kek_version()
+                    if credential.backend not in targets:
+                        targets[credential.backend] = get_backend(credential.backend).kek_version()
+                    target = targets[credential.backend]
                     if credential.kek_version == target:
                         skipped += 1
                         continue
@@ -37,7 +40,7 @@ class Command(BaseCommand):
                     self.stdout.write(f"{credential.name}: {old} -> {target}")
                 if options["dry_run"]:
                     transaction.set_rollback(True)
-        except EncryptionError as exc:
+        except (EncryptionError, VaultError) as exc:
             raise CommandError(f"Rotation aborted, nothing changed: {exc}")
         verb = "Would re-wrap" if options["dry_run"] else "Re-wrapped"
         self.stdout.write(self.style.SUCCESS(f"{verb} {rewrapped} credential(s); {skipped} already current."))

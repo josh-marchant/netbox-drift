@@ -22,7 +22,7 @@ Saved UI settings reach every NetBox and worker process within 30 seconds.
 | `kek_env` | `DRIFT_KEK` | Environment variable holding `"2=<key>,1=<key>"` (first entry is current). |
 | `kek_file` | `None` | Root-readable file with the same format. |
 | `azure_vault_url_template` | `https://{vault}.vault.azure.net` | URL for a credential's vault name. |
-| `azure_keywrap_key_id` | `None` | Key Vault key ID used for key-wrap mode. |
+| `azure_keywrap_key_id` | `None` | Key Vault key ID used for key-wrap mode, e.g. `https://<vault>.vault.azure.net/keys/<key>`; the version is optional. |
 | `hashicorp_vault_url` | `None` | HashiCorp Vault base URL (KV v2). |
 | `hashicorp_token_env` | `VAULT_TOKEN` | Environment variable with the Vault token. |
 | `hashicorp_mount` | `secret` | Default KV mount. |

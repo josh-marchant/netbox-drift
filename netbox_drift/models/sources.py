@@ -353,7 +353,8 @@ class Credential(NetBoxModel):
     # Stored (local / key-wrap) backends: envelope-encrypted JSON of all secret fields.
     ciphertext = models.TextField(blank=True, editable=False)
     wrapped_key = models.TextField(blank=True, editable=False)
-    kek_version = models.CharField(max_length=50, blank=True, editable=False)
+    # "local:<version>", or "azure:<full key ID>" in key-wrap mode.
+    kek_version = models.CharField(max_length=300, blank=True, editable=False)
     secret_fields_set = models.JSONField(default=list, blank=True, editable=False)
     # Reference backends: where the secret lives; NetBox never holds a copy.
     vault_name = models.CharField(max_length=200, blank=True,
@@ -400,6 +401,11 @@ class Credential(NetBoxModel):
             raise ValidationError({"vault_secret_name": "Reference backends need the secret's name in the vault."})
         if self.backend == SecretBackendChoices.AZURE_REFERENCE and not self.vault_name:
             raise ValidationError({"vault_name": "Enter the Azure Key Vault name."})
+        if self.backend == SecretBackendChoices.AZURE_REFERENCE:
+            from ..secrets.backends import azure_reference_errors
+
+            if errors := azure_reference_errors(self):
+                raise ValidationError(errors)
 
     # Runtime helpers (decryption happens only through netbox_drift.secrets in the worker).
     def get_secrets(self):

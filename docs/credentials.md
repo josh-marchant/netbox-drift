@@ -76,7 +76,7 @@ The **Assignments** tab on the Credentials list shows every assignment and what 
 | Backend | Where the secret lives | Notes |
 | --- | --- | --- |
 | Local encrypted | NetBox database, envelope-encrypted | KEK from `DRIFT_KEK` or a key file; never in the database |
-| Azure Key Vault reference (recommended) | Only in Key Vault | NetBox stores vault name, secret name, optional version. Rotating the secret in the vault takes effect on the next run. Entering a value in NetBox writes it straight to the vault (needs *set* permission) and keeps no copy. |
+| Azure Key Vault reference (recommended) | Only in Key Vault | NetBox stores vault name, secret name, optional version. Rotating the secret in the vault takes effect on the next run. Entering a value in NetBox writes it straight to the vault (needs *set* permission) and keeps no copy; fields left blank keep their value in the vault, which also needs *get*. |
 | Azure Key Vault key-wrap | NetBox database, envelope-encrypted | The KEK is a Key Vault key used through wrap/unwrap; it never leaves the vault |
 | HashiCorp Vault reference | KV v2 path | `vault_name` = mount, `vault_secret_name` = path |
 | AWS Secrets Manager reference | Secret ID | `vault_name` = region |
@@ -86,9 +86,35 @@ A vault secret is either a single value (the type's main field) or a JSON object
 
 **Authenticating to Azure:** the worker uses `DefaultAzureCredential`: a managed identity in Azure, or a service
 principal from `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_CERTIFICATE_PATH` (or `AZURE_CLIENT_SECRET`).
-Grant `get` on the named secrets only, or `wrapKey`/`unwrapKey` on the one key for key-wrap mode.
+Developer sign-ins on the server (`az login`, PowerShell) are never used. Give the same identity to the NetBox web
+service as well as the workers: saving to a vault and **Test vault access** run in the web service.
 
-**Test vault access** on a credential confirms each secret can be read without returning it. If a vault is unreachable
+With Azure role-based access, assign these roles on the individual secret or key, not on the whole vault:
+
+| Need | Role | Scope |
+| --- | --- | --- |
+| Read a secret | Key Vault Secrets User | the secret |
+| Also write it from NetBox | Key Vault Secrets Officer | the secret |
+| Key-wrap mode | Key Vault Crypto Service Encryption User | the key |
+
+Anyone who can add or change credentials can point one at any secret this identity can read, so keep its access narrow.
+
+### Setting up key-wrap
+
+Create an RSA key in the vault, assign the role above, and set `azure_keywrap_key_id` to
+`https://<vault>.vault.azure.net/keys/<key>`. Without a version, new secrets use the latest one, and each credential
+remembers the exact version it was encrypted with. After rotating the key in the vault, run
+`python manage.py drift_rotate_kek --backend azure_keywrap` to move existing credentials to the new version, and only
+then disable the old one.
+
+### Moving a credential to another backend
+
+Change **Backend** and save; the secret doesn't need retyping between *Local encrypted* and *key-wrap*. When moving to
+a vault, NetBox deletes its stored copy only once it can read the vault's. If the secret isn't in the vault yet, enter
+it on the form to write it there.
+
+**Test vault access** on a credential confirms each secret can be read without returning it,
+and points out one past its expiry date in Azure. If a vault is unreachable
 the collection fails with a clear error and a health warning; the plugin never falls back to another credential.
 
 ## Encryption

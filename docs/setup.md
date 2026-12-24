@@ -181,7 +181,7 @@ DATABASES = DynamicSchemaDict({"default": DATABASE})
 DATABASE_ROUTERS = ["netbox_branching.database.BranchAwareRouter"]
 ```
 
-**Azure Key Vault:** if credentials will use Key Vault, give the services `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and
+**Azure Key Vault:** if credentials will use Key Vault, give both the NetBox and worker services `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and
 `AZURE_CLIENT_CERTIFICATE_PATH` (or `AZURE_CLIENT_SECRET`), or run them with a managed identity. See
 [Credentials](credentials.md#backends).
 

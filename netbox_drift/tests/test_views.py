@@ -1617,6 +1617,21 @@ class ViewTests(TestCase):
             "name": "bad", "type": "snmp_v2c", "backend": "local", "password": "x", "options": "{}"})
         self.assertEqual(bad.status_code, 200)  # password not valid for SNMP
 
+    def test_credential_form_shows_vault_errors(self):
+        """A vault that refuses the write puts its reason on the form, instead of a server error."""
+        from ..secrets import VaultError
+
+        data = {"name": "kv-cred", "type": "http_basic", "backend": "azure_reference", "vault_name": "kv-one",
+                "vault_secret_name": "sw", "password": "typed-in-form"}
+        add = reverse("plugins:netbox_drift:credential_add")
+        with mock.patch("netbox_drift.secrets.backends.AzureReferenceBackend.set", side_effect=VaultError("refused")):
+            response = self.client.post(add, data)
+        self.assertContains(response, "refused")
+        self.assertNotContains(response, "typed-in-form")
+        self.assertFalse(Credential.objects.filter(name="kv-cred").exists())
+        response = self.client.post(add, {**data, "vault_name": "attacker.example.com/#"})
+        self.assertIn("vault_name", response.context["form"].errors)
+
     def test_widgets_render(self):
         request = mock.Mock(user=self.user)
         for widget in (OpenDeviationsWidget(), NewestDeviationsWidget(), SourceHealthWidget(), DriftTrendWidget()):

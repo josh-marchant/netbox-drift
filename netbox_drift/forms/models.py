@@ -1359,10 +1359,16 @@ class CredentialForm(NetBoxModelForm):
         for name in CredentialTypeChoices.ALL_SECRET_FIELDS:
             widget = forms.Textarea(attrs={"rows": 4, "autocomplete": "off"}) if name == "private_key" else \
                 forms.PasswordInput(render_value=False, attrs={"autocomplete": "new-password"})
-            state = "set" if name in current else "not set"
+            stored = self.instance.pk and self.instance.backend in SecretBackendChoices.STORED
+            state = f"Currently {'set' if name in current else 'not set'}. " if stored else ""
             self.fields[name] = forms.CharField(
-                required=False, strip=False, widget=widget, label=SECRET_LABELS[name],
-                help_text=f"Currently {state}. Leave blank to keep the stored value." if self.instance.pk else "")
+                required=False, strip=False, widget=widget, label=SECRET_LABELS[name])
+            help_when(self.fields[name], "backend", {
+                "|".join(SecretBackendChoices.STORED):
+                    f"{state}Leave blank to keep the stored value." if self.instance.pk else "",
+                "|".join(SecretBackendChoices.REFERENCE):
+                    "Leave blank if it is already in the vault. Anything entered here is written to the vault; "
+                    "NetBox keeps no copy."})
             types = [t for t, fields in CredentialTypeChoices.SECRET_FIELDS.items() if name in fields]
             show_when(self.fields[name], "type=" + "|".join(types))
         options = self.instance.options or {}
@@ -1374,6 +1380,22 @@ class CredentialForm(NetBoxModelForm):
         show_when(self.fields["snmp_priv_protocol"], "type=snmp_v3")
         for name in ("vault_name", "vault_secret_name", "vault_secret_version"):
             show_when(self.fields[name], "backend=" + "|".join(SecretBackendChoices.REFERENCE))
+        show_when(self.fields["clear_secrets"], "backend=" + "|".join(SecretBackendChoices.STORED))
+        help_when(self.fields["backend"], "backend", {
+            "local": "Encrypted in NetBox's database with this server's own key.",
+            "azure_reference": "Kept only in Azure Key Vault and read when needed. Change it in the vault and Drift "
+                               "uses the new value on its next run.",
+            "azure_keywrap": "Encrypted in NetBox's database with a key that never leaves Azure Key Vault. An "
+                             "administrator sets the key in NetBox's configuration.",
+            "hashicorp|aws": "Kept only in the vault and read when needed."})
+        help_when(self.fields["vault_name"], "backend", {
+            "azure_reference": "The Key Vault's name, e.g. kv-network (not its URL).",
+            "hashicorp": "KV mount path. Leave empty for the default.",
+            "aws": "AWS region. Leave empty for the default."})
+        self.fields["vault_secret_name"].help_text = (
+            "The secret's name (or path) in the vault. It holds one value, or JSON when there are several fields, e.g. "
+            '{"password": "...", "enable_secret": "..."}.')
+        self.fields["vault_secret_version"].help_text = "Leave empty to always use the latest version."
 
     def _post_clean(self):
         data = getattr(self, "cleaned_data", {})
@@ -1409,19 +1431,23 @@ class CredentialForm(NetBoxModelForm):
         return self.cleaned_data
 
     def save(self, *args, **kwargs):
-        from ..secrets import EncryptionError, VaultError, store_secrets
+        from utilities.exceptions import AbortRequest
+
+        from ..secrets import EncryptionError, VaultError, store_secrets, sync_storage
 
         instance = self.instance
         values = {n: self.cleaned_data.get(n) for n in CredentialTypeChoices.ALL_SECRET_FIELDS
                   if self.cleaned_data.get(n)}
         try:
-            if self.cleaned_data.get("clear_secrets"):
+            if self.cleaned_data.get("clear_secrets") and instance.backend in SecretBackendChoices.STORED:
                 instance.ciphertext = instance.wrapped_key = instance.kek_version = ""
                 instance.secret_fields_set = []
             elif values:
                 store_secrets(instance, values, merge=bool(instance.pk and instance.ciphertext))
+            else:
+                sync_storage(instance)
         except (EncryptionError, VaultError) as exc:
-            raise ValidationError(str(exc))
+            raise AbortRequest(str(exc)) from None  # the edit view shows this on the form
         return super().save(*args, **kwargs)
 
 

@@ -1,16 +1,18 @@
 """Credential store: envelope encryption, KEK rotation, vault backends (mocked), write-only handling, masking."""
+import datetime
 import io
 import json
 import logging
 from types import SimpleNamespace
 from unittest import mock
 
-from django.core.management import call_command
+from django.core.exceptions import ValidationError
+from django.core.management import CommandError, call_command
 from django.test import TestCase
 
 from ..models import Credential
-from ..secrets import crypto, resolve_secrets, sanitise, secret_scope, store_secrets, test_access
-from ..secrets.backends import VaultError, clear_cache
+from ..secrets import crypto, resolve_secrets, sanitise, secret_scope, store_secrets, sync_storage, test_access
+from ..secrets.backends import VaultError, VaultNotFound, clear_cache
 from ..secrets.masking import SecretMaskingFilter
 from .utils import TEST_KEK, TEST_KEK_2, drift_settings
 
@@ -169,6 +171,142 @@ class VaultBackendTests(TestCase):
             store_secrets(credential, {"password": "kw-pass"})
             self.assertTrue(credential.kek_version.startswith("azure:"))
             self.assertEqual(resolve_secrets(credential), {"password": "kw-pass"})
+
+    def azure(self, **kwargs):
+        return Credential(**{"name": "az", "type": "ssh_password", "backend": "azure_reference", "vault_name": "kv-one",
+                             "vault_secret_name": "sw", **kwargs})
+
+    def fake_vault(self, value=None, error=None):
+        client = mock.Mock()
+        client.get_secret.side_effect = error
+        client.get_secret.return_value = _FakeSecret(value=value)
+        patcher = mock.patch("netbox_drift.secrets.backends.AzureReferenceBackend._client", return_value=client)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return client
+
+    def test_partial_vault_update_keeps_other_fields(self):
+        client = self.fake_vault(json.dumps({"password": "p", "enable_secret": "old"}))
+        credential = self.azure()
+        store_secrets(credential, {"enable_secret": "new"})
+        self.assertEqual(json.loads(client.set_secret.call_args[0][1]), {"password": "p", "enable_secret": "new"})
+        self.assertEqual(credential.secret_fields_set, ["enable_secret", "password"])
+
+    def test_partial_vault_update_refused_when_unreadable(self):
+        client = self.fake_vault(error=VaultError("denied"))
+        with self.assertRaisesMessage(VaultError, "Nothing was changed"):
+            store_secrets(self.azure(), {"enable_secret": "new"})
+        client.set_secret.assert_not_called()
+        client.get_secret.side_effect = VaultNotFound("none")  # a new secret has nothing to keep
+        store_secrets(self.azure(), {"password": "first"})
+        client.set_secret.assert_called_once_with("sw", "first")
+
+    def test_moving_to_a_vault_removes_the_stored_copy_once_readable(self):
+        credential = Credential(name="move", type="ssh_password", backend="local")
+        store_secrets(credential, {"password": "p"})
+        credential.backend, credential.vault_name, credential.vault_secret_name = "azure_reference", "kv-one", "sw"
+        client = self.fake_vault(error=VaultNotFound("none"))
+        with self.assertRaisesMessage(VaultError, "stored copy was kept"):
+            sync_storage(credential)
+        self.assertTrue(credential.ciphertext)
+        client.get_secret.side_effect = None
+        client.get_secret.return_value = _FakeSecret(value="p")
+        sync_storage(credential)
+        self.assertEqual((credential.ciphertext, credential.wrapped_key, credential.kek_version), ("", "", ""))
+
+    def test_moving_between_local_and_keywrap_rewraps(self):
+        credential = Credential(name="move", type="ssh_password", backend="local")
+        store_secrets(credential, {"password": "p"})
+        credential.backend = "azure_keywrap"
+        with mock.patch("netbox_drift.secrets.backends.azure_wrap_key", side_effect=lambda k, d: b"w" + d), \
+                mock.patch("netbox_drift.secrets.backends.azure_unwrap_key", side_effect=lambda k, d: d[1:]):
+            sync_storage(credential)
+            self.assertTrue(credential.kek_version.startswith("azure:"))
+            credential.backend = "local"
+            sync_storage(credential)
+        self.assertTrue(credential.kek_version.startswith("local:"))
+        self.assertEqual(resolve_secrets(credential), {"password": "p"})
+
+    def test_keywrap_saves_a_full_key_id_and_pins_the_version(self):
+        key = "https://kv-one.vault.azure.net/keys/netbox-drift-kek"
+        full = f"{key}/{'a' * 32}"
+        credential = Credential(name="kw-long", type="ssh_password", backend="azure_keywrap")
+        with drift_settings(azure_keywrap_key_id=key), \
+                mock.patch("netbox_drift.secrets.backends._azure_credential"), \
+                mock.patch("azure.keyvault.keys.KeyClient.get_key", return_value=SimpleNamespace(id=full)), \
+                mock.patch("netbox_drift.secrets.backends.azure_wrap_key", return_value=b"w") as wrap:
+            store_secrets(credential, {"password": "p"})
+        wrap.assert_called_once_with(full, mock.ANY)
+        credential.save()
+        credential.refresh_from_db()
+        self.assertEqual(credential.kek_version, "azure:" + full)
+
+    def test_vault_names_cannot_redirect_netbox(self):
+        for name in ("attacker.example.com/#", "https://kv-one.vault.azure.net/", "kv one", "kv--one", "1kv", "a@b"):
+            credential = self.azure(vault_name=name)
+            with self.assertRaises(ValidationError) as caught:
+                credential.clean()
+            self.assertIn("vault_name", caught.exception.message_dict)
+            with self.assertRaises(VaultError):  # a row saved before the check existed
+                resolve_secrets(credential)
+        with self.assertRaises(ValidationError):
+            self.azure(vault_secret_name="../keys/x").clean()
+        self.azure(vault_name="kv-one", vault_secret_name="sw-core-01", vault_secret_version="0a" * 16).clean()
+
+    def test_azure_errors_say_what_to_fix_without_azures_text(self):
+        from azure.core import exceptions as az
+
+        def http(cls, status, text):
+            error = cls(text + " canary-value")
+            error.status_code = status
+            return error
+
+        cases = [
+            (http(az.HttpResponseError, 403, "ForbiddenByRbac"), "role assignment"),
+            (http(az.HttpResponseError, 403, "ForbiddenByFirewall"), "firewall"),
+            (http(az.HttpResponseError, 403, "SecretDisabled"), "is disabled"),
+            (http(az.ResourceNotFoundError, 404, "SecretNotFound"), "was not found"),
+            (az.ClientAuthenticationError("AADSTS700027: canary-value"), "AADSTS700027"),
+            (az.ServiceRequestError("canary-value"), "could not be reached"),
+            (http(az.HttpResponseError, 429, ""), "limiting requests"),
+        ]
+        client = self.fake_vault()
+        for error, expected in cases:
+            client.get_secret.side_effect = error
+            ok, message = test_access(self.azure())
+            self.assertFalse(ok)
+            self.assertIn(expected, message)
+            self.assertNotIn("canary-value", message)
+            self.assertEqual(sanitise(message), message)  # masking must not garble our own wording
+
+    def test_expired_vault_secret_is_pointed_out(self):
+        client = self.fake_vault()
+        for expires, noted in ((datetime.datetime(2020, 1, 2, tzinfo=datetime.UTC), True), (None, False)):
+            client.get_secret.return_value = _FakeSecret(value="p", properties=SimpleNamespace(expires_on=expires))
+            ok, message = test_access(self.azure())
+            self.assertTrue(ok)
+            self.assertIn("password", message)
+            self.assertEqual("2020-01-02" in message, noted)
+
+    def test_server_never_uses_a_developer_sign_in(self):
+        from ..secrets.backends import _azure_credential
+
+        _azure_credential.cache_clear()
+        self.addCleanup(_azure_credential.cache_clear)
+        with mock.patch("azure.identity.DefaultAzureCredential") as default:
+            self.assertIs(_azure_credential(), _azure_credential())
+        default.assert_called_once()
+        self.assertTrue(default.call_args.kwargs["exclude_cli_credential"])
+
+    def test_rotation_command_reports_a_vault_failure(self):
+        credential = Credential(name="kw", type="ssh_password", backend="azure_keywrap")
+        with mock.patch("netbox_drift.secrets.backends.azure_wrap_key", return_value=b"w"):
+            store_secrets(credential, {"password": "p"})
+        credential.save()
+        with drift_settings(azure_keywrap_key_id="https://vault.example.net/keys/kek/2"), \
+                mock.patch("netbox_drift.secrets.backends.azure_unwrap_key", side_effect=VaultError("denied")):
+            with self.assertRaisesMessage(CommandError, "nothing changed"):
+                call_command("drift_rotate_kek", stdout=io.StringIO())
 
     def test_hashicorp_and_aws(self):
         credential = Credential(name="hv", type="ssh_password", backend="hashicorp", vault_secret_name="net/sw")
