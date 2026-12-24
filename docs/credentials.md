@@ -160,7 +160,7 @@ keep its access narrow.
 
 | Drift field | Field in the item |
 | --- | --- |
-| Username | the built-in username |
+| Username | the built-in username, else `username` |
 | Password | the built-in password |
 | API key | `api_key`, else the built-in credential, else the password |
 | SNMP community | `community`, else the password |
@@ -171,6 +171,8 @@ keep its access narrow.
 values a credential needs are read.
 
 **Username.** Leave it empty in NetBox to use the one in 1Password. One entered in NetBox wins.
+SSH Key items have no username of their own: enter it in NetBox, or add a field called `username` to the item. Ed25519,
+ECDSA and RSA keys all work.
 
 **Request limits.** 1Password limits a service account's reads per hour, and an account's requests per day. Each use of a
 credential takes one request for an item, or one per variable plus one for an Environment, so prefer items for large
