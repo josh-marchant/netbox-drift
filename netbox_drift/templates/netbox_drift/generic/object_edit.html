@@ -1,5 +1,5 @@
 {% extends 'generic/object_edit.html' %}
-{# Shows a field only when another field has one of the given values: data-show-when="type=vcenter|meraki". #}
+{# Shows a field only when another field has one of the given values: data-show-when="type=vcenter|meraki". Rules joined with ";" must all hold. #}
 {# Help text parts with data-help-when="type=devices" show only while that field has one of the values. #}
 {# Fields with data-advanced collapse behind a toggle in their place (forms.models.advanced()). #}
 {% block javascript %}
@@ -23,9 +23,11 @@
       }
       function update() {
         form.querySelectorAll("[data-show-when]").forEach(function (el) {
-          const [name, wanted] = el.dataset.showWhen.split("=");
-          const values = current(name);
-          const show = wanted.split("|").some(function (w) { return values.indexOf(w) >= 0; });
+          const show = el.dataset.showWhen.split(";").every(function (rule) {
+            const [name, wanted] = rule.split("=");
+            const values = current(name);
+            return wanted.split("|").some(function (w) { return values.indexOf(w) >= 0; });
+          });
           const row = el.closest(".row.mb-3") || el.closest(".mb-3") || el;
           row.classList.toggle("d-none", !show);
         });

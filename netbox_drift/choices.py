@@ -96,6 +96,7 @@ class CredentialTypeChoices(ChoiceSet):
         HTTP_BASIC: ("password",),
         API_TOKEN: ("api_key",),
     }
+    NEEDS_USERNAME = (SSH_PASSWORD, SSH_KEY, SNMP_V3, VCENTER, HTTP_BASIC)
     ALL_SECRET_FIELDS = ("password", "enable_secret", "private_key", "key_passphrase", "community", "auth_key",
                          "priv_key", "api_key")
 
@@ -104,14 +105,19 @@ class SecretBackendChoices(ChoiceSet):
     LOCAL = "local"
     AZURE_REFERENCE = "azure_reference"
     AZURE_KEYWRAP = "azure_keywrap"
+    ONEPASSWORD_ITEM = "onepassword_item"
+    ONEPASSWORD_ENVIRONMENT = "onepassword_env"
 
     CHOICES = [
         (LOCAL, "Local encrypted (NetBox database)", "blue"),
         (AZURE_REFERENCE, "Azure Key Vault reference", "purple"),
         (AZURE_KEYWRAP, "Azure Key Vault key-wrap", "indigo"),
+        (ONEPASSWORD_ITEM, "1Password item", "cyan"),
+        (ONEPASSWORD_ENVIRONMENT, "1Password Environment", "teal"),
     ]
 
-    REFERENCE = (AZURE_REFERENCE,)
+    REFERENCE = (AZURE_REFERENCE, ONEPASSWORD_ITEM, ONEPASSWORD_ENVIRONMENT)
+    READ_ONLY = (ONEPASSWORD_ITEM, ONEPASSWORD_ENVIRONMENT)  # references NetBox never writes to
     STORED = (LOCAL, AZURE_KEYWRAP)
 
 

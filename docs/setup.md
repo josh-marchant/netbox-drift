@@ -50,6 +50,7 @@ pip install "/path/to/netbox-drift[napalm,snmp,vcenter,meraki,dns,scan]"   # sou
 | `dns` | dnspython | [IP addresses](ip-addresses.md) sources: DNS records |
 | `scan` | icmplib, dnspython | [IP addresses](ip-addresses.md) sources: network sweep |
 | `azure` | azure-identity, Key Vault secrets and keys | [Azure Key Vault](credentials.md#backends) credentials or key-wrap |
+| `onepassword` | onepassword-sdk | [1Password](credentials.md#1password) credentials |
 | `all` | all of the above | |
 
 A source that only receives data through the [ingestion API](ingestion-api.md) needs no extras.
@@ -183,6 +184,9 @@ DATABASE_ROUTERS = ["netbox_branching.database.BranchAwareRouter"]
 **Azure Key Vault:** if credentials will use Key Vault, give both the NetBox and worker services `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and
 `AZURE_CLIENT_CERTIFICATE_PATH` (or `AZURE_CLIENT_SECRET`), or run them with a managed identity. See
 [Credentials](credentials.md#backends).
+
+**1Password:** give both services the service account token, in `OP_SERVICE_ACCOUNT_TOKEN` or a file. See
+[1Password](credentials.md#1password).
 
 ## 4. Run migrations and restart
 

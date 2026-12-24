@@ -7,6 +7,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.urls import NoReverseMatch, reverse
+from django.utils.html import format_html
 
 from core.models import ObjectType
 from dcim.models import Device, DeviceRole, Manufacturer, Platform, Region, Site
@@ -57,7 +58,7 @@ SECRET_LABELS = {
 
 
 def show_when(field, rule):
-    """Only show `field` when another field has one of the values: show_when(f, "type=vcenter|meraki")."""
+    """Only show `field` when another field has one of the values: show_when(f, "type=vcenter|meraki"). Join rules with ";" to need both."""
     field.widget.attrs["data-show-when"] = rule
     return field
 
@@ -105,10 +106,15 @@ def keep_cleared_values(form):
             form.initial[name] = False if isinstance(field, forms.BooleanField) else None
 
 
-def redraw_on_change(field):
-    """Re-render the whole form (HTMX) when this field changes, as NetBox's HTMXSelect does."""
+def redraw_on_change(field, never_send=()):
+    """
+    Re-render the whole form (HTMX) when this field changes, as NetBox's HTMXSelect does. The current values go in the
+    URL, and so into web server logs: name every secret field in `never_send`.
+    """
     field.widget.attrs.update({"hx-get": ".", "hx-include": "#form_fields", "hx-target": "#form_fields",
                                "hx-trigger": "change"})
+    if never_send:
+        field.widget.attrs["hx-params"] = "not " + ",".join(never_send)
     return field
 
 
@@ -1322,6 +1328,10 @@ class DnsDomainRuleForm(NetBoxModelForm):
         return data
 
 
+# 1Password Environments: each of these gets its own "which variable?" field.
+VARIABLE_FIELDS = ("username", *CredentialTypeChoices.ALL_SECRET_FIELDS)
+
+
 class CredentialForm(NetBoxModelForm):
     """Secrets are accepted but never rendered back. Leaving a secret blank keeps the stored value."""
 
@@ -1339,7 +1349,8 @@ class CredentialForm(NetBoxModelForm):
 
     fieldsets = (
         FieldSet("name", "type", "description", "username", "rotation_due", "tags", name="Credential"),
-        FieldSet("backend", "vault_name", "vault_secret_name", "vault_secret_version", name="Storage"),
+        FieldSet("backend", "vault_name", "vault_secret_name", "vault_secret_version",
+                 *(f"variable_{name}" for name in VARIABLE_FIELDS), name="Storage"),
         FieldSet(*CredentialTypeChoices.ALL_SECRET_FIELDS, "clear_secrets", name="Secret (write-only)"),
         FieldSet("option_port", "snmp_auth_protocol", "snmp_priv_protocol", name="Connection"),
     )
@@ -1366,11 +1377,12 @@ class CredentialForm(NetBoxModelForm):
             help_when(self.fields[name], "backend", {
                 "|".join(SecretBackendChoices.STORED):
                     f"{state}Leave blank to keep the stored value." if self.instance.pk else "",
-                "|".join(SecretBackendChoices.REFERENCE):
+                SecretBackendChoices.AZURE_REFERENCE:
                     "Leave blank if it is already in the vault. Anything entered here is written to the vault; "
                     "NetBox keeps no copy."})
             types = [t for t, fields in CredentialTypeChoices.SECRET_FIELDS.items() if name in fields]
-            show_when(self.fields[name], "type=" + "|".join(types))
+            writable = [b for b in SecretBackendChoices.values() if b not in SecretBackendChoices.READ_ONLY]
+            show_when(self.fields[name], f"type={'|'.join(types)};backend={'|'.join(writable)}")
         options = self.instance.options or {}
         for key, field_name in self.OPTION_FIELDS.items():
             if key in options:
@@ -1378,20 +1390,123 @@ class CredentialForm(NetBoxModelForm):
         show_when(self.fields["option_port"], "type=ssh_password|ssh_key|snmp_v2c|snmp_v3|http_basic")
         show_when(self.fields["snmp_auth_protocol"], "type=snmp_v3")
         show_when(self.fields["snmp_priv_protocol"], "type=snmp_v3")
-        for name in ("vault_name", "vault_secret_name", "vault_secret_version"):
-            show_when(self.fields[name], "backend=" + "|".join(SecretBackendChoices.REFERENCE))
+        show_when(self.fields["vault_name"], "backend=" + "|".join(SecretBackendChoices.REFERENCE))
+        show_when(self.fields["vault_secret_name"], "backend=azure_reference|onepassword_item")
+        self._variable_fields()
+        show_when(self.fields["vault_secret_version"], "backend=" + SecretBackendChoices.AZURE_REFERENCE)
         show_when(self.fields["clear_secrets"], "backend=" + "|".join(SecretBackendChoices.STORED))
         help_when(self.fields["backend"], "backend", {
             "local": "Encrypted in NetBox's database with this server's own key.",
             "azure_reference": "Kept only in Azure Key Vault and read when needed. Change it in the vault and Drift "
                                "uses the new value on its next run.",
             "azure_keywrap": "Encrypted in NetBox's database with a key that never leaves Azure Key Vault. An "
-                             "administrator sets the key in NetBox's configuration."})
-        self.fields["vault_name"].help_text = "The Key Vault's name, e.g. kv-network (not its URL)."
-        self.fields["vault_secret_name"].help_text = (
-            "The secret's name in the vault. It holds one value, or JSON when there are several fields, e.g. "
-            '{"password": "...", "enable_secret": "..."}.')
+                             "administrator sets the key in NetBox's configuration.",
+            "onepassword_item": "Kept only in a 1Password vault and read when needed. Change it in 1Password.",
+            "onepassword_env": "Kept only in a 1Password Environment and read when needed. Change it in 1Password."})
+        self.fields["username"].help_text = format_html(
+            '<span data-help-when="backend={}">Leave empty to use the one in 1Password.</span>',
+            "|".join(SecretBackendChoices.READ_ONLY))
+        # Choosing a backend redraws the form, so each has its own labels.
+        labels = {"onepassword_item": ("Vault", "Item"), "onepassword_env": ("Environment", "Variable")}
+        self.fields["vault_name"].label, self.fields["vault_secret_name"].label = labels.get(
+            current_value(self, "backend"), ("Vault name", "Secret name"))
+        help_when(self.fields["vault_name"], "backend", {
+            "azure_reference": "The Key Vault's name, e.g. kv-network (not its URL).",
+            "onepassword_item": "The 1Password vault to use.",
+            "onepassword_env": "The 1Password Environment to use."})
+        help_when(self.fields["vault_secret_name"], "backend", {
+            "azure_reference": "The secret's name. It holds one value, or JSON when there are several fields, e.g. "
+                               '{"password": "...", "enable_secret": "..."}.',
+            "onepassword_item": "The item to use. Drift reads its username and password, and any fields labelled "
+                                "enable_secret, key_passphrase, community, auth_key, priv_key or api_key."})
+        self.fields["vault_secret_version"].label = "Version"
+        redraw_on_change(self.fields["backend"], never_send=CredentialTypeChoices.ALL_SECRET_FIELDS)
         self.fields["vault_secret_version"].help_text = "Leave empty to always use the latest version."
+        self._onepassword_lists()
+        keep_cleared_values(self)
+
+    def _variable_fields(self):
+        """1Password Environments: one field per username or secret, naming the variable that holds it."""
+        saved = self.instance.vault_variables
+        for name in VARIABLE_FIELDS:
+            types = [t for t, fields in CredentialTypeChoices.SECRET_FIELDS.items() if name in fields]
+            required = [t for t in types if CredentialTypeChoices.SECRET_FIELDS[t][0] == name]
+            if name == "username":
+                types, label = list(CredentialTypeChoices.NEEDS_USERNAME), "Username"
+                help_text = "The variable that holds the username. Not needed if you entered a Username above."
+            else:
+                label = SECRET_LABELS[name]
+                help_text = "Required." if required else "Optional."
+            field = self.fields[f"variable_{name}"] = forms.CharField(
+                required=False, label=f"{label} variable", help_text=help_text, initial=saved.get(name, ""))
+            show_when(field, f"type={'|'.join(types)};backend={SecretBackendChoices.ONEPASSWORD_ENVIRONMENT}")
+
+    def _onepassword_lists(self):
+        """
+        For 1Password, choose the vault or Environment and what's in it from lists. IDs are stored, so renames don't
+        matter. If 1Password can't be reached they stay text boxes, with the reason shown.
+        """
+        from ..secrets import VaultError
+        from ..secrets.onepassword import list_containers, list_entries
+
+        self.vault_titles = {}
+        for marker in ("backend_drawn_for", "vault_drawn_for"):
+            self.fields[marker] = forms.CharField(required=False, widget=forms.HiddenInput)
+        backend = current_value(self, "backend")
+        if not self.is_bound:
+            # A redraw: drop what was picked for another backend, or in another vault.
+            drawn_backend, drawn_vault = self.initial.get("backend_drawn_for"), self.initial.get("vault_drawn_for")
+            if drawn_backend and drawn_backend != backend:
+                self.initial["vault_name"] = ""
+                self._forget_choices()
+            elif drawn_backend and (drawn_vault or "") != (self.initial.get("vault_name") or ""):
+                self._forget_choices()
+        self.initial["backend_drawn_for"] = backend
+        if backend not in SecretBackendChoices.READ_ONLY:
+            self.initial["vault_drawn_for"] = self.initial.get("vault_name")
+            return
+        environment = backend == SecretBackendChoices.ONEPASSWORD_ENVIRONMENT
+        try:
+            containers = list_containers(backend)
+            vault = self._onepassword_select("vault_name", containers)
+            redraw_on_change(self.fields["vault_name"], never_send=CredentialTypeChoices.ALL_SECRET_FIELDS)
+            known = vault in [row[0] for row in containers]
+            entries = list_entries(backend, vault) if known else []
+            for name in [f"variable_{n}" for n in VARIABLE_FIELDS] if environment else ["vault_secret_name"]:
+                self._onepassword_select(name, entries)
+        except VaultError as exc:
+            self.fields["vault_name"].help_text += format_html('<div class="text-warning">{}</div>', str(exc))
+        else:
+            if not containers:
+                self.fields["vault_name"].help_text += format_html(
+                    '<div class="text-warning">{}</div>', "The 1Password service account can't read any "
+                    + ("Environments." if environment else "vaults."))
+            elif known and not entries:
+                self.fields["vault_name"].help_text += format_html(
+                    '<div class="text-warning">{}</div>', "This Environment has no variables." if environment else
+                    "This vault has no items the service account can read.")
+        self.initial["vault_drawn_for"] = self.initial.get("vault_name")
+
+    def _forget_choices(self):
+        for name in ("vault_secret_name", *(f"variable_{n}" for n in VARIABLE_FIELDS)):
+            self.initial[name] = ""
+
+    def _onepassword_select(self, name, rows):
+        """Turn a text field into a list of (value, title, note) rows. Returns the current value."""
+        value = current_value(self, name) or ""
+        titled = [row[0] for row in rows if row[1] == value]
+        if value and value not in [row[0] for row in rows]:
+            if len(titled) == 1 and not self.is_bound:  # saved by name, e.g. through the API
+                value = self.initial[name] = titled[0]
+            else:
+                rows = [(value, value, "" if titled else "not found in 1Password"), *rows]
+        old = self.fields[name]
+        self.fields[name] = forms.ChoiceField(
+            required=False, label=old.label, help_text=old.help_text, initial=old.initial,
+            choices=[("", "---------")] + [(v, f"{title} ({note})" if note else title) for v, title, note in rows])
+        self.fields[name].widget.attrs.update({k: v for k, v in old.widget.attrs.items() if k.startswith("data-")})
+        self.vault_titles.update({v: title for v, title, _ in rows if v != title})
+        return value
 
     def _post_clean(self):
         data = getattr(self, "cleaned_data", {})
@@ -1404,11 +1519,29 @@ class CredentialForm(NetBoxModelForm):
                 options.pop(key, None)
             else:
                 options[key] = value
+        options.pop("variables", None)
+        if data.get("backend") == SecretBackendChoices.ONEPASSWORD_ENVIRONMENT:
+            secrets = CredentialTypeChoices.SECRET_FIELDS.get(cred_type, ("",))
+            self.main_variable = f"variable_{secrets[0]}"
+            data["vault_secret_name"] = data.get(self.main_variable) or ""
+            fields = (*(["username"] if cred_type in CredentialTypeChoices.NEEDS_USERNAME else []), *secrets[1:])
+            variables = {n: data[f"variable_{n}"] for n in fields if data.get(f"variable_{n}")}
+            if variables:
+                options["variables"] = variables
+        titles = {v: self.vault_titles[v] for v in (data.get("vault_name"), data.get("vault_secret_name"))
+                  if v in self.vault_titles}
+        options.pop("vault_titles", None)
+        if titles:
+            options["vault_titles"] = titles
         self.instance.options = options
         super()._post_clean()
 
     def clean(self):
         super().clean()
+        if self.cleaned_data.get("backend") in SecretBackendChoices.READ_ONLY:
+            # The secret fields are hidden for these; ignore anything typed before the backend was chosen.
+            for name in (*CredentialTypeChoices.ALL_SECRET_FIELDS, "clear_secrets"):
+                self.cleaned_data[name] = None
         cred_type = self.cleaned_data.get("type")
         allowed = set(CredentialTypeChoices.SECRET_FIELDS.get(cred_type, ()))
         supplied = {n for n in CredentialTypeChoices.ALL_SECRET_FIELDS if self.cleaned_data.get(n)}
@@ -1425,6 +1558,12 @@ class CredentialForm(NetBoxModelForm):
             if supplied and backend == SecretBackendChoices.LOCAL and not crypto.is_configured():
                 raise ValidationError("No key-encryption key (DRIFT_KEK) is configured; secrets cannot be stored.")
         return self.cleaned_data
+
+    def _update_errors(self, errors):
+        if getattr(self, "main_variable", None) in self.fields:
+            _move_errors(self, errors, {"vault_secret_name": self.main_variable})
+        if not hasattr(errors, "error_dict") or errors.error_dict:
+            super()._update_errors(errors)
 
     def save(self, *args, **kwargs):
         from utilities.exceptions import AbortRequest

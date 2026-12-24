@@ -43,6 +43,21 @@ def driver_for(device):
 MAX_ADDRESSES = 3
 
 
+def openssh_key(text, passphrase=None):
+    """A PKCS#8 private key ("BEGIN PRIVATE KEY", as 1Password returns) in the OpenSSH format Paramiko needs."""
+    if "BEGIN PRIVATE KEY" not in text and "BEGIN ENCRYPTED PRIVATE KEY" not in text:
+        return text
+    from cryptography.hazmat.primitives import serialization
+
+    password = passphrase.encode() if passphrase and "BEGIN ENCRYPTED" in text else None
+    try:
+        key = serialization.load_pem_private_key(text.strip().encode(), password)
+        return key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
+                                 serialization.NoEncryption()).decode()
+    except Exception:
+        return text  # the caller reports that the key could not be loaded
+
+
 class AddressUnusable(CollectorError):
     """SSH can't be reached at this address (refused or unreachable): another of the device's addresses may work."""
 
@@ -380,7 +395,7 @@ class DeviceCollector(DeviceTargetsMixin, Collector):
         for the prompt after login (read_timeout_override; Netmiko otherwise waits a fixed 20 s, which slow switches
         exceed). _logged_in() then switches reads to the command timeout.
         """
-        params = {"device_type": device_type, "host": host, "port": port, "username": credential.username,
+        params = {"device_type": device_type, "host": host, "port": port, "username": credential.login_username,
                   "timeout": timeout, "conn_timeout": login_timeout, "auth_timeout": login_timeout,
                   "banner_timeout": login_timeout, "read_timeout_override": max(login_timeout, 20),
                   "fast_cli": False}
@@ -389,10 +404,10 @@ class DeviceCollector(DeviceTargetsMixin, Collector):
 
             import paramiko
 
-            key = None
+            key, text = None, openssh_key(secrets.get("private_key", ""), secrets.get("key_passphrase"))
             for key_class in (paramiko.Ed25519Key, paramiko.ECDSAKey, paramiko.RSAKey):
                 try:
-                    key = key_class.from_private_key(io.StringIO(secrets.get("private_key", "")),
+                    key = key_class.from_private_key(io.StringIO(text),
                                                      password=secrets.get("key_passphrase") or None)
                     break
                 except Exception:
@@ -468,7 +483,7 @@ class DeviceCollector(DeviceTargetsMixin, Collector):
                     "read_timeout_override": max(login_timeout, 20)}
         if credential.type == C.SSH_KEY:
             optional.update(key_file=None, use_keys=True)
-        device = driver(hostname=host, username=credential.username, password=secrets.get("password", ""),
+        device = driver(hostname=host, username=credential.login_username, password=secrets.get("password", ""),
                         timeout=timeout, optional_args=optional)
         try:
             device.open()

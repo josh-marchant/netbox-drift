@@ -23,6 +23,8 @@ Saved UI settings reach every NetBox and worker process within 30 seconds.
 | `kek_file` | `None` | Root-readable file with the same format. |
 | `azure_vault_url_template` | `https://{vault}.vault.azure.net` | URL for a credential's vault name. |
 | `azure_keywrap_key_id` | `None` | Key Vault key ID used for key-wrap mode, e.g. `https://<vault>.vault.azure.net/keys/<key>`; the version is optional. |
+| `onepassword_token_env` | `OP_SERVICE_ACCOUNT_TOKEN` | Environment variable with the 1Password service account token. |
+| `onepassword_token_file` | `None` | File with the token instead, e.g. a Docker secret. Used first when set. |
 | `vault_cache_seconds` | `0` | Optional in-memory cache of vault reads inside the worker. Never written to disk, Redis or the database. |
 
 ## Detection

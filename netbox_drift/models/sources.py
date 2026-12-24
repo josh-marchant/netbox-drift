@@ -358,7 +358,7 @@ class Credential(NetBoxModel):
     secret_fields_set = models.JSONField(default=list, blank=True, editable=False)
     # Reference backends: where the secret lives; NetBox never holds a copy.
     vault_name = models.CharField(max_length=200, blank=True,
-                                  help_text="Azure Key Vault name")
+                                  help_text="Azure Key Vault name, or 1Password vault or Environment")
     vault_secret_name = models.CharField(max_length=200, blank=True)
     vault_secret_version = models.CharField(max_length=100, blank=True)
     rotation_due = models.DateField(null=True, blank=True)
@@ -387,6 +387,45 @@ class Credential(NetBoxModel):
         return CredentialTypeChoices.SECRET_FIELDS.get(self.type, ())
 
     @property
+    def login_username(self):
+        """The username to log in with: NetBox's, or else the one read from the vault with the secret."""
+        return self.username or getattr(self, "vault_username", "")
+
+    def _vault_title(self, value):
+        """1Password IDs are stored so that renames don't matter; the form keeps the title they had, to show."""
+        titles = (self.options or {}).get("vault_titles")
+        return titles.get(value, value) if isinstance(titles, dict) else value
+
+    @property
+    def vault_label(self):
+        return self._vault_title(self.vault_name)
+
+    @property
+    def vault_secret_label(self):
+        return self._vault_title(self.vault_secret_name)
+
+    @property
+    def vault_variables(self):
+        """
+        1Password Environments: {field: variable name}. vault_secret_name is the main secret's variable; any others
+        (username, enable_secret...) are in options["variables"].
+        """
+        if self.backend != SecretBackendChoices.ONEPASSWORD_ENVIRONMENT or not self.secret_field_names:
+            return {}
+        others = (self.options or {}).get("variables")
+        others = others if isinstance(others, dict) else {}
+        names = {**others, self.secret_field_names[0]: self.vault_secret_name.strip()}
+        return {field: str(names[field]) for field in ("username", *self.secret_field_names) if names.get(field)}
+
+    @property
+    def vault_variable_rows(self):
+        return [(field.replace("_", " ").capitalize(), name) for field, name in self.vault_variables.items()]
+
+    @property
+    def in_vault(self):
+        return self.backend in SecretBackendChoices.REFERENCE
+
+    @property
     def is_set(self):
         if self.backend in SecretBackendChoices.REFERENCE:
             return bool(self.vault_secret_name)
@@ -397,6 +436,13 @@ class Credential(NetBoxModel):
 
     def clean(self):
         super().clean()
+        if self.backend in SecretBackendChoices.READ_ONLY:
+            from ..secrets.onepassword import onepassword_errors
+
+            self.vault_secret_version = ""  # always the current value
+            if errors := onepassword_errors(self):
+                raise ValidationError(errors)
+            return
         if self.backend in SecretBackendChoices.REFERENCE and not self.vault_secret_name:
             raise ValidationError({"vault_secret_name": "Reference backends need the secret's name in the vault."})
         if self.backend == SecretBackendChoices.AZURE_REFERENCE and not self.vault_name:

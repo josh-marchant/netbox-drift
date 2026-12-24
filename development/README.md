@@ -39,7 +39,7 @@ docker exec netbox-drift-dev-drift-netbox-1 sh -c "cd /opt/netbox/netbox && /opt
 | --- | --- |
 | `test_units` | Normalisers, comparators, Dell OS6/OS10 and IOS parsers (captured-format samples), JSON Schema, config diff |
 | `test_snmp` | SNMP mapping for Dell OS6 (DNOS switchports, stack service tags), Dell OS10 (Q-BRIDGE membership, LAG keys, inventory names) and Cisco (VTP, CDP, PAgP); column walking: GETNEXT for LLDP, bulk retry, partial columns dropped, required columns |
-| `test_secrets` | Envelope encryption, tamper detection, KEK rotation command, Azure reference/key-wrap (mocked), cache, log masking, export-template guard |
+| `test_secrets` | Envelope encryption, tamper detection, KEK rotation command, Azure reference/key-wrap (mocked), 1Password items and Environments (fake SDK client), cache, log masking, export-template guard |
 | `test_processing` | Every check family, matching (serial, hostname, management IP, ambiguous, duplicate IP hosts), missing grace, resolve/reopen/flapping, suppression expiry, instance-only dismissal, scope filters, NetBox-owned fields, multi-source priority, cabling, config compliance, virtualisation, compliance rules |
 | `test_remediation` | Permissions and object constraints, change-log attribution, stale rollback of a whole run, dry run, required inputs, cable creation, status changes, review view |
 | `test_alerts` | Rule filters, recipient routing and de-duplication, throttling, acknowledged/flapping exclusion, item cap, quiet hours, digest schedule and content, escalation, retries, custom SMTP, template overrides and sandbox |

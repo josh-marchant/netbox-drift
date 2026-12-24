@@ -11,6 +11,7 @@ from dcim.models import Device
 from extras.models import ConfigTemplate
 from utilities.testing import TestCase
 
+from ..choices import CredentialTypeChoices
 from ..models import (
     AlertRecipient, AlertRule, Credential, CredentialAssignment, DataSource, Deviation, NotificationLog, Observation,
     RemediationRun, SiteMapping, Snapshot, Suppression,
@@ -1631,6 +1632,90 @@ class ViewTests(TestCase):
         self.assertFalse(Credential.objects.filter(name="kv-cred").exists())
         response = self.client.post(add, {**data, "vault_name": "attacker.example.com/#"})
         self.assertIn("vault_name", response.context["form"].errors)
+
+    @drift_settings(onepassword_token_file=None, onepassword_token_env="DRIFT_TEST_UNSET")
+    def test_credential_form_for_1password(self):
+        """Without a service account the fields stay text boxes and say why."""
+        add = reverse("plugins:netbox_drift:credential_add")
+        self.assertContains(self.get(f"{add}?backend=onepassword_item"), "No 1Password service account is configured")
+        data = {"name": "op-cred", "type": "ssh_password", "backend": "onepassword_item", "vault_name": "Network",
+                "vault_secret_name": "core switches", "password": "typed-before-choosing"}
+        response = self.client.post(add, data)
+        self.assertEqual(response.status_code, 302, response.context and response.context["form"].errors)
+        credential = Credential.objects.get(name="op-cred")
+        self.assertEqual((credential.ciphertext, credential.secret_fields_set), ("", []))  # hidden field ignored
+        page = self.get(credential.get_absolute_url())
+        self.assertContains(page, "in vault")
+        self.assertContains(page, "From 1Password")
+        env = {**data, "name": "op-env", "backend": "onepassword_env", "variable_username": "WHO",
+               "variable_enable_secret": "Enable-1", "variable_community": "not for this type"}
+        response = self.client.post(add, env)
+        self.assertIn("variable_password", response.context["form"].errors)  # the main secret, by its own field
+        response = self.client.post(add, {**env, "variable_password": "My Pass"})
+        self.assertEqual(response.status_code, 302, response.context and response.context["form"].errors)
+        credential = Credential.objects.get(name="op-env")
+        self.assertEqual(credential.vault_variables,
+                         {"password": "My Pass", "username": "WHO", "enable_secret": "Enable-1"})
+        self.assertContains(self.get(credential.get_absolute_url()), "Enable-1")
+        form = self.get(reverse("plugins:netbox_drift:credential_edit", args=[credential.pk])).context["form"]
+        self.assertEqual([form.fields[f"variable_{n}"].initial for n in ("username", "password", "enable_secret")],
+                         ["WHO", "My Pass", "Enable-1"])
+        form = self.get(add).context["form"]
+        self.assertNotIn("onepassword", form.fields["password"].widget.attrs["data-show-when"])
+
+    def test_editing_1password_variables_keeps_the_saved_ones(self):
+        credential = Credential.objects.create(
+            name="op-vars", type="ssh_password", backend="onepassword_env", vault_name="e1", vault_secret_name="pw-1",
+            options={"variables": {"username": "WHO", "enable_secret": "Enable-1"}})
+        self.assertEqual(credential.vault_variable_rows,
+                         [("Username", "WHO"), ("Password", "pw-1"), ("Enable secret", "Enable-1")])
+        edit = reverse("plugins:netbox_drift:credential_edit", args=[credential.pk])
+        onepassword = "netbox_drift.secrets.onepassword."
+        with mock.patch(onepassword + "list_containers", return_value=[("e1", "Drift", "")]), \
+                mock.patch(onepassword + "list_entries", return_value=[(n, n, "") for n in ("Enable-1", "WHO", "pw-1")]):
+            page = self.get(edit)
+            for name in ("Enable-1", "WHO", "pw-1"):
+                self.assertContains(page, f'<option value="{name}" selected>{name}</option>', count=1, html=True)
+            form = page.context["form"]
+            values = {name: form[name].value() for name in form.fields}
+            response = self.client.post(edit, {k: v for k, v in values.items() if v not in (None, "", [])})
+        self.assertEqual(response.status_code, 302, response.context and response.context["form"].errors)
+        saved = credential.vault_variables
+        credential = Credential.objects.get(pk=credential.pk)
+        self.assertEqual(credential.vault_variables, saved)
+
+    def test_credential_form_lists_1password(self):
+        add = reverse("plugins:netbox_drift:credential_add")
+        vaults, items = [("v1", "Network", ""), ("v2", "Servers", "")], [("i1", "core switches", "Login")]
+        onepassword = "netbox_drift.secrets.onepassword."
+        with mock.patch(onepassword + "list_containers", return_value=vaults), \
+                mock.patch(onepassword + "list_entries", return_value=items) as entries:
+            form = self.get(f"{add}?backend=onepassword_item&vault_name=v1").context["form"]
+            self.assertEqual([c[1] for c in form.fields["vault_name"].choices], ["---------", "Network", "Servers"])
+            self.assertEqual(form.fields["vault_secret_name"].choices[1], ("i1", "core switches (Login)"))
+            entries.assert_called_with("onepassword_item", "v1")
+            self.assertEqual((form.fields["vault_name"].label, form.fields["vault_secret_name"].label), ("Vault", "Item"))
+            for name in ("backend", "vault_name"):  # a redraw sends the form in the URL: never a secret
+                skipped = form.fields[name].widget.attrs["hx-params"].removeprefix("not ").split(",")
+                self.assertEqual(set(skipped), set(CredentialTypeChoices.ALL_SECRET_FIELDS))
+            # Choices made for another backend or vault are dropped on a redraw.
+            redraw = f"{add}?redrawn=1&vault_name=v2&vault_secret_name=i1&vault_drawn_for=v1"
+            form = self.get(f"{redraw}&backend=onepassword_item&backend_drawn_for=onepassword_item").context["form"]
+            self.assertEqual((form.initial["vault_name"], form.initial["vault_secret_name"]), ("v2", ""))
+            form = self.get(f"{redraw}&backend=onepassword_item&backend_drawn_for=azure_reference").context["form"]
+            self.assertEqual(form.initial["vault_name"], "")
+            response = self.client.post(add, {"name": "op-list", "type": "ssh_password", "backend": "onepassword_item",
+                                              "vault_name": "v1", "vault_secret_name": "i1"})
+            self.assertEqual(response.status_code, 302, response.context and response.context["form"].errors)
+            credential = Credential.objects.get(name="op-list")
+            self.assertEqual((credential.vault_name, credential.vault_label), ("v1", "Network"))
+            page = self.get(credential.get_absolute_url())
+            self.assertContains(page, "core switches")
+            # Saved by name through the API: the form finds the matching entry.
+            Credential.objects.filter(pk=credential.pk).update(vault_name="Servers", vault_secret_name="gone")
+            form = self.get(reverse("plugins:netbox_drift:credential_edit", args=[credential.pk])).context["form"]
+            self.assertEqual(form.initial["vault_name"], "v2")
+            self.assertIn(("gone", "gone (not found in 1Password)"), form.fields["vault_secret_name"].choices)
 
     def test_widgets_render(self):
         request = mock.Mock(user=self.user)

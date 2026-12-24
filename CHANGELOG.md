@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **1Password:** credentials can be read from a 1Password vault item or Environment through a service account, picked
+  from lists on the form. Read only. The username can come from 1Password too. Needs the new `onepassword` extra.
+- SSH private keys in PKCS#8 format ("BEGIN PRIVATE KEY") now work.
 - **Removed:** the HashiCorp Vault and AWS Secrets Manager credential backends, their settings (`hashicorp_*`,
   `aws_region`) and the `aws` extra. Move any credential that uses them to another backend before upgrading.
 

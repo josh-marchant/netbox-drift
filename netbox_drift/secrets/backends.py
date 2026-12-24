@@ -86,6 +86,7 @@ class SecretBackend:
 
     name = None
     reference = False
+    read_only = False
 
     def get(self, credential):
         raise NotImplementedError
@@ -293,10 +294,15 @@ class AzureReferenceBackend(SecretBackend):
         return secret
 
 
+# Imported here because it builds on the classes above.
+from .onepassword import OnePasswordEnvironmentBackend, OnePasswordItemBackend  # noqa: E402
+
 BACKENDS = {
     SecretBackendChoices.LOCAL: LocalBackend(),
     SecretBackendChoices.AZURE_KEYWRAP: AzureKeyWrapBackend(),
     SecretBackendChoices.AZURE_REFERENCE: AzureReferenceBackend(),
+    SecretBackendChoices.ONEPASSWORD_ITEM: OnePasswordItemBackend(),
+    SecretBackendChoices.ONEPASSWORD_ENVIRONMENT: OnePasswordEnvironmentBackend(),
 }
 
 

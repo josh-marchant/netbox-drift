@@ -206,7 +206,7 @@ class VCenterCollector(Collector):
         try:
             with secret_scope():
                 secrets = resolve_secrets(credential)
-                self.si = SmartConnect(host=params["host"], user=credential.username, pwd=secrets.get("password", ""),
+                self.si = SmartConnect(host=params["host"], user=credential.login_username, pwd=secrets.get("password", ""),
                                        port=int(params.get("port", 443)), sslContext=context,
                                        connectionPoolTimeout=self.source.timeout,
                                        httpConnectionTimeout=self.http_timeout)
@@ -215,7 +215,7 @@ class VCenterCollector(Collector):
             message = sanitise(f"{type(exc).__name__}: {getattr(exc, 'msg', '') or exc}")[:300]
             if "InvalidLogin" in type(exc).__name__ or "incorrect user name or password" in message.lower():
                 self.note_credential(credential, False, message)
-                username = credential.username or ""
+                username = credential.login_username or ""
                 hint = "" if "@" in username or "\\" in username else \
                     " (vCenter usually expects user@domain, e.g. user@vsphere.local)"
                 raise AuthenticationFailed(f"vCenter login failed: {type(exc).__name__}{hint}") from None

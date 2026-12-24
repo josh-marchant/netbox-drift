@@ -67,7 +67,7 @@ class FakeResponse:
 def fake_client(responses=None, host=HOST, options=None):
     """A RedfishClient whose HTTP session answers from `responses` ({path: {status, body}}), recording each path."""
     responses = redfish_fixture() if responses is None else responses
-    client = redfish.RedfishClient(host, SimpleNamespace(username="reader", options=options or {}, name="c"),
+    client = redfish.RedfishClient(host, SimpleNamespace(login_username="reader", options=options or {}, name="c"),
                                    {"password": "pw"})
     client.calls = []
 

@@ -244,6 +244,16 @@ class RestAPITests(TestCase):
         credential.refresh_from_db()
         self.assertEqual((credential.backend, credential.ciphertext), ("azure_reference", ""))
 
+    def test_1password_credentials_are_read_only(self):
+        body = {"name": "op", "type": "ssh_password", "backend": "onepassword_item", "vault_name": "Network",
+                "vault_secret_name": "core switches"}
+        url = reverse(f"{API}:credential-list")
+        refused = self.api.post(url, {**body, "password": "typed-pw"}, format="json")
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("only reads from 1Password", refused.content.decode())
+        self.assertNotIn("typed-pw", refused.content.decode())
+        self.assertEqual(self.api.post(url, body, format="json").status_code, 201)
+
     def test_token_rotation_endpoint(self):
         external = DataSource.objects.create(name="ext", type="external")
         response = self.api.post(reverse(f"{API}:datasource-rotate-token", args=[external.pk]))

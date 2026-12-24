@@ -1,8 +1,12 @@
 """Credential store: envelope encryption, KEK rotation, vault backends (mocked), write-only handling, masking."""
+import asyncio
 import datetime
 import io
 import json
 import logging
+import os
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest import mock
 
@@ -11,7 +15,7 @@ from django.core.management import CommandError, call_command
 from django.test import TestCase
 
 from ..models import Credential
-from ..secrets import crypto, resolve_secrets, sanitise, secret_scope, store_secrets, sync_storage, test_access
+from ..secrets import crypto, onepassword, resolve_secrets, sanitise, secret_scope, store_secrets, sync_storage, test_access
 from ..secrets.backends import VaultError, VaultNotFound, clear_cache
 from ..secrets.masking import SecretMaskingFilter
 from .utils import TEST_KEK, TEST_KEK_2, drift_settings
@@ -307,6 +311,239 @@ class VaultBackendTests(TestCase):
                 mock.patch("netbox_drift.secrets.backends.azure_unwrap_key", side_effect=VaultError("denied")):
             with self.assertRaisesMessage(CommandError, "nothing changed"):
                 call_command("drift_rotate_kek", stdout=io.StringIO())
+
+
+def op_field(id, value, title=None, kind="Concealed", section=None):
+    return SimpleNamespace(id=id, title=title or id, value=value, field_type=kind, section_id=section)
+
+
+def op_entry(id, title):
+    return SimpleNamespace(id=id, title=title)
+
+
+LOGIN = [op_field("username", "op-user", kind="Text"), op_field("password", "op-pass"),
+         op_field("x1", "op-enable", title="Enable secret", section="s1")]
+
+
+@drift_settings(onepassword_token_file=None)
+class OnePasswordTests(TestCase):
+    """Both 1Password backends against a fake SDK client. The event loop and threading are real."""
+
+    def setUp(self):
+        clear_cache()
+        onepassword._after_fork()  # a fresh session: no IDs remembered from another test
+        self.client = mock.Mock()
+        self.client.vaults.list = mock.AsyncMock(return_value=[op_entry("v1", "Network")])
+        self.client.items.list = mock.AsyncMock(return_value=[op_entry("i1", "core switches")])
+        self.client.items.get = mock.AsyncMock(return_value=SimpleNamespace(fields=LOGIN))
+        self.client.environments.list = mock.AsyncMock(return_value=[SimpleNamespace(id="e1", name="Drift")])
+        self.variables = {"CORE_SW_USERNAME": "env-user", "CORE_SW_PASSWORD": "env-pass", "anything-goes": "second-pass"}
+        self.client.environments.list_secrets = mock.AsyncMock(
+            side_effect=lambda env, reveal: [SimpleNamespace(name=n) for n in self.variables])
+        self.client.environments.get_secret = mock.AsyncMock(
+            side_effect=lambda env, name, reveal: SimpleNamespace(value=self.variables[name]))
+        for patcher in (mock.patch.object(onepassword._Session, "get_client", mock.AsyncMock(return_value=self.client)),
+                        mock.patch.dict("os.environ", {"OP_SERVICE_ACCOUNT_TOKEN": "ops_test"})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def item(self, **kwargs):
+        return Credential(**{"name": "op", "type": "ssh_password", "backend": "onepassword_item",
+                             "vault_name": "Network", "vault_secret_name": "core switches", **kwargs})
+
+    def environment(self, **kwargs):
+        return self.item(**{"backend": "onepassword_env", "vault_name": "Drift", "vault_secret_name": "CORE_SW_PASSWORD",
+                            "options": {"variables": {"username": "CORE_SW_USERNAME"}}, **kwargs})
+
+    def test_item_by_name_and_by_id(self):
+        for vault, name in (("Network", "core switches"), ("v1", "i1")):
+            credential = self.item(vault_name=vault, vault_secret_name=name)
+            self.assertEqual(resolve_secrets(credential), {"password": "op-pass", "enable_secret": "op-enable"})
+            self.assertEqual(credential.login_username, "op-user")
+            self.client.items.get.assert_called_with("v1", "i1")
+
+    def test_ids_are_looked_up_once(self):
+        for _ in range(3):
+            resolve_secrets(self.item())
+        self.assertEqual((self.client.vaults.list.call_count, self.client.items.list.call_count), (1, 1))
+        self.assertEqual(self.client.items.get.call_count, 3)  # the secret itself is always read again
+        with drift_settings(vault_cache_seconds=60):
+            resolve_secrets(self.item())
+            cached = self.item()
+            resolve_secrets(cached)
+            self.assertEqual(self.client.items.get.call_count, 4)
+            self.assertEqual(cached.login_username, "op-user")
+
+    def test_replaced_item_is_looked_up_again(self):
+        resolve_secrets(self.item())
+        self.client.items.get.side_effect = Exception("item not found")
+        with self.assertRaises(VaultNotFound):
+            resolve_secrets(self.item())
+        self.client.items.get.side_effect = None
+        self.client.items.list.return_value = [op_entry("i2", "core switches")]
+        resolve_secrets(self.item())
+        self.client.items.get.assert_called_with("v1", "i2")
+
+    def test_netbox_username_wins_and_the_vaults_is_never_saved(self):
+        credential = self.item(username="typed")
+        resolve_secrets(credential)
+        self.assertEqual(credential.login_username, "typed")
+        credential = self.item()
+        resolve_secrets(credential)
+        credential.save()
+        credential.refresh_from_db()
+        self.assertEqual(credential.username, "")
+        self.assertNotIn("op-user", json.dumps(credential.serialize_object(), default=str))
+
+    def test_item_fields_for_each_type(self):
+        cases = [
+            ("api_token", [op_field("credential", "k1")], {"api_key": "k1"}),
+            ("meraki_api_key", [op_field("password", "k2")], {"api_key": "k2"}),
+            ("snmp_v2c", [op_field("password", "no"), op_field("a", "c1", title="Community")], {"community": "c1"}),
+            ("snmp_v3", [op_field("a", "k", title="auth-key"), op_field("b", "p", title="PRIV KEY")],
+             {"auth_key": "k", "priv_key": "p"}),
+            ("ssh_key", [op_field("private_key", "pem", kind="SshKey")], {"private_key": "pem"}),
+            ("ssh_key", [op_field("zz", "pem", title="my key", kind="SshKey")], {"private_key": "pem"}),
+        ]
+        for kind, fields, expected in cases:
+            self.client.items.get.return_value = SimpleNamespace(fields=fields)
+            self.assertEqual(resolve_secrets(self.item(type=kind)), expected, kind)
+
+    def test_never_returns_a_login_without_its_main_secret(self):
+        self.client.items.get.return_value = SimpleNamespace(fields=[op_field("username", "u"), op_field("password", "")])
+        with self.assertRaisesMessage(VaultError, "has no 'password' value"):
+            resolve_secrets(self.item())
+        self.variables.pop("CORE_SW_PASSWORD")
+        with self.assertRaisesMessage(VaultError, "'CORE_SW_PASSWORD'"):
+            resolve_secrets(self.environment())
+
+    def test_ambiguous_names_are_refused(self):
+        self.client.items.list.return_value = [op_entry("i1", "core switches"), op_entry("i2", "core switches")]
+        with self.assertRaisesMessage(VaultError, "Enter the ID"):
+            resolve_secrets(self.item())
+        self.client.items.get.return_value = SimpleNamespace(fields=[
+            op_field("password", "p"), op_field("a", "e1", title="enable secret"),
+            op_field("b", "e2", title="enable_secret")])
+        with self.assertRaisesMessage(VaultError, "more than one 'enable_secret' field"):
+            resolve_secrets(self.item(vault_secret_name="i1"))
+
+    def test_environment_reads_only_its_own_variables(self):
+        credential = self.environment()
+        self.assertEqual(resolve_secrets(credential), {"password": "env-pass"})
+        self.assertEqual(credential.login_username, "env-user")
+        self.client.environments.list_secrets.assert_called_once_with("e1", False)  # names, not values
+        self.assertEqual({c.args[1] for c in self.client.environments.get_secret.call_args_list},
+                         {"CORE_SW_USERNAME", "CORE_SW_PASSWORD"})
+        # Variables can be called anything, and fields share them if told to.
+        credential = self.environment(vault_secret_name="anything-goes", options={"variables": {
+            "enable_secret": "anything-goes", "community": "not for this type"}})
+        self.assertEqual(resolve_secrets(credential), {"password": "second-pass", "enable_secret": "second-pass"})
+        self.assertEqual(credential.login_username, "")
+        with self.assertRaisesMessage(VaultNotFound, "'GONE' was not found in the Environment 'Drift'"):
+            resolve_secrets(self.environment(options={"variables": {"username": "GONE"}}))
+
+    def test_unknown_environment(self):
+        ok, message = test_access(self.environment(vault_name="Nope"))
+        self.assertIn("The Environment 'Nope' was not found", message)
+
+    def test_netbox_never_writes(self):
+        for credential in (self.item(), self.environment()):
+            with self.assertRaisesMessage(VaultError, "only reads from 1Password"):
+                store_secrets(credential, {"password": "new"})
+
+    def test_moving_from_local_keeps_the_copy_until_readable(self):
+        credential = Credential(name="move", type="ssh_password", backend="local")
+        store_secrets(credential, {"password": "p"})
+        credential.backend, credential.vault_name, credential.vault_secret_name = "onepassword_item", "Network", "gone"
+        with self.assertRaisesMessage(VaultError, "stored copy was kept"):
+            sync_storage(credential)
+        self.assertTrue(credential.ciphertext)
+        credential.vault_secret_name = "core switches"
+        sync_storage(credential)
+        self.assertEqual((credential.ciphertext, credential.username), ("", ""))
+
+    def test_errors_say_what_to_fix_without_the_sdks_text(self):
+        limited = type("RateLimitExceededException", (Exception,), {})
+        for error, expected in ((limited("canary"), "request limit"),
+                                (Exception("invalid service account token canary"), "did not accept"),
+                                (Exception("item not found canary"), "was not found"),
+                                (Exception("network error canary"), "could not be reached"),
+                                (Exception("canary"), "returned an error")):
+            self.client.items.get.side_effect = error
+            ok, message = test_access(self.item())
+            self.assertFalse(ok)
+            self.assertIn(expected, message)
+            self.assertNotIn("canary", message)
+            self.assertEqual(sanitise(message), message)  # masking must not garble our own wording
+        self.client.items.get.side_effect = None
+        self.variables.pop("CORE_SW_PASSWORD")
+        message = test_access(self.environment())[1]
+        self.assertEqual(sanitise(message), message)
+
+    def test_slow_reads_time_out(self):
+        async def slow(*args):
+            await asyncio.sleep(5)
+
+        self.client.items.get.side_effect = slow
+        with mock.patch.object(onepassword, "TIMEOUT", 0.1), self.assertRaisesMessage(VaultError, "not be reached"):
+            resolve_secrets(self.item())
+
+    def test_many_threads_at_once(self):
+        with ThreadPoolExecutor(16) as pool:
+            results = list(pool.map(lambda _: resolve_secrets(self.item())["password"], range(64)))
+        self.assertEqual(set(results), {"op-pass"})
+
+    def test_token_sources(self):
+        self.assertEqual(onepassword.service_account_token(), "ops_test")
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as handle:
+            handle.write("ops_from_file\n")
+        self.addCleanup(os.unlink, handle.name)
+        with drift_settings(onepassword_token_file=handle.name):
+            self.assertEqual(onepassword.service_account_token(), "ops_from_file")
+        with drift_settings(onepassword_token_file="/nowhere/token"), self.assertRaises(VaultError):
+            onepassword.service_account_token()
+        with mock.patch.dict("os.environ", {"OP_SERVICE_ACCOUNT_TOKEN": ""}), \
+                self.assertRaisesMessage(VaultError, "No 1Password service account"):
+            resolve_secrets(self.item())
+        self.assertNotIn("ops_abc", sanitise("using ops_abcdefghijklmnopqrstuvwxyz0123456789"))
+
+    def test_details_are_checked(self):
+        for credential, field in ((self.item(vault_name=""), "vault_name"),
+                                  (self.item(vault_secret_name=" "), "vault_secret_name"),
+                                  (self.environment(vault_secret_name=""), "vault_secret_name")):
+            with self.assertRaises(ValidationError) as caught:
+                credential.clean()
+            self.assertIn(field, caught.exception.message_dict)
+        credential = self.item(vault_secret_version="3")
+        credential.clean()
+        self.assertEqual(credential.vault_secret_version, "")
+
+    def test_access_says_where_the_username_comes_from(self):
+        self.assertIn("comes from 1Password", test_access(self.item())[1])
+        self.assertIn("comes from NetBox", test_access(self.item(username="u"))[1])
+        self.client.items.get.return_value = SimpleNamespace(fields=[op_field("password", "p")])
+        self.assertIn("neither", test_access(self.item())[1])
+
+
+class PrivateKeyFormatTests(TestCase):
+    def test_pkcs8_keys_load(self):
+        """1Password returns PKCS#8 keys, which Paramiko can't read."""
+        from cryptography.hazmat.primitives import serialization as s
+        from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
+
+        from ..collectors.devices import DeviceCollector
+
+        for key in (ed25519.Ed25519PrivateKey.generate(), ec.generate_private_key(ec.SECP256R1()),
+                    rsa.generate_private_key(65537, 2048)):
+            for phrase in (None, "pass phrase"):
+                protection = s.BestAvailableEncryption(phrase.encode()) if phrase else s.NoEncryption()
+                pem = key.private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, protection).decode()
+                credential = Credential(name="k", type="ssh_key")
+                credential.vault_username = "op-user"
+                params = DeviceCollector._netmiko_params(None, "dell_os10", "192.0.2.1", 22, credential,
+                                                         {"private_key": pem, "key_passphrase": phrase}, 10)
+                self.assertIsNotNone(params["pkey"])
+                self.assertEqual(params["username"], "op-user")
 
 
 class ExportTemplateGuardTests(TestCase):

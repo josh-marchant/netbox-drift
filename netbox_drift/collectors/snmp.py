@@ -191,7 +191,7 @@ def _auth(hlapi, credential, secrets):
     priv_proto = {"des": hlapi.usmDESPrivProtocol, "aes": hlapi.usmAesCfb128Protocol,
                   "aes128": hlapi.usmAesCfb128Protocol, "aes256": hlapi.usmAesCfb256Protocol}.get(
         options.get("priv_protocol", "aes"), hlapi.usmAesCfb128Protocol)
-    return hlapi.UsmUserData(credential.username, authKey=secrets.get("auth_key") or None,
+    return hlapi.UsmUserData(credential.login_username, authKey=secrets.get("auth_key") or None,
                              privKey=secrets.get("priv_key") or None, authProtocol=auth_proto,
                              privProtocol=priv_proto if secrets.get("priv_key") else hlapi.usmNoPrivProtocol)
 

@@ -125,7 +125,15 @@ class CredentialTable(NetBoxTable):
         default_columns = ("name", "type", "backend", "username", "secret", "rotation_due", "last_used",
                            "failure_count")
 
+    def render_vault_name(self, record):
+        return record.vault_label
+
+    def render_vault_secret_name(self, record):
+        return record.vault_secret_label
+
     def render_secret(self, record):
+        if record.in_vault:
+            return mark_safe('<span class="badge text-bg-blue">in vault</span>')
         if record.is_set:
             return mark_safe('<span class="badge text-bg-green">set</span>')
         return mark_safe('<span class="badge text-bg-gray">not set</span>')

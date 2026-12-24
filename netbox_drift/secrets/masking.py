@@ -5,9 +5,10 @@ import threading
 
 _local = threading.local()
 
-# Patterns that look like secrets even when we do not know the value.
+# Patterns that look like secrets even when we do not know the value. "1Password" is a product name, not a label.
 _PATTERNS = [
-    (re.compile(r"(?i)(password|passwd|secret|community|api[_-]?key|token|authorization)(\s*[=:]\s*|\s+)(\S+)"),
+    (re.compile(r"\bops_[A-Za-z0-9_-]{20,}"), "[redacted]"),  # 1Password service account
+    (re.compile(r"(?i)(?<!\b1)(password|passwd|secret|community|api[_-]?key|token|authorization)(\s*[=:]\s*|\s+)(\S+)"),
      r"\1\2[redacted]"),
     (re.compile(r"(?i)(bearer|token)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 [redacted]"),
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),

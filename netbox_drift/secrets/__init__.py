@@ -1,7 +1,7 @@
 """Credential secret handling. Secrets are decrypted only here, inside the worker, at connection time."""
 from django.utils import timezone
 
-from ..choices import SecretBackendChoices
+from ..choices import CredentialTypeChoices, SecretBackendChoices
 from .backends import VaultError, VaultNotFound, clear_cache, get_backend
 from .crypto import EncryptionError
 from .masking import register_secret, sanitise, secret_scope
@@ -29,6 +29,8 @@ def store_secrets(credential, values, merge=True):
     backend = get_backend(credential.backend)
     if backend.reference:
         if new:
+            if backend.read_only:
+                backend.set(credential, new)  # says why not
             values = new if allowed == set(new) else {**_values_to_keep(credential, backend), **new}
             backend.set(credential, values)
             credential.secret_fields_set = sorted(values)
@@ -77,7 +79,7 @@ def sync_storage(credential):
     """
     backend = get_backend(credential.backend)
     if not credential.ciphertext:
-        if not backend.reference:
+        if not backend.reference or backend.read_only:
             credential.secret_fields_set = []
         return
     if backend.reference:
@@ -85,8 +87,9 @@ def sync_storage(credential):
         try:
             values = backend.get(credential)
         except VaultError as exc:
-            raise VaultError(f"NetBox's stored copy was kept, because the vault's could not be read: {exc} To write it "
-                             "to the vault from here, enter it below.") from None
+            hint = "" if backend.read_only else " To write it to the vault from here, enter it below."
+            raise VaultError(f"NetBox's stored copy was kept, because the vault's could not be read: {exc}{hint}"
+                             ) from None
         if not values.get(credential.secret_field_names[0]):
             raise VaultError("NetBox's stored copy was kept, because the vault's has no "
                              f"'{credential.secret_field_names[0]}' field.")
@@ -124,6 +127,11 @@ def test_access(credential):
     expires = getattr(credential, "vault_expires_on", None)
     if expires and expires <= timezone.now():
         message += f" It passed its expiry date in the vault on {expires:%Y-%m-%d}, so it may no longer work."
+    if credential.backend in SecretBackendChoices.READ_ONLY:
+        if credential.type in CredentialTypeChoices.NEEDS_USERNAME:
+            message += " The username comes from " + (
+                "NetBox." if credential.username else "1Password." if credential.login_username else
+                "neither: enter one in NetBox or add it in 1Password.")
     return True, message
 
 

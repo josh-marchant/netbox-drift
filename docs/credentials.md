@@ -77,6 +77,8 @@ The **Assignments** tab on the Credentials list shows every assignment and what 
 | --- | --- | --- |
 | Local encrypted | NetBox database, envelope-encrypted | KEK from `DRIFT_KEK` or a key file; never in the database |
 | Azure Key Vault reference (recommended) | Only in Key Vault | NetBox stores vault name, secret name, optional version. Rotating the secret in the vault takes effect on the next run. Entering a value in NetBox writes it straight to the vault (needs *set* permission) and keeps no copy; fields left blank keep their value in the vault, which also needs *get*. |
+| 1Password item | Only in a 1Password vault | Read only: change it in 1Password. See [1Password](#1password). |
+| 1Password Environment | Only in a 1Password Environment | Read only, as above. |
 | Azure Key Vault key-wrap | NetBox database, envelope-encrypted | The KEK is a Key Vault key used through wrap/unwrap; it never leaves the vault |
 
 A vault secret is either a single value (the type's main field) or a JSON object of secret fields, e.g.
@@ -134,6 +136,50 @@ it on the form to write it there.
 **Test vault access** on a credential confirms each secret can be read without returning it,
 and points out one past its expiry date in Azure. If a vault is unreachable
 the collection fails with a clear error and a health warning; the plugin never falls back to another credential.
+
+### 1Password
+
+Drift reads from 1Password with a **service account**, and never writes to it. Choose *1Password item* for logins that
+people use too, and *1Password Environment* for secrets already kept as a project's variables. The vault or
+Environment, and what to use in it, are picked from lists on the credential form.
+
+**Setting it up**
+
+1. In 1Password, put the device logins in a **dedicated vault** or Environment. A service account can't use Private,
+   Employee or default Shared vaults.
+2. Create a service account with **read** access to only that vault or Environment. Its access can't be changed
+   afterwards: to add a vault, create a new one and replace it in NetBox.
+3. Install the `onepassword` extra (it needs glibc 2.32 or later, so not Debian 11).
+4. Give the service account's token to both the NetBox web service and the workers: in `OP_SERVICE_ACCOUNT_TOKEN`, or in
+   a file named by `onepassword_token_file`, such as a Docker secret. It is never stored in the database.
+
+Anyone who can add or change credentials can see the names of everything this service account can read, and use it, so
+keep its access narrow.
+
+**Items.** Drift finds values by field name. Case, spaces, hyphens and underscores don't matter.
+
+| Drift field | Field in the item |
+| --- | --- |
+| Username | the built-in username |
+| Password | the built-in password |
+| API key | `api_key`, else the built-in credential, else the password |
+| SNMP community | `community`, else the password |
+| Private key | `private_key`, else the key of an SSH Key item |
+| Enable secret, key passphrase, SNMPv3 auth and privacy keys | `enable_secret`, `key_passphrase`, `auth_key`, `priv_key` |
+
+**Environments.** Choose a variable for each of username, password and so on. They can be called anything. Only the
+values a credential needs are read.
+
+**Username.** Leave it empty in NetBox to use the one in 1Password. One entered in NetBox wins.
+
+**Request limits.** 1Password limits a service account's reads per hour, and an account's requests per day. Each use of a
+credential takes one request for an item, or one per variable plus one for an Environment, so prefer items for large
+networks. If you reach the limit, set `vault_cache_seconds` so that a collection doesn't read the same credential for
+every device.
+
+Through the REST API, `vault_name` and `vault_secret_name` take a name or an ID. For an Environment,
+`vault_secret_name` is the main secret's variable and the others go in `options`, e.g.
+`{"variables": {"username": "SW_USER", "enable_secret": "SW_ENABLE"}}`.
 
 ## Encryption
 

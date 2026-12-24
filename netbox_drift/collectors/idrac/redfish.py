@@ -40,7 +40,7 @@ class RedfishClient:
         self.host = host
         self.credential = credential
         self.session = requests.Session()
-        self.session.auth = (credential.username or "", secrets.get("password", ""))
+        self.session.auth = (credential.login_username or "", secrets.get("password", ""))
         self.session.trust_env = False  # no environment proxies or .netrc
         self.session.verify = bool(verify)
         self.session.headers.update({"Accept": "application/json", "OData-Version": "4.0"})
