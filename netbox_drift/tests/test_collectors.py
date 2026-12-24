@@ -1,8 +1,14 @@
 """Built-in collectors with mocked libraries: credential resolution, CLI/SNMP fallback, vCenter, Meraki."""
+import io
+import socket
+import threading
 import uuid
 from types import SimpleNamespace
 from unittest import mock
 
+import paramiko
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
 from dcim.models import Platform, Region, Site
 from extras.models import Tag
 from utilities.testing import TestCase
@@ -416,6 +422,126 @@ class CollectorTests(TestCase):
         with mock.patch.object(CollectJob, "enqueue") as enqueue:
             CollectJob.enqueue_for(vcenter)
         self.assertNotIn("job_timeout", enqueue.call_args.kwargs)
+
+
+class KeyOnlySSHServer:
+    """A loopback SSH server that accepts one public key and nothing else, with a bare Cisco/Dell-like prompt."""
+    PROMPT = "DC1-CORE-01#"
+
+    def __init__(self, public_key):
+        self.public_key = public_key
+        self.logins = []  # key fingerprints that were let in
+        self.transports = []
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        self.host_key = paramiko.ECDSAKey.generate()
+
+    def __enter__(self):
+        threading.Thread(target=self._accept, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc):
+        self.listener.close()
+        for transport in self.transports:
+            transport.close()
+
+    def _accept(self):
+        server = self
+
+        class Policy(paramiko.ServerInterface):
+            def get_allowed_auths(self, username):
+                return "publickey"
+
+            def check_auth_publickey(self, username, key):
+                if key.asbytes() != server.public_key.asbytes():
+                    return paramiko.AUTH_FAILED
+                server.logins.append(key.fingerprint)
+                return paramiko.AUTH_SUCCESSFUL
+
+            def check_channel_request(self, kind, chanid):
+                return paramiko.OPEN_SUCCEEDED
+
+            def check_channel_pty_request(self, *args):
+                return True
+
+            def check_channel_shell_request(self, channel):
+                threading.Thread(target=server._shell, args=(channel,), daemon=True).start()
+                return True
+
+        while True:
+            try:
+                client, _ = self.listener.accept()
+            except OSError:
+                return  # closed by __exit__
+            transport = paramiko.Transport(client)
+            self.transports.append(transport)
+            transport.add_server_key(self.host_key)
+            try:
+                transport.start_server(server=Policy())
+            except (paramiko.SSHException, EOFError):
+                continue
+
+    def _shell(self, channel):
+        """Echo each command, answer nothing and show the prompt again."""
+        try:
+            channel.sendall(f"\r\n{self.PROMPT}".encode())
+            pending = b""
+            while data := channel.recv(1024):
+                pending += data
+                while b"\n" in pending:
+                    line, pending = pending.split(b"\n", 1)
+                    channel.sendall(line.strip() + f"\r\n{self.PROMPT}".encode())
+        except OSError:
+            pass  # the client hung up
+
+
+@drift_settings()
+class SSHKeyLoginTests(TestCase):
+    """SSH key credentials log in for real (loopback server), through the real NAPALM and Netmiko drivers."""
+
+    def setUp(self):
+        super().setUp()
+        self.source = DataSource.objects.create(name="switches", type="devices", timeout=10, login_timeout=10)
+        self.key = ed25519.Ed25519PrivateKey.generate()
+
+    def pem(self, key, encoding, passphrase=None):
+        protection = serialization.BestAvailableEncryption(passphrase.encode()) if passphrase else \
+            serialization.NoEncryption()
+        return key.private_bytes(serialization.Encoding.PEM, encoding, protection).decode()
+
+    def login(self, driver, secrets):
+        """Collect from the server; returns how many times the stored key was accepted."""
+        public_key = paramiko.Ed25519Key.from_private_key(
+            io.StringIO(self.pem(self.key, serialization.PrivateFormat.OpenSSH)))
+        with KeyOnlySSHServer(public_key) as server:
+            cred = Credential(name="key", type="ssh_key", username="netops", options={"port": server.port})
+            with mock.patch("napalm.ios.IOSDriver.get_facts", return_value={"hostname": "DC1-CORE-01"}):
+                DeviceCollector(self.source)._cli(driver, "127.0.0.1", cred, secrets)
+        return len(server.logins)
+
+    def test_napalm_logs_in_with_the_stored_key(self):
+        for encoding in (serialization.PrivateFormat.OpenSSH, serialization.PrivateFormat.PKCS8):
+            for passphrase in (None, "pass phrase"):
+                with self.subTest(encoding=encoding.name, passphrase=bool(passphrase)):
+                    secrets = {"private_key": self.pem(self.key, encoding, passphrase), "key_passphrase": passphrase}
+                    self.assertTrue(self.login("napalm:ios", secrets))
+
+    def test_netmiko_logs_in_with_the_stored_key(self):
+        secrets = {"private_key": self.pem(self.key, serialization.PrivateFormat.OpenSSH)}
+        self.assertTrue(self.login("netmiko:dell_os10", secrets))
+
+    def test_wrong_key_is_an_authentication_failure(self):
+        """So the next assigned credential is tried and the credential's health is recorded."""
+        other = self.pem(ed25519.Ed25519PrivateKey.generate(), serialization.PrivateFormat.OpenSSH)
+        for driver in ("napalm:ios", "netmiko:dell_os10"):
+            with self.subTest(driver=driver), self.assertRaises(AuthenticationFailed):
+                self.login(driver, {"private_key": other})
+
+    def test_unreadable_key_is_reported(self):
+        for driver in ("napalm:ios", "netmiko:dell_os10"):
+            with self.subTest(driver=driver), \
+                    self.assertRaisesMessage(AuthenticationFailed, "The private key could not be loaded."):
+                self.login(driver, {"private_key": "not a key"})
 
 
 @drift_settings()

@@ -58,6 +58,26 @@ def openssh_key(text, passphrase=None):
         return text  # the caller reports that the key could not be loaded
 
 
+def key_login(secrets):
+    """
+    Netmiko arguments (NAPALM passes them on) to log in with the credential's private key, held in memory only.
+    use_keys stays off: it means "look for key files on disk", and Netmiko refuses it without a key_file.
+    """
+    import io
+
+    import paramiko
+
+    passphrase = secrets.get("key_passphrase") or None
+    text = openssh_key(secrets.get("private_key", ""), passphrase)
+    for key_class in (paramiko.Ed25519Key, paramiko.ECDSAKey, paramiko.RSAKey):
+        try:
+            key = key_class.from_private_key(io.StringIO(text), password=passphrase)
+        except Exception:
+            continue
+        return {"pkey": key, "use_keys": False, "allow_agent": False}
+    raise AuthenticationFailed("The private key could not be loaded.")
+
+
 class AddressUnusable(CollectorError):
     """SSH can't be reached at this address (refused or unreachable): another of the device's addresses may work."""
 
@@ -400,21 +420,7 @@ class DeviceCollector(DeviceTargetsMixin, Collector):
                   "banner_timeout": login_timeout, "read_timeout_override": max(login_timeout, 20),
                   "fast_cli": False}
         if credential.type == C.SSH_KEY:
-            import io
-
-            import paramiko
-
-            key, text = None, openssh_key(secrets.get("private_key", ""), secrets.get("key_passphrase"))
-            for key_class in (paramiko.Ed25519Key, paramiko.ECDSAKey, paramiko.RSAKey):
-                try:
-                    key = key_class.from_private_key(io.StringIO(text),
-                                                     password=secrets.get("key_passphrase") or None)
-                    break
-                except Exception:
-                    continue
-            if key is None:
-                raise AuthenticationFailed("The private key could not be loaded.")
-            params.update(use_keys=True, pkey=key, allow_agent=False)
+            params.update(key_login(secrets))
         else:
             params["password"] = secrets.get("password", "")
         if secrets.get("enable_secret"):
@@ -482,7 +488,7 @@ class DeviceCollector(DeviceTargetsMixin, Collector):
                     "conn_timeout": login_timeout, "auth_timeout": login_timeout, "banner_timeout": login_timeout,
                     "read_timeout_override": max(login_timeout, 20)}
         if credential.type == C.SSH_KEY:
-            optional.update(key_file=None, use_keys=True)
+            optional.update(key_login(secrets))
         device = driver(hostname=host, username=credential.login_username, password=secrets.get("password", ""),
                         timeout=timeout, optional_args=optional)
         try:
