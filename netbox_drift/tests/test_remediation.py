@@ -367,8 +367,9 @@ class RemediationTests(TestCase):
         self.assertEqual((e3.mode, e3.untagged_vlan, e3.mtu), ("access", self.fx.vlan20, 9000))
         self.assertEqual(run.results[str(vlan.pk)]["merged_with"], [mtu.pk])
         # One save: one change-log entry for the interface in this run.
-        self.assertEqual(ObjectChange.objects.filter(request_id=run.request_id,
-                                                     changed_object_id=e3.pk).count(), 1)
+        self.assertEqual(ObjectChange.objects.filter(
+            request_id=run.request_id, changed_object_type=ContentType.objects.get_for_model(Interface),
+            changed_object_id=e3.pk).count(), 1)
         for deviation in (vlan, mtu):
             deviation.refresh_from_db()
             self.assertEqual(deviation.status, S.APPLIED)
