@@ -28,8 +28,10 @@ from .generic import limited
 OPEN = (S.OPEN, S.ACKNOWLEDGED, S.STALE)
 
 
-def _counts(checks, statuses):
-    rows = (Deviation.objects.filter(check_definition__in=checks, status__in=statuses)
+def _counts(checks, statuses, user=None):
+    """{check pk: deviations in these statuses}: all of them, or those `user` may view."""
+    deviations = Deviation.objects.all() if user is None else Deviation.objects.restrict(user, "view")
+    rows = (deviations.filter(check_definition__in=checks, status__in=statuses)
             .values("check_definition").annotate(n=Count("pk")))
     return {row["check_definition"]: row["n"] for row in rows}
 
@@ -43,7 +45,8 @@ def check_row(check, open_count=0, closable=0, can_change=False, closed=None):
 
 
 def _row_for(request, check, closed=None):
-    open_count = _counts([check], OPEN).get(check.pk, 0)
+    open_count = _counts([check], OPEN, request.user).get(check.pk, 0)
+    # Everything turning the check off would close, whether or not the user may view it.
     closable = _counts([check], check_admin.CLOSABLE).get(check.pk, 0)
     can_change = request.user.has_perm("netbox_drift.change_checkdefinition")
     return check_row(check, open_count, closable, can_change, closed)
@@ -63,7 +66,7 @@ class CheckListView(generic.ObjectListView):
 
         order = {spec["slug"]: index for index, spec in enumerate(BUILTIN_CHECKS)}
         checks = sorted(self.queryset, key=lambda c: (order.get(c.slug, len(order)), c.name))
-        open_counts = _counts(checks, OPEN)
+        open_counts = _counts(checks, OPEN, request.user)
         closable = _counts(checks, check_admin.CLOSABLE)
         can_change = request.user.has_perm("netbox_drift.change_checkdefinition")
         groups = {key: {"key": key, "label": label, "rows": []} for key, label in AREAS}
@@ -105,7 +108,7 @@ class CheckView(generic.ObjectView):
         return [a for a in super().get_permitted_actions(user, model=model) if a in wanted]
 
     def get_extra_context(self, request, instance):
-        active = instance.deviations.filter(status__in=(*OPEN, S.SUPPRESSED))
+        active = instance.deviations.restrict(request.user, "view").filter(status__in=(*OPEN, S.SUPPRESSED))
         context = {
             "deviations_table": tables.DeviationTable(limited(active, 50)),
             "open_total": active.count(),

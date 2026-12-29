@@ -63,7 +63,7 @@ def last_collected(obj, sources):
 def card_context(request, obj):
     """Everything the Drift card on a device or VM page shows."""
     from ..engine.coverage import sources_for
-    from ..models import DataSource
+    from ..models import DataSource, Deviation, Snapshot
 
     user = request.user
     running = engine.running_job(obj)
@@ -71,17 +71,31 @@ def card_context(request, obj):
     extra_ids = engine._extra_source_ids(obj)
     coverage = sources_for(obj, chosen=list(DataSource.objects.filter(pk__in=extra_ids)))
     collected = last_collected(obj, [c.source for c in coverage])
-    rows = [{"coverage": c, "last": collected.get(c.source.pk)} for c in coverage]
+    # Sources, snapshots and deviations the user can't view still decide what's collected, but aren't named or counted.
+    visible = set(DataSource.objects.restrict(user, "view").values_list("pk", flat=True))
+    snapshots = set(Snapshot.objects.restrict(user, "view").filter(
+        pk__in=[pk for pk, _ in collected.values()]).values_list("pk", flat=True))
+    rows = [{"coverage": c, "last": collected.get(c.source.pk),
+             "snapshot_visible": c.source.pk in collected and collected[c.source.pk][0] in snapshots}
+            for c in coverage if c.source.pk in visible]
+    hidden = len(coverage) - len(rows)
     sources = engine.collecting_sources(obj, coverage, extra_ids)
-    fixes, other = engine.fixes_for(obj)
-    data = (running or last).data if (running or last) else {}
+    allowed = set(engine.object_deviations(obj).filter(
+        pk__in=Deviation.objects.restrict(user, "view")).values_list("pk", flat=True))
+    fixes, other = ([d for d in found if d.pk in allowed] for found in engine.fixes_for(obj))
+    data = ((running or last).data if (running or last) else {}) or {}
+    no_source = "" if sources else engine.why_no_source(coverage)
+    if hidden:  # these messages name the sources
+        no_source = no_source and "No data source can collect it."
+        data = {**data, "results": [r for r in data.get("results") or [] if r.get("source") in visible],
+                "error": "It couldn't be collected." if data.get("error") else ""}
     url = obj.get_absolute_url()
     deviations_url = reverse("plugins:netbox_drift:deviation_list") + "?" + urlencode(
         {"device_id" if obj._meta.model_name == "device" else "virtual_machine_id": obj.pk, "view": "rows",
          "state": "open"})
     return {
         "subject": obj, "kind": "device" if obj._meta.model_name == "device" else "vm",
-        "rows": rows, "no_source": "" if sources else engine.why_no_source(coverage),
+        "rows": rows, "hidden_sources": hidden, "no_source": no_source,
         "running": running, "checking": bool(running and (running.data or {}).get("after_run")),
         "last": last, "last_data": data if last else {},
         "fix_count": len(fixes), "other_count": len(other),

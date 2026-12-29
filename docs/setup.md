@@ -347,18 +347,20 @@ constraints. Menu items appear only when the user can view the page behind them.
 
 | Purpose | Permission |
 |---|---|
-| See deviations, Drift tabs, widgets and metrics | `view` on *Deviation*. Constrain by site or tenant, e.g. `{"site__slug": "hq"}` |
+| See deviations, Drift tabs, widgets and metrics | `view` on *Deviation*. Constrain by site or tenant, e.g. `{"site__slug": "hq"}`. Metrics about sources, snapshots and notifications also need `view` on those |
 | Acknowledge, assign, dismiss, comment | `change` on *Deviation* |
 | Apply fixes | `apply` on *Deviation*, **plus** add/change on each NetBox object the fix writes |
 | Create suppressions | `add` on *Suppression* |
 | Manage data sources and tokens | `add`/`change` on *Data source* |
-| Run collectors, Test connection | `run` on *Data source* |
+| Run collectors, Test connection | `view` and `run` on *Data source* |
 | Manage credentials | `view`/`add`/`change` on *Credential* (separate from data sources) |
 | Collect now on a device or VM | `run` on *Data source* |
 | Add by address | `run` on *Data source*, `add` on *Credential assignment*, and NetBox's device, interface and IP permissions |
-| Alert rules; send tests | `add`/`change` on *Alert rule*; `test` on *Alert rule* |
+| Alert rules; send tests | `add`/`change` on *Alert rule*; `view` and `test` on *Alert rule* |
 | Email settings; test email | `change` and `test` on *Email settings* |
 | Drift settings | `change` on *Drift settings* |
+
+A page lists only the related records (snapshots, observations, deviations, assignments) the user may view.
 
 Users who can run a collector can't see or export the credentials it uses. The full list is in
 [API and permissions](api.md#permissions).

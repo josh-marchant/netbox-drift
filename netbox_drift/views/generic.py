@@ -297,16 +297,22 @@ def addresses_settings(instance):
     return groups
 
 
+def _visible(request, queryset):
+    """Related records on a page: only those the user may view, whatever let them open the page."""
+    return queryset.restrict(request.user, "view")
+
+
 def _datasource_context(request, instance):
-    snapshots = tables.SnapshotTable(limited(instance.snapshots.order_by("-started"), 25))
-    unmapped = instance.site_mappings.filter(site__isnull=True).count()
-    open_count = instance.deviations.filter(status__in=("open", "acknowledged", "stale")).count()
+    snapshots = tables.SnapshotTable(limited(_visible(request, instance.snapshots).order_by("-started"), 25))
+    unmapped = _visible(request, instance.site_mappings).filter(site__isnull=True).count()
+    open_count = _visible(request, instance.deviations).filter(
+        status__in=("open", "acknowledged", "stale")).count()
     targets = dict(instance.targets_filter or {})
     target_devices = None
     if "id" in targets:  # "Specific devices" on the form
         from dcim.models import Device
 
-        target_devices = Device.objects.filter(pk__in=targets.pop("id") or [])
+        target_devices = _visible(request, Device.objects).filter(pk__in=targets.pop("id") or [])
     return {"snapshots_table": snapshots, "unmapped": unmapped,
             "open_count": open_count, "target_devices": target_devices,
             "target_filters": _filter_text(instance, targets), "coverage_text": _filter_text(instance, {}),
@@ -323,20 +329,20 @@ def _datasource_context(request, instance):
 def _credential_context(request, instance):
     from ..secrets import crypto
 
-    return {"assignments_table": tables.CredentialAssignmentTable(instance.assignments.all()),
-            "data_sources": instance.data_sources.all(), "kek_configured": crypto.is_configured()}
+    return {"assignments_table": tables.CredentialAssignmentTable(_visible(request, instance.assignments)),
+            "data_sources": _visible(request, instance.data_sources), "kek_configured": crypto.is_configured()}
 
 
 def _snapshot_context(request, instance):
     from ..filtersets import ObservationFilterSet
 
-    qs = instance.observations.all()
+    qs = _visible(request, instance.observations)
     obs_filter = ObservationFilterSet(request.GET, qs)
     table = tables.ObservationTable(obs_filter.qs.order_by("obs_type", "pk"))
     table.configure(request)
-    others = models.Snapshot.objects.filter(data_source=instance.data_source, status="completed").exclude(
-        pk=instance.pk).order_by("-started")[:20]
-    context = {"observations_table": table, "type_counts": _type_counts(instance), "other_snapshots": others}
+    others = _visible(request, models.Snapshot.objects).filter(
+        data_source=instance.data_source, status="completed").exclude(pk=instance.pk).order_by("-started")[:20]
+    context = {"observations_table": table, "type_counts": _type_counts(qs), "other_snapshots": others}
     if request.user.has_perm("netbox_drift.view_sshsession"):
         sessions = models.SSHSession.objects.restrict(request.user, "view").filter(in_snapshot=instance)
         count = sessions.count()
@@ -347,28 +353,32 @@ def _snapshot_context(request, instance):
     return context
 
 
-def _type_counts(snapshot):
+def _type_counts(observations):
     from django.db.models import Count, Q
 
-    return list(snapshot.observations.values("obs_type").annotate(
+    return list(observations.values("obs_type").annotate(
         total=Count("pk"), matched=Count("pk", filter=Q(matched_id__isnull=False))).order_by("obs_type"))
 
 
 def _observation_context(request, instance):
     import json
 
-    return {"pretty_data": json.dumps(instance.data, indent=2, sort_keys=True, default=str)[:200_000],
+    matched = instance.matched_object
+    if matched is not None and hasattr(type(matched).objects, "restrict"):
+        matched = _visible(request, type(matched).objects).filter(pk=matched.pk).first()
+    parent = _visible(request, models.Observation.objects).filter(pk=instance.parent_id).first()
+    return {"matched": matched, "parent": parent, "pretty_data": json.dumps(instance.data, indent=2, sort_keys=True, default=str)[:200_000],
             "pretty_key": json.dumps(instance.natural_key, indent=2, sort_keys=True, default=str),
-            "children": instance.children.all()[:200]}
+            "children": _visible(request, instance.children)[:200]}
 
 
 def _rule_context(request, instance):
-    qs = instance.deviations.filter(status__in=("open", "acknowledged", "stale", "suppressed"))
+    qs = _visible(request, instance.deviations).filter(status__in=("open", "acknowledged", "stale", "suppressed"))
     return {"deviations_table": tables.DeviationTable(limited(qs, 50)), "open_total": qs.count()}
 
 
 def _suppression_context(request, instance):
-    silenced = instance.deviations.filter(status="suppressed")
+    silenced = _visible(request, instance.deviations).filter(status="suppressed")
     return {"deviations_table": tables.DeviationTable(limited(silenced, 50)), "silenced_total": silenced.count(),
             "can_change": request.user.has_perm("netbox_drift.change_suppression")}
 
@@ -377,25 +387,30 @@ def _alertrule_context(request, instance):
     from ..alerts.dispatch import rule_queryset
     from ..alerts.recipients import check as check_recipients
 
-    return {"recipients_table": tables.AlertRecipientTable(instance.recipients.all()),
-            "recipient_problems": check_recipients(instance),
-            "log_table": tables.NotificationLogTable(limited(instance.log.all(), 20)),
-            "matching": rule_queryset(instance).filter(status__in=("open", "acknowledged", "stale")).count()}
+    return {"recipients_table": tables.AlertRecipientTable(_visible(request, instance.recipients)),
+            # The problems name recipients.
+            "recipient_problems": check_recipients(instance)
+            if request.user.has_perm("netbox_drift.view_alertrecipient") else [],
+            "log_table": tables.NotificationLogTable(limited(_visible(request, instance.log), 20)),
+            "matching": rule_queryset(instance, _visible(request, models.Deviation.objects)).filter(status__in=("open", "acknowledged", "stale")).count()}
 
 
 def _notification_context(request, instance):
-    return {"deviations_table": tables.DeviationTable(limited(instance.deviations.all(), 100))}
+    return {"deviations_table": tables.DeviationTable(limited(_visible(request, instance.deviations), 100))}
 
 
 def _issue_context(request, instance):
-    return {"notifications_table": tables.NotificationLogTable(limited(instance.notifications.all(), 20))}
+    return {"notifications_table": tables.NotificationLogTable(limited(_visible(request, instance.notifications), 20))}
 
 
 def _run_context(request, instance):
-    deviations = {str(d.pk): d for d in instance.deviations.all()}
-    rows = [{"deviation": deviations.get(pk), "pk": pk, **result} for pk, result in (instance.results or {}).items()]
+    deviations = {str(d.pk): d for d in _visible(request, instance.deviations)}
+    # Results name the objects and values written: leave out those of deviations the user can't view, and say how many.
+    hidden = {str(pk) for pk in instance.deviations.values_list("pk", flat=True)} - set(deviations)
+    rows = [{"deviation": deviations.get(pk), "pk": pk, **result} for pk, result in (instance.results or {}).items()
+            if pk not in hidden]
     pending = [d for pk, d in deviations.items() if pk not in (instance.results or {})]
-    return {"result_rows": rows, "pending": pending}
+    return {"result_rows": rows, "pending": pending, "hidden_count": len(hidden)}
 
 
 VIEWS = {

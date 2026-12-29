@@ -21,10 +21,11 @@ from ..models import (
 from . import serializers as s
 
 
-def _require(request, perm, write=True):
+def _require(request, perm):
+    """For the POST actions: the permission, and (as they all do something) a token that isn't read-only."""
     if not request.user.has_perm(perm):
         raise PermissionDenied(f"Missing permission {perm}.")
-    if write and getattr(request.auth, "write_enabled", True) is False:
+    if getattr(request.auth, "write_enabled", True) is False:
         raise PermissionDenied("This API token is read-only.")
 
 
@@ -48,7 +49,8 @@ class DataSourceViewSet(NetBoxModelViewSet):
     @action(detail=True, methods=["post"], permission_classes=[IsAuthenticated])
     def run(self, request, pk):
         _require(request, "netbox_drift.run_datasource")
-        source = get_object_or_404(DataSource.objects.restrict(request.user, "view"), pk=pk)
+        source = get_object_or_404(DataSource.objects.restrict(request.user, "view").restrict(request.user, "run"),
+                                   pk=pk)
         if not source.is_builtin:
             raise ValidationError("External sources push data through the ingestion API.")
         from ..jobs import CollectJob
@@ -59,7 +61,8 @@ class DataSourceViewSet(NetBoxModelViewSet):
     @action(detail=True, methods=["post"], url_path="test-connection", permission_classes=[IsAuthenticated])
     def test_connection(self, request, pk):
         _require(request, "netbox_drift.run_datasource")
-        source = get_object_or_404(DataSource.objects.restrict(request.user, "view"), pk=pk)
+        source = get_object_or_404(DataSource.objects.restrict(request.user, "view").restrict(request.user, "run"),
+                                   pk=pk)
         from ..collectors import test_connection
 
         ok, message = test_connection(source)
@@ -99,7 +102,7 @@ class CredentialViewSet(NetBoxModelViewSet):
 
     @action(detail=True, methods=["post"], url_path="test-access", permission_classes=[IsAuthenticated])
     def test_access(self, request, pk):
-        _require(request, "netbox_drift.change_credential", write=False)
+        _require(request, "netbox_drift.change_credential")
         credential = get_object_or_404(Credential.objects.restrict(request.user, "change"), pk=pk)
         from ..secrets import test_access
 
@@ -256,8 +259,9 @@ class AlertRuleViewSet(NetBoxModelViewSet):
 
     @action(detail=True, methods=["post"], url_path="send-test", permission_classes=[IsAuthenticated])
     def send_test(self, request, pk):
-        _require(request, "netbox_drift.test_alertrule", write=False)
-        rule = get_object_or_404(AlertRule.objects.restrict(request.user, "view"), pk=pk)
+        _require(request, "netbox_drift.test_alertrule")
+        rule = get_object_or_404(AlertRule.objects.restrict(request.user, "view").restrict(request.user, "test"),
+                                 pk=pk)
         from ..alerts.dispatch import send_rule_test
 
         try:

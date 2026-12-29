@@ -44,6 +44,7 @@ class DeviceCredentials(PluginTemplateExtension):
             return ""
         from .collectors.base import CredentialResolver
         from .collectors.devices import stack_collection_device
+        from .models import CredentialAssignment
 
         device = self.context["object"]
         # A stack is logged in to through one member; show that member's credentials, not this one's.
@@ -59,8 +60,10 @@ class DeviceCredentials(PluginTemplateExtension):
             else:
                 reason = "first stack member with a management address; the master has none"
         resolver = CredentialResolver(None, CLI_TYPES + SNMP_TYPES)
-        rows = [("CLI (SSH)", resolver.assignments_for(collected_via, CLI_TYPES)),
-                ("SNMP", resolver.assignments_for(collected_via, SNMP_TYPES))]
+        visible = set(CredentialAssignment.objects.restrict(self.context["request"].user, "view")
+                      .values_list("pk", flat=True))
+        rows = [(label, [a for a in resolver.assignments_for(collected_via, types) if a.pk in visible])
+                for label, types in (("CLI (SSH)", CLI_TYPES), ("SNMP", SNMP_TYPES))]
         return self.render("netbox_drift/inc/device_credentials.html", extra_context={
             "credential_rows": rows, "can_add": self._can("add"),
             "collected_via": collected_via if collected_via.pk != device.pk else None, "via_reason": reason,

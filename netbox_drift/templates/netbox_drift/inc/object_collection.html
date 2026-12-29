@@ -13,12 +13,13 @@
               {% elif c.covers %}<span class="text-warning">Can't log in</span> <span class="text-muted small">· {{ c.problems|join:"; " }}</span>
               {% else %}<span class="text-muted">No</span> <span class="text-muted small">· {{ c.reason }}</span>{% endif %}
             </td>
-            <td>{% if row.last %}<a href="{% url 'plugins:netbox_drift:snapshot' pk=row.last.0 %}">{{ row.last.1|timesince }} ago</a>{% else %}<span class="text-muted">Never</span>{% endif %}</td>
+            <td>{% if row.snapshot_visible %}<a href="{% url 'plugins:netbox_drift:snapshot' pk=row.last.0 %}">{{ row.last.1|timesince }} ago</a>{% elif row.last %}{{ row.last.1|timesince }} ago{% else %}<span class="text-muted">Never</span>{% endif %}</td>
           </tr>
         {% endwith %}
       {% empty %}
-        <tr><td colspan="3" class="text-muted">No data source can hold it.</td></tr>
+        {% if not hidden_sources %}<tr><td colspan="3" class="text-muted">No data source can hold it.</td></tr>{% endif %}
       {% endfor %}
+      {% if hidden_sources %}<tr><td colspan="3" class="text-muted">{{ hidden_sources }} data source{{ hidden_sources|pluralize }} you can't view</td></tr>{% endif %}
     </tbody>
   </table>
   <div class="card-body">

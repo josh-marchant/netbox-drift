@@ -1,17 +1,23 @@
 from django.contrib import messages
+from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
-from django.db.models import Count
+from django.db.models import Count, Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views import View
 
+from dcim.models import Device
+from utilities.request import safe_for_redirect
 from utilities.views import ConditionalLoginRequiredMixin
 
-from ..choices import DeviationKindChoices, DeviationStatusChoices, SeverityChoices, SnapshotStatusChoices
+from ..choices import (
+    DeviationKindChoices, DeviationStatusChoices, NotificationStatusChoices, SeverityChoices, SnapshotStatusChoices,
+)
 from ..forms import DriftSettingsForm, EmailSettingsForm
 from ..models import (
     AlertRule, ComplianceRule, Credential, DataSource, Deviation, DriftSettings, EmailSettings, NotificationLog,
-    Snapshot,
+    Observation, Snapshot,
 )
 
 
@@ -20,10 +26,19 @@ def _require(request, perm):
         raise PermissionDenied
 
 
+def _pk(value):
+    """An object ID from the query string or a form. Anything that isn't one is an object that doesn't exist: 404."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise Http404("Not an object ID.") from None
+
+
 class DataSourceRunView(ConditionalLoginRequiredMixin, View):
     def post(self, request, pk):
         _require(request, "netbox_drift.run_datasource")
-        source = get_object_or_404(DataSource.objects.restrict(request.user, "view"), pk=pk)
+        source = get_object_or_404(DataSource.objects.restrict(request.user, "view").restrict(request.user, "run"),
+                                   pk=pk)
         if not source.is_builtin:
             messages.warning(request, "External sources push snapshots through the ingestion API.")
             return redirect(source.get_absolute_url())
@@ -37,7 +52,8 @@ class DataSourceRunView(ConditionalLoginRequiredMixin, View):
 class DataSourceTestView(ConditionalLoginRequiredMixin, View):
     def post(self, request, pk):
         _require(request, "netbox_drift.run_datasource")
-        source = get_object_or_404(DataSource.objects.restrict(request.user, "view"), pk=pk)
+        source = get_object_or_404(DataSource.objects.restrict(request.user, "view").restrict(request.user, "run"),
+                                   pk=pk)
         from ..collectors import test_connection
 
         ok, message = test_connection(source)
@@ -93,15 +109,15 @@ class SnapshotDiffView(ConditionalLoginRequiredMixin, View):
         from ..engine.snapshotdiff import diff_snapshots
 
         snapshots = Snapshot.objects.restrict(request.user, "view")
-        a = get_object_or_404(snapshots, pk=request.GET.get("a"))
-        b = get_object_or_404(snapshots, pk=request.GET.get("b"))
-        device_id = request.GET.get("device") or None
-        result = diff_snapshots(a, b, device_id=int(device_id) if device_id else None)
-        devices = sorted({(o.matched_id, str(o.matched_object)) for o in a.observations.filter(
-            obs_type="device", matched_id__isnull=False)} | {(o.matched_id, str(o.matched_object)) for o in
-                                                           b.observations.filter(obs_type="device",
-                                                                                 matched_id__isnull=False)},
-                         key=lambda x: x[1])
+        a = get_object_or_404(snapshots, pk=_pk(request.GET.get("a")))
+        b = get_object_or_404(snapshots, pk=_pk(request.GET.get("b")))
+        device_id = _pk(request.GET["device"]) if request.GET.get("device") else None
+        observations = Observation.objects.restrict(request.user, "view")
+        result = diff_snapshots(a, b, device_id=device_id, observations=observations)
+        matched = observations.filter(in_snapshot__in=(a, b), obs_type="device",
+                                      matched_type=ContentType.objects.get_for_model(Device))
+        devices = sorted(((d.pk, str(d)) for d in Device.objects.restrict(request.user, "view").filter(
+            pk__in=matched.values("matched_id"))), key=lambda x: x[1])
         return render(request, "netbox_drift/snapshot_diff.html",
                       {"a": a, "b": b, "result": result, "devices": devices, "device_id": device_id})
 
@@ -111,16 +127,22 @@ class ComplianceRunView(ConditionalLoginRequiredMixin, View):
         _require(request, "netbox_drift.change_compliancerule")
         from ..jobs import ComplianceJob
 
-        rule_id = request.POST.get("rule")
-        job = ComplianceJob.enqueue(user=request.user, rule_ids=[int(rule_id)] if rule_id else None)
+        rule_ids = None  # every rule
+        if request.POST.get("rule"):
+            rules = ComplianceRule.objects.restrict(request.user, "change")
+            rule_ids = [get_object_or_404(rules, pk=_pk(request.POST["rule"])).pk]
+        job = ComplianceJob.enqueue(user=request.user, rule_ids=rule_ids)
         messages.success(request, f"Compliance evaluation queued (job {job.pk}).")
-        return redirect(request.POST.get("return_url") or reverse("plugins:netbox_drift:compliancerule_list"))
+        url = request.POST.get("return_url")
+        return redirect(url if url and safe_for_redirect(url) else
+                        reverse("plugins:netbox_drift:compliancerule_list"))
 
 
 class AlertRuleTestView(ConditionalLoginRequiredMixin, View):
     def post(self, request, pk):
         _require(request, "netbox_drift.test_alertrule")
-        rule = get_object_or_404(AlertRule.objects.restrict(request.user, "view"), pk=pk)
+        rule = get_object_or_404(AlertRule.objects.restrict(request.user, "view").restrict(request.user, "test"),
+                                 pk=pk)
         from ..alerts.dispatch import send_rule_test
 
         try:
@@ -151,6 +173,10 @@ class NotificationRetryView(ConditionalLoginRequiredMixin, View):
     def post(self, request, pk):
         _require(request, "netbox_drift.change_notificationlog")
         log = get_object_or_404(NotificationLog.objects.restrict(request.user, "change"), pk=pk)
+        # The page only shows Retry for these; a sent or skipped message must not go out (again).
+        if log.status not in (NotificationStatusChoices.FAILED, NotificationStatusChoices.RETRYING):
+            messages.warning(request, f"Not sent: this message is {log.get_status_display().lower()}.")
+            return redirect(log.get_absolute_url())
         from ..alerts.delivery import send_message
 
         log.attempts = 0
@@ -265,7 +291,7 @@ class OverviewView(ConditionalLoginRequiredMixin, View):
         by_kind = dict(active.values_list("kind").annotate(n=Count("pk")))
         by_status = dict(qs.values_list("status").annotate(n=Count("pk")))
         sources = DataSource.objects.restrict(request.user, "view").annotate(
-            open=Count("deviations", distinct=True))
+            open=Count("deviations", filter=Q(deviations__in=qs), distinct=True))
         top_sites = active.exclude(site=None).values("site__name", "site_id").annotate(n=Count("pk")).order_by("-n")[:5]
         top_devices = active.exclude(device=None).values("device__name", "device_id").annotate(
             n=Count("pk")).order_by("-n")[:5]
@@ -274,5 +300,5 @@ class OverviewView(ConditionalLoginRequiredMixin, View):
             "kind_rows": [(v, label, c, by_kind.get(v, 0)) for v, label, c in DeviationKindChoices.CHOICES],
             "status_rows": [(v, label, c, by_status.get(v, 0)) for v, label, c in DeviationStatusChoices.CHOICES],
             "total_active": active.count(), "sources": sources, "top_sites": top_sites, "top_devices": top_devices,
-            "points": trend_points(request.user), "rules": ComplianceRule.objects.filter(enabled=True).count(),
+            "points": trend_points(request.user), "rules": ComplianceRule.objects.restrict(request.user, "view").filter(enabled=True).count(),
         })

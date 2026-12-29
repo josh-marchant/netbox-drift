@@ -4,9 +4,10 @@ from django.contrib.contenttypes.models import ContentType
 IGNORED_FIELDS = {"uptime", "age", "retrieved_at", "sha256"}
 
 
-def _rows(snapshot):
-    return list(snapshot.observations.values("pk", "parent_id", "obs_type", "key_str", "natural_key", "data",
-                                             "matched_type_id", "matched_id"))
+def _rows(snapshot, observations=None):
+    queryset = snapshot.observations if observations is None else observations.filter(in_snapshot=snapshot)
+    return list(queryset.values("pk", "parent_id", "obs_type", "key_str", "natural_key", "data",
+                                "matched_type_id", "matched_id"))
 
 
 def _keyed(rows, device_id=None):
@@ -35,9 +36,10 @@ def _keyed(rows, device_id=None):
     return keyed
 
 
-def diff_snapshots(a, b, device_id=None):
-    old = _keyed(_rows(a), device_id)
-    new = _keyed(_rows(b), device_id)
+def diff_snapshots(a, b, device_id=None, observations=None):
+    """`observations`: a queryset of those to compare, e.g. the ones a user may view (default: all of them)."""
+    old = _keyed(_rows(a, observations), device_id)
+    new = _keyed(_rows(b, observations), device_id)
     added = [new[k] for k in sorted(set(new) - set(old))]
     removed = [old[k] for k in sorted(set(old) - set(new))]
     changed = []

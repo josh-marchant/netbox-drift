@@ -29,9 +29,12 @@ def deviations_for(obj):
     return Deviation.objects.filter(condition)
 
 
-def badge(obj):
-    count = deviations_for(obj).filter(status__in=ACTIVE, informational=False).count()
-    return count or None
+def badge(obj, user=None):
+    """Active deviations. NetBox gives a tab's badge no user, so the badge itself counts all of them."""
+    qs = deviations_for(obj)
+    if user is not None:
+        qs = qs.restrict(user, "view")
+    return qs.filter(status__in=ACTIVE, informational=False).count() or None
 
 
 def _make_tab(model):
@@ -48,7 +51,7 @@ def _make_tab(model):
                 qs = qs.filter(status__in=ACTIVE + (DeviationStatusChoices.SUPPRESSED,))
             table = DeviationTable(qs.order_by("-last_seen"))
             table.configure(request)
-            context = {"deviations_table": table, "show_all": show_all, "active_count": badge(instance) or 0,
+            context = {"deviations_table": table, "show_all": show_all, "active_count": badge(instance, request.user) or 0,
                        "base_template": f"{instance._meta.app_label}/{instance._meta.model_name}.html"}
             if isinstance(instance, Device) and request.user.has_perm("netbox_drift.view_sshsession"):
                 context["ssh_sessions_url"] = reverse("plugins:netbox_drift:sshsession_list") +                     f"?device_id={instance.pk}"

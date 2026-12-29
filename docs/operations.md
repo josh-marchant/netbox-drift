@@ -51,6 +51,7 @@ A data source never runs twice at once: if its last collection is still pending 
   minutes means the NetBox worker is down.
 - **Prometheus**: `GET /api/plugins/drift/metrics/` with an API token. The useful alerts are
   `netbox_drift_source_consecutive_failures > 0` and an old `netbox_drift_source_last_success_timestamp_seconds`. The
+  token's user needs `view` on *Data source* as well as *Deviation* for these; without it they are missing. The
   full list is in [API](api.md#prometheus).
 
 ## Housekeeping

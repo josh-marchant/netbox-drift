@@ -32,6 +32,7 @@
             <td>{% if row.ok %}{{ row.action }}: {{ row.object }}{% if row.before %}<br><small class="text-muted">before {{ row.before }}</small>{% endif %}{% if row.after %}<br><small class="text-muted">after {{ row.after }}</small>{% endif %}{% else %}{{ row.error }}{% endif %}</td></tr>
         {% endfor %}
         {% for d in pending %}<tr><td>{{ d|linkify }}</td><td class="text-muted">{% if object.status == 'failed' %}rolled back{% else %}pending{% endif %}</td><td></td></tr>{% endfor %}
+        {% if hidden_count %}<tr><td colspan="3" class="text-muted">{{ hidden_count }} deviation{{ hidden_count|pluralize }} you can't view</td></tr>{% endif %}
       </table>
     </div>
   </div>

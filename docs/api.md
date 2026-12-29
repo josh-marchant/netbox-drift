@@ -55,26 +55,30 @@ Secret columns are not part of the schema.
 
 ## Prometheus
 
-`GET /api/plugins/drift/metrics/` (any NetBox API token whose user has `view_deviation`) returns:
+`GET /api/plugins/drift/metrics/` (any NetBox API token whose user has `view_deviation`) returns what
+the user may view:
 
-- `netbox_drift_deviations{status, kind, severity}` (restricted to deviations the user may view)
+- `netbox_drift_deviations{status, kind, severity}`
 - `netbox_drift_deviations_flapping`
-- `netbox_drift_snapshots{source, status}`
-- `netbox_drift_source_last_success_timestamp_seconds{source, type}`
-- `netbox_drift_source_consecutive_failures{source, type}`
-- `netbox_drift_notifications{status}`
+- `netbox_drift_snapshots{source, status}` (needs `view_snapshot` and `view_datasource`)
+- `netbox_drift_source_last_success_timestamp_seconds{source, type}` (needs `view_datasource`)
+- `netbox_drift_source_consecutive_failures{source, type}` (needs `view_datasource`)
+- `netbox_drift_notifications{status}` (needs `view_notificationlog`)
+
+Metrics the user has no permission for are left out without an error, so give the monitoring user all four
+permissions if you alert on them.
 
 ## Permissions
 
 | Permission | Allows |
 | --- | --- |
-| `view_deviation` | See deviations, the Drift tabs, widgets and metrics. Constrain by site/tenant with object permission constraints, e.g. `{"site__slug": "lon-hq"}` |
+| `view_deviation` | See deviations, the Drift tabs, widgets and metrics (source, snapshot and notification metrics also need `view` on those). Constrain by site/tenant with object permission constraints, e.g. `{"site__slug": "lon-hq"}` |
 | `change_deviation` | Acknowledge, assign, dismiss, comment, reopen |
 | `apply_deviation` (custom action `apply`) | Apply proposed changes; target-model permissions are still checked |
-| `add_suppression` | Create suppressions |
+| `add_suppression` / `change_suppression` | Create or change suppressions, and preview what they would silence |
 | `add_alertrule` / `change_alertrule`, `test_alertrule` | Manage alert rules, send tests |
 | `add_datasource` / `change_datasource` | Manage sources and tokens |
-| `run_datasource` | Run collectors and test connections |
+| `run_datasource` | Run collectors and test connections, on sources the user may also view. Object constraints apply |
 | `view_credential` / `add_credential` / `change_credential` | Manage credentials (separate from data sources) |
 | `change_emailsettings`, `test_emailsettings` | Mail delivery settings and test sends |
 | `change_driftsettings` | NetBox-owned fields and role guesses |
