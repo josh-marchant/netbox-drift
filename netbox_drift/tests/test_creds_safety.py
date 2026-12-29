@@ -89,3 +89,27 @@ class SandboxTests(CredentialTestCase):
                 render_jinja2(code, {"source": source, "assignment": assignment})
         self.assertEqual(render_jinja2("{{ source.credential.name }}", {"source": source}), "vc")
         self.assertEqual(credential.get_secrets(), {"password": "stored-pw"})  # Drift itself still can
+
+
+class CredentialApiTests(CredentialTestCase):
+    user_permissions = CredentialTestCase.user_permissions + (
+        "netbox_drift.add_credential", "netbox_drift.change_credential")
+
+    def test_bulk_create_keeps_each_items_secret(self):
+        response = self.api().post(reverse(f"{API}:credential-list"), [
+            {"name": "one", "type": "ssh_password", "password": "pw-one"},
+            {"name": "two", "type": "snmp_v2c", "community": "community-two"},
+            {"name": "three", "type": "ssh_password"}], format="json")
+        self.assertEqual(response.status_code, 201, response.content)
+        secrets = {c.name: c.get_secrets() if c.is_set else {} for c in Credential.objects.all()}
+        self.assertEqual(secrets, {"one": {"password": "pw-one"}, "two": {"community": "community-two"}, "three": {}})
+        self.assertNotIn("pw-one", response.content.decode())
+
+    def test_bulk_patch_keeps_each_items_secret(self):
+        one, two, three = (make_credential(n, "ssh_password") for n in ("one", "two", "three"))
+        response = self.api().patch(reverse(f"{API}:credential-list"), [
+            {"id": one.pk, "password": "new-one"}, {"id": two.pk, "password": "new-two"},
+            {"id": three.pk, "description": "no new secret"}], format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual({c.name: c.get_secrets()["password"] for c in Credential.objects.all()},
+                         {"one": "new-one", "two": "new-two", "three": "stored-pw"})

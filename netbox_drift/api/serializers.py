@@ -137,18 +137,16 @@ class CredentialSerializer(NetBoxModelSerializer):
                             "failure_count")
         brief_fields = ("id", "url", "display", "name", "type")
 
-    def _pop_secrets(self, validated):
-        return getattr(self, "_secrets", {})
-
     def validate(self, data):
         cred_type = data.get("type") or getattr(self.instance, "type", None)
         allowed = set(CredentialTypeChoices.SECRET_FIELDS.get(cred_type, ()))
         extra = [n for n in CredentialTypeChoices.ALL_SECRET_FIELDS if data.get(n) and n not in allowed]
         if extra:
             raise serializers.ValidationError({n: "Not valid for this credential type." for n in extra})
-        # Secret values never reach the model constructor or validation (and so never a change log snapshot).
-        self._secrets = {n: data.pop(n) for n in CredentialTypeChoices.ALL_SECRET_FIELDS if n in data}
-        return super().validate(data)
+        # Secret values never reach the model constructor or validation (and so never a change log snapshot). They
+        # travel with their own item's data: one serializer validates every item of a list.
+        secrets = {n: data.pop(n) for n in CredentialTypeChoices.ALL_SECRET_FIELDS if n in data}
+        return {**super().validate(data), "_secrets": secrets}
 
     def _store(self, instance, secrets):
         from ..secrets import EncryptionError, VaultError, store_secrets, sync_storage
@@ -162,7 +160,7 @@ class CredentialSerializer(NetBoxModelSerializer):
             raise serializers.ValidationError({"secret": str(exc)}) from None
 
     def create(self, validated_data):
-        secrets = self._pop_secrets(validated_data)
+        secrets = validated_data.pop("_secrets", {})
         instance = Credential(**{k: v for k, v in validated_data.items() if k not in ("tags", "custom_fields")})
         self._store(instance, secrets)
         validated_data.update(ciphertext=instance.ciphertext, wrapped_key=instance.wrapped_key,
@@ -171,7 +169,7 @@ class CredentialSerializer(NetBoxModelSerializer):
         return super().create(validated_data)
 
     def update(self, instance, validated_data):
-        secrets = self._pop_secrets(validated_data)
+        secrets = validated_data.pop("_secrets", {})
         # Storage details sent in the same request decide where the secret goes, so apply them first.
         for name in ("type", "backend", "vault_name", "vault_secret_name", "vault_secret_version"):
             if name in validated_data:
