@@ -97,6 +97,10 @@ def parse_os6(outputs):
         if row.get("description") and "description" not in entry:
             entry["description"] = row["description"]
 
+    # The status table lists the ports and the configuration the VLAN interfaces: without either, a documented
+    # interface that isn't listed isn't missing.
+    data["facts"]["interfaces_complete"] = bool(rows) and bool(interfaces)
+
     for row in parse_columns(outputs.get("lldp", ""), ["Interface", "RemID", "Chassis ID", "Port ID", "System Name"]):
         if not re.match(r"^[A-Za-z]{2}\d", row.get("interface", "")):
             continue
@@ -163,6 +167,9 @@ def cli_output(text):
     return text
 
 
+MAX_PORT_RANGE = 4096
+
+
 def expand_port_list(text, prefix_map=None):
     """'Eth1/1/16-1/1/17,1/1/24' -> ['Eth1/1/16', 'Eth1/1/17', 'Eth1/1/24']; prefixes carry across commas."""
     ports, prefix = [], ""
@@ -182,7 +189,10 @@ def expand_port_list(text, prefix_map=None):
             base = base_start.group(1)
             if base_end.group(1) and base_end.group(1) != base:
                 continue
-            for number in range(int(base_start.group(2)), int(base_end.group(2)) + 1):
+            first, last = int(base_start.group(2)), int(base_end.group(2))
+            if last - first >= MAX_PORT_RANGE:
+                continue  # not a real port range
+            for number in range(first, last + 1):
                 ports.append(f"{prefix}{base}{number}")
         else:
             ports.append(f"{prefix}{part}")

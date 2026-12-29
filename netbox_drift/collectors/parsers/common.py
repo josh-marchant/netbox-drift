@@ -96,8 +96,11 @@ def parse_columns(text, columns, row_regex=None, skip_regex=r"^\s*-{3,}\s*$|^\s*
     return rows
 
 
+MAX_VLAN = 4094
+
+
 def expand_vlan_list(text):
-    """'10,20-22' -> [10, 20, 21, 22]; 'none'/'' -> []."""
+    """'10,20-22' -> [10, 20, 21, 22]; 'none'/'' -> []. Only valid VLAN IDs (1-4094) are kept."""
     vlans = []
     for part in re.split(r"[,\s]+", (text or "").strip()):
         if not part or part.lower() in ("none", "-", "all"):
@@ -105,7 +108,7 @@ def expand_vlan_list(text):
         if "-" in part:
             low, _, high = part.partition("-")
             try:
-                vlans += list(range(int(low), int(high) + 1))
+                vlans += list(range(max(int(low), 1), min(int(high), MAX_VLAN) + 1))
             except ValueError:
                 continue
         else:
@@ -113,7 +116,7 @@ def expand_vlan_list(text):
                 vlans.append(int(part))
             except ValueError:
                 continue
-    return sorted(set(vlans))
+    return sorted(v for v in set(vlans) if 1 <= v <= MAX_VLAN)
 
 
 def mask_to_prefix(address, mask):
@@ -213,6 +216,17 @@ def parse_ios_style_config(text, cidr_addresses=False, trunk_untagged_from_acces
         elif m := re.match(r"^switchport\s+trunk\s+allowed\s+vlan\s+(?:add\s+)?([\d,\-\s]+)$", stripped, re.I):
             current.setdefault("allowed_vlans", [])
             current["allowed_vlans"] = sorted(set(current["allowed_vlans"]) | set(expand_vlan_list(m.group(1))))
+        elif m := re.match(r"^switchport\s+trunk\s+allowed\s+vlan\s+(none|all|(?:except|remove)\s+[\d,\-\s]+)$", stripped,
+                           re.I):
+            word, _, listed = m.group(1).lower().partition(" ")
+            if word == "all":
+                current.pop("allowed_vlans", None)
+            elif word == "none":
+                current["allowed_vlans"] = []
+            else:
+                before = range(1, MAX_VLAN + 1) if word == "except" else \
+                    current.get("allowed_vlans", range(1, MAX_VLAN + 1))
+                current["allowed_vlans"] = sorted(set(before) - set(expand_vlan_list(listed)))
         elif m := re.match(r"^switchport\s+general\s+allowed\s+vlan\s+add\s+([\d,\-]+)(\s+tagged)?", stripped, re.I):
             key = "allowed_vlans" if m.group(2) else "general_untagged"
             current[key] = sorted(set(current.get(key, [])) | set(expand_vlan_list(m.group(1))))
@@ -267,7 +281,13 @@ def _finalise_switchport(data, trunk_untagged_from_access=False):
         else:
             # A leftover "switchport access vlan" on an IOS/OS6 trunk is ignored by the switch (verified on OS6).
             data["untagged_vlan"] = general_untagged[0] if general_untagged else 1
-        if allowed is None:
+        if allowed is None and mode == "general":
+            # General mode carries only the VLANs listed: with none tagged it's an access port (as over SNMP).
+            data["mode"] = "access"
+            data["tagged_vlans"] = []
+        elif allowed is None and trunk_untagged_from_access:
+            data["tagged_vlans"] = []  # OS10: a trunk carries no tagged VLANs until some are allowed
+        elif allowed is None:
             data["mode"] = "tagged-all"
             data["tagged_vlans"] = []
         else:
