@@ -999,7 +999,8 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
                            "credential.")
         if request is None or request.method == "POST":
             return True, ""
-        return False, f"The address or credential has changed since it was saved. {LOAD_LISTS}"
+        why = "The address or credential isn't the saved one" if self.instance.pk else "The source isn't saved yet"
+        return False, f"{why}, so the lists are only read when you ask. {LOAD_LISTS}"
 
     def _vcenter_inventory(self):
         """Fill the pick-lists from vCenter (cached), or explain on the address field why they're unavailable."""
