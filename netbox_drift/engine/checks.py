@@ -812,6 +812,7 @@ class Evaluator:
                     handler(obs, match.obj, parent)
         except Exception as exc:  # keep one bad observation from failing the whole snapshot
             logger.exception("Check evaluation failed for observation %s", obs.pk)
+            obs._failed = True  # not checked: processing.Unchecked keeps its deviations
             self.snapshot.warnings.append({"pointer": f"observation:{obs.pk}",
                                            "message": f"Evaluation error: {type(exc).__name__}"})
             self.unjudged_keys |= self.evaluated_keys

@@ -75,7 +75,10 @@ OBSERVATION_TYPES = tuple(KEY_FIELDS)
 
 def _key_schema(obs_type):
     spec = KEY_FIELDS[obs_type]
-    schema = {"type": "object", "minProperties": 1}
+    # Text or a number, never a list or object: those can't identify anything.
+    single = {"type": ["string", "number", "boolean", "null"]}
+    fields = {*spec.get("required", ()), *spec.get("any_of", ()), "vrf"}
+    schema = {"type": "object", "minProperties": 1, "properties": {field: single for field in sorted(fields)}}
     if "required" in spec:
         schema["required"] = spec["required"]
     if "any_of" in spec:
