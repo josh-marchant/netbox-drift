@@ -46,8 +46,11 @@ class CredentialAssignmentEditView(generic.ObjectEditView):
 
 def register_crud(model, table, filterset, filterset_form, form=None, import_form=None, bulk_edit_form=None,
                   detail_context=None, list_actions=None, queryset=None, detail_template=None,
-                  edit_view=generic.ObjectEditView, bulk_delete=True, list_template=None):
-    """Create and register list/detail/edit/delete/bulk views for a model."""
+                  edit_view=generic.ObjectEditView, bulk_delete=True, list_template=None, list_annotations=None):
+    """
+    Create and register list/detail/edit/delete/bulk views for a model. `list_annotations`: values the list's table
+    shows, worked out with the list instead of with a query for each row.
+    """
     name = model.__name__
     qs = queryset if queryset is not None else model.objects.all()
     created = {}
@@ -63,7 +66,7 @@ def register_crud(model, table, filterset, filterset_form, form=None, import_for
             actions.append(BulkEdit)
         actions.append(BulkDelete)
 
-    list_attrs = {"queryset": qs, "table": table, "filterset": filterset, "filterset_form": filterset_form,
+    list_attrs = {"queryset": qs.annotate(**list_annotations) if list_annotations else qs, "table": table, "filterset": filterset, "filterset_form": filterset_form,
                   "actions": tuple(actions)}
     if list_template:
         list_attrs["template_name"] = list_template
@@ -416,7 +419,8 @@ def _run_context(request, instance):
 VIEWS = {
     "datasource": register_crud(models.DataSource, tables.DataSourceTable, filtersets.DataSourceFilterSet,
                                 forms.DataSourceFilterForm, forms.DataSourceForm, forms.DataSourceImportForm,
-                                forms.DataSourceBulkEditForm, detail_context=_datasource_context),
+                                forms.DataSourceBulkEditForm, detail_context=_datasource_context,
+                                list_annotations=tables.DataSourceTable.annotations()),
     "sitemapping": register_crud(models.SiteMapping, tables.SiteMappingTable, filtersets.SiteMappingFilterSet,
                                  forms.SiteMappingFilterForm, forms.SiteMappingForm, forms.SiteMappingImportForm),
     "relationrule": register_crud(models.RelationRule, tables.RelationRuleTable, filtersets.RelationRuleFilterSet,
@@ -454,16 +458,19 @@ VIEWS = {
                                     forms.ComplianceRuleForm, detail_context=_rule_context),
     "suppression": register_crud(models.Suppression, tables.SuppressionTable, filtersets.SuppressionFilterSet,
                                  forms.SuppressionFilterForm, forms.SuppressionForm, forms.SuppressionImportForm,
-                                 forms.SuppressionBulkEditForm, detail_context=_suppression_context),
+                                 forms.SuppressionBulkEditForm, detail_context=_suppression_context,
+                                 list_annotations=tables.SuppressionTable.annotations()),
     "alertrule": register_crud(models.AlertRule, tables.AlertRuleTable, filtersets.AlertRuleFilterSet,
                                forms.AlertRuleFilterForm, forms.AlertRuleForm, forms.AlertRuleImportForm,
-                               forms.AlertRuleBulkEditForm, detail_context=_alertrule_context),
+                               forms.AlertRuleBulkEditForm, detail_context=_alertrule_context,
+                               list_annotations=tables.AlertRuleTable.annotations()),
     "alertrecipient": register_crud(models.AlertRecipient, tables.AlertRecipientTable,
                                     filtersets.AlertRecipientFilterSet, forms.AlertRecipientFilterForm,
                                     forms.AlertRecipientForm),
     "notificationlog": register_crud(models.NotificationLog, tables.NotificationLogTable,
                                      filtersets.NotificationLogFilterSet, forms.NotificationLogFilterForm,
-                                     detail_context=_notification_context, list_actions=[BulkExport, BulkDelete]),
+                                     detail_context=_notification_context, list_actions=[BulkExport, BulkDelete],
+                                     list_annotations=tables.NotificationLogTable.annotations()),
     # Written only by alerts/system.py: no add, edit or import.
     "systemalertissue": register_crud(models.SystemAlertIssue, tables.SystemAlertIssueTable,
                                       filtersets.SystemAlertIssueFilterSet, forms.SystemAlertIssueFilterForm,
@@ -476,7 +483,8 @@ VIEWS = {
                                     "data_source", "device", "credential", "in_snapshot")),
     "remediationrun": register_crud(models.RemediationRun, tables.RemediationRunTable,
                                     filtersets.RemediationRunFilterSet, forms.RemediationRunFilterForm,
-                                    detail_context=_run_context, list_actions=[BulkExport]),
+                                    detail_context=_run_context, list_actions=[BulkExport],
+                                    list_annotations=tables.RemediationRunTable.annotations()),
 }
 
 

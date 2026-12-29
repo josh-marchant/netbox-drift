@@ -416,3 +416,36 @@ class SuppressionPreviewTests(LimitedUserCase):
         self.assertContains(self.preview("a" * 301), "at most 300 characters")
         with mock.patch("netbox_drift.views.suppressions.SuppressionPreviewView.MAX_ROWS", 2):
             self.assertContains(self.preview("port"), "Too many deviations")
+
+
+@drift_settings()
+@override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
+class ListQueryTests(LimitedUserCase):
+    """The lists' count columns don't cost a query per row."""
+
+    def queries(self, url):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.page(url)  # warm the caches
+        with CaptureQueriesContext(connection) as captured:
+            self.page(url)
+        return len(captured)
+
+    def test_queries_do_not_grow_with_rows(self):
+        def fill(start, count):
+            for i in range(start, start + count):
+                source = make_source(f"Feed {i}")
+                Snapshot.objects.create(data_source=source, status="completed")
+                rule = AlertRule.objects.create(name=f"Rule {i}")
+                AlertRecipient.objects.create(rule=rule, type="email", email="noc@example.com")
+                NotificationLog.objects.create(recipient="noc@example.com", mode="test", subject="s", text_body="t")
+                RemediationRun.objects.create(status="completed", target="live")
+                Suppression.objects.create(name=f"S {i}", kind="mismatch", reason="r")
+
+        names = ("datasource", "alertrule", "notificationlog", "remediationrun", "suppression")
+        fill(0, 2)
+        before = {name: self.queries(reverse(f"{UI}:{name}_list")) for name in names}
+        fill(2, 6)
+        after = {name: self.queries(reverse(f"{UI}:{name}_list")) for name in names}
+        self.assertEqual(before, after)

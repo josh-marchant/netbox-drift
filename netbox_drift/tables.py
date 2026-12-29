@@ -1,4 +1,6 @@
 import django_tables2 as tables
+from django.db.models import Count, OuterRef, Subquery
+from django.db.models.functions import Coalesce
 from django.urls import reverse
 from django.template.loader import render_to_string
 from django.utils import timezone
@@ -8,6 +10,7 @@ from django.utils.text import Truncator
 from django.utils.timesince import timesince, timeuntil
 
 from netbox.tables import NetBoxTable, columns
+from utilities.query import count_related
 
 from .models import (
     AlertRecipient, AlertRule, CheckDefinition, ComplianceRule, Credential, CredentialAssignment, DataSource,
@@ -36,8 +39,18 @@ class DataSourceTable(NetBoxTable):
         default_columns = ("name", "type", "enabled", "priority", "authoritative", "schedule_type", "last_success",
                            "consecutive_failures", "last_snapshot")
 
+    @staticmethod
+    def annotations():
+        latest = Snapshot.objects.filter(data_source=OuterRef("pk"), purpose="full").order_by("-started")
+        return {"latest_snapshot_id": Subquery(latest.values("pk")[:1]),
+                "latest_snapshot_status": Subquery(latest.values("status")[:1])}
+
     def render_last_snapshot(self, record):
-        snapshot = record.snapshots.filter(purpose="full").order_by("-started").first()
+        if hasattr(record, "latest_snapshot_id"):  # the list's annotations; looked up on its own where missing
+            snapshot = Snapshot(pk=record.latest_snapshot_id, status=record.latest_snapshot_status) \
+                if record.latest_snapshot_id else None
+        else:
+            snapshot = record.snapshots.filter(purpose="full").order_by("-started").first()
         if snapshot is None:
             return "—"
         return format_html('<a href="{}">#{}</a> <span class="badge text-bg-{}">{}</span>',
@@ -506,8 +519,15 @@ class SuppressionTable(NetBoxTable):
         label, colour = record.status
         return format_html('<span class="badge text-bg-{}">{}</span>', colour, label)
 
+    @staticmethod
+    def annotations():
+        silenced = Deviation.objects.filter(suppression=OuterRef("pk"), status="suppressed").order_by()
+        return {"silenced_count": Coalesce(Subquery(
+            silenced.values("suppression").annotate(n=Count("pk")).values("n")), 0)}
+
     def render_matched(self, record):
-        count = record.deviations.filter(status="suppressed").count()
+        count = record.silenced_count if hasattr(record, "silenced_count") else \
+            record.deviations.filter(status="suppressed").count()
         if not count:
             return "0"
         url = f"{reverse('plugins:netbox_drift:deviation_list')}?suppression_id={record.pk}&status=suppressed"
@@ -539,8 +559,12 @@ class AlertRuleTable(NetBoxTable):
         default_columns = ("name", "enabled", "mode", "min_severity", "schedule", "schedule_time",
                            "recipient_count", "next_digest_at")
 
+    @staticmethod
+    def annotations():
+        return {"recipients_total": count_related(AlertRecipient, "rule")}
+
     def render_recipient_count(self, record):
-        return record.recipients.count()
+        return record.recipients_total if hasattr(record, "recipients_total") else record.recipients.count()
 
 
 class AlertRecipientTable(NetBoxTable):
@@ -571,8 +595,12 @@ class NotificationLogTable(NetBoxTable):
         default_columns = ("id", "created", "rule", "mode", "recipient", "subject", "status", "attempts",
                            "deviation_count")
 
+    @staticmethod
+    def annotations():
+        return {"deviations_total": count_related(Deviation, "notifications")}
+
     def render_deviation_count(self, record):
-        return record.deviations.count()
+        return record.deviations_total if hasattr(record, "deviations_total") else record.deviations.count()
 
 
 class SystemAlertIssueTable(NetBoxTable):
@@ -653,5 +681,9 @@ class RemediationRunTable(NetBoxTable):
         default_columns = ("id", "created", "user", "status", "target", "branch_name", "dry_run",
                            "deviation_count", "error")
 
+    @staticmethod
+    def annotations():
+        return {"deviations_total": count_related(Deviation, "remediation_runs")}
+
     def render_deviation_count(self, record):
-        return record.deviations.count()
+        return record.deviations_total if hasattr(record, "deviations_total") else record.deviations.count()
