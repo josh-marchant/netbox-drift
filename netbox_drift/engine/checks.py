@@ -12,6 +12,7 @@ from decimal import Decimal
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 
+from .. import domains
 from ..choices import DataSourceTypeChoices, DeviationKindChoices, SeverityChoices
 from ..models import canonical_json, make_fingerprint
 from . import comparators, normalise, proposals
@@ -265,6 +266,7 @@ class Evaluator:
         self.skip_powered_off = bool(params.get("skip_powered_off"))
         self.permitted_subnets = (snapshot.scope or {}).get("permitted_subnets") or []
         self.excluded_vm_interfaces = set()  # (VM pk, lower-case name): adapters a source filter leaves out
+        self.rejected_areas = set()  # (observation type, area) already warned about
         self.deferred = {}  # fingerprint -> why another source is the source of truth for it
         self.covered = {}  # fingerprint -> which other deviation's fix includes it (e.g. a VLAN fix setting the mode)
 
@@ -767,8 +769,20 @@ class Evaluator:
         ))
 
     # Dispatch ------------------------------------------------------------------------------------------------------
+    def warn_rejected_area(self, obs):
+        """One snapshot warning per observation type and area that don't go together."""
+        area = domains.rejected_area(self.source, obs.obs_type, obs.data)
+        if area is None or (obs.obs_type, area) in self.rejected_areas:
+            return
+        self.rejected_areas.add((obs.obs_type, area))
+        self.snapshot.warnings.append({
+            "pointer": f"observation:{obs.pk}",
+            "message": f"The data area '{area}' was ignored: observations of type {obs.obs_type} can't belong to it. "
+                       f"They count as their type's usual area."})
+
     def evaluate(self, obs, match, parent):
         obs._parent_obj, obs._passed_over = parent, match.passed_over
+        self.warn_rejected_area(obs)
         if match.ambiguous:
             self.evaluated_keys.add(obs.key_str)
             for candidate in match.candidates:  # any of them may be the one seen: none is missing

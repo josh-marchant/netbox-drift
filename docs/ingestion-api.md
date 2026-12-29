@@ -84,7 +84,7 @@ In chunked uploads, an observation's `parent` may refer to a `ref` sent in an ea
 | `service` | `protocol`, `port` | name, description |
 | `config` | `kind` | format, sha256, retrieved_at, text |
 
-Any observation may include `area` (e.g. `"server_ports"`) to place it in a data area other than its type's default. See [sources of truth](checks.md#sources-of-truth).
+Any observation may include `area` (e.g. `"server_ports"`) to place it in a data area other than its type's default. Only areas that suit the type are accepted (an interface: `network_ports` or `server_ports`); any other is ignored, with a warning on the snapshot. See [sources of truth](checks.md#sources-of-truth).
 
 Unknown fields inside `data` are kept and reported as warnings rather than rejected, so collectors built for a newer
 schema still work. Unknown observation types are rejected. Diode-format data is not supported.

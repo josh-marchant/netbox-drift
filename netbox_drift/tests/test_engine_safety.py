@@ -436,3 +436,39 @@ class KeepsTests(TestCase):
         self.assertFalse(evaluator.keeps(missing))
         self.assertTrue(evaluator.keeps(Deviation(kind="mismatch", netbox_object=fx.sw1, device=fx.sw1)))
         self.assertFalse(evaluator.keeps(Deviation(kind="mismatch", netbox_object=fx.sw2, device=fx.sw2)))
+
+
+@drift_settings()
+class DataAreaTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.fx = Fixtures()
+
+    def collect(self, area, key):
+        def mutate(obs):
+            find(obs, "interface", name="ethernet1/1/2")["data"].update(mtu=9000, area=area)
+
+        return ingest_and_process(self.source, device_envelope(self.fx, key=key, mutate=mutate))
+
+    def test_an_area_that_does_not_fit_the_type_is_ignored(self):
+        from ..models import SourceOfTruth
+
+        self.source = make_source("Pushed")
+        SourceOfTruth.objects.create(area="network_ports", primary=make_source("In charge"))
+        for n, area in enumerate(("clusters", "nonsense", ["server_ports"])):
+            snapshot = self.collect(area, f"a{n}")
+            self.assertEqual(snapshot.status, "completed", area)
+            self.assertFalse(active(field="mtu").exists(), area)
+            found = [w["message"] for w in snapshot.warnings if "data area" in w["message"]]
+            self.assertEqual(len(found), 1, snapshot.warnings)
+        snapshot = self.collect("server_ports", "ok")  # an interface can be a server's
+        self.assertFalse([w for w in snapshot.warnings if "data area" in w["message"]])
+        self.assertTrue(active(field="mtu").exists())
+
+    def test_areas_by_type(self):
+        from ..domains import areas_for_type
+
+        self.assertEqual(areas_for_type("interface"), {"network_ports", "server_ports"})
+        self.assertEqual(areas_for_type("neighbor"), {"network_cabling", "server_cabling"})
+        self.assertEqual(areas_for_type("virtual_machine"), {"virtual_machines"})
+        self.assertEqual(areas_for_type("config"), set())

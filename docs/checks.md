@@ -245,7 +245,8 @@ truth.
 
 External sources can provide any area. Their observations are placed by type (devices: network device hardware,
 interfaces: network device ports, neighbours: network device cabling, VMs: virtual machines), or by an `area` field
-on the observation.
+on the observation, if that area suits its type (an interface can be a network device's or a server's port, but not a
+cluster). An area that doesn't is ignored, with a warning on the snapshot.
 
 For each area, pick:
 - **Primary:** only this source raises deviations for the area, including *missing*.

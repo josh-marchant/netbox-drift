@@ -29,7 +29,8 @@ AREA_LABELS = {key: label for key, label, _ in AREAS}
 AREA_HELP = {key: text for key, _, text in AREAS}
 AREA_CHOICES = [(key, label) for key, label, _ in AREAS]
 
-# External (ingestion API) sources: the area by observation type, unless the observation says "area".
+# External (ingestion API) sources: the area by observation type, unless the observation names
+# another one its type can belong to in "area".
 EXTERNAL_DEFAULTS = {
     "device": "network_hardware", "module": "network_hardware", "inventory_item": "network_hardware",
     "interface": "network_ports", "mac_address": "network_ports", "vlan": "network_ports",
@@ -48,13 +49,34 @@ def _collector(source_type):
         return None
 
 
+def areas_for_type(obs_type):
+    """Areas an observation of this type can belong to: its default, and those built-in collectors place it in."""
+    areas = {EXTERNAL_DEFAULTS.get(obs_type)}
+    for source_type in DataSourceTypeChoices.BUILT_IN:
+        collector = _collector(source_type)
+        if collector is not None:
+            areas.add(collector.DATA_AREAS.get(obs_type))
+    return areas - {None}
+
+
+def rejected_area(source, obs_type, data):
+    """The area an external observation names that its type can't belong to (ignored: see area_for), or None."""
+    if source is None or source.type in DataSourceTypeChoices.BUILT_IN:
+        return None
+    explicit = (data or {}).get("area")
+    if explicit in (None, "", EXTERNAL_DEFAULTS.get(obs_type)):
+        return None
+    return None if isinstance(explicit, str) and explicit in areas_for_type(obs_type) else str(explicit)[:50]
+
+
 def area_for(source, obs_type, data=None):
     """The area an observation (type + data) from this source belongs to, or None (always evaluated)."""
     if source is None or not obs_type:
         return None
     if source.type not in DataSourceTypeChoices.BUILT_IN:
-        explicit = (data or {}).get("area")
-        return explicit if explicit in AREA_LABELS else EXTERNAL_DEFAULTS.get(obs_type)
+        if rejected_area(source, obs_type, data) is None and (data or {}).get("area"):
+            return data["area"]
+        return EXTERNAL_DEFAULTS.get(obs_type)
     collector = _collector(source.type)
     return collector.area_for(obs_type, data) if collector else None
 
