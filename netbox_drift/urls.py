@@ -3,7 +3,7 @@ from django.urls import include, path
 from utilities.urls import get_model_urls
 
 from . import views  # noqa: F401  (registers model views)
-from .views import checks, collect_now, deviations, discovered, operations
+from .views import checks, collect_now, deviations, discovered, operations, suppressions
 
 app_name = "netbox_drift"
 
@@ -23,7 +23,7 @@ urlpatterns = [
     path("deviations/bulk/<str:action>/", deviations.DeviationBulkActionView.as_view(), name="deviation_bulk_action"),
     path("deviations/<int:pk>/apply/", deviations.DeviationQuickApplyView.as_view(), name="deviation_quick_apply"),
     path("deviations/<int:pk>/suppress/", deviations.DeviationSuppressView.as_view(), name="deviation_suppress"),
-    path("suppressions/preview/", deviations.SuppressionPreviewView.as_view(), name="suppression_preview"),
+    path("suppressions/preview/", suppressions.SuppressionPreviewView.as_view(), name="suppression_preview"),
     path("suppressions/<int:pk>/set/<str:action>/", deviations.SuppressionChangeView.as_view(),
          name="suppression_change"),
     path("deviations/<int:pk>/config-diff/", deviations.DeviationConfigDiffView.as_view(),

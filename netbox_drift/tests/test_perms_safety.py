@@ -370,3 +370,49 @@ class RelatedRecordTests(LimitedUserCase):
         self.assertIn("netbox_drift_source_consecutive_failures{", text)
         self.assertIn('netbox_drift_notifications{status="sent"} 1', text)
         self.assertNotIn("Hidden feed", text)
+
+
+@drift_settings()
+@override_settings(EXEMPT_VIEW_PERMISSIONS=[])
+class SuppressionPreviewTests(LimitedUserCase):
+    @classmethod
+    def setUpTestData(cls):
+        for index in range(3):
+            Deviation.objects.create(kind="mismatch", object_type="interface", key_str=f"key-{index}",
+                                     fingerprint=str(index) * 64, name=f"DC1-CORE-01 port {index} {'a' * 40}")
+
+    def setUp(self):
+        super().setUp()
+        self.url = reverse(f"{UI}:suppression_preview")
+
+    def preview(self, regex, status=200):
+        return self.client.get(self.url, {"enabled": "on", "key_regex": regex})
+
+    def test_needs_the_suppression_form_permission(self):
+        self.allow(Deviation, "view")
+        self.allow(Suppression, "view")
+        self.assertEqual(self.preview("port").status_code, 403)
+        self.allow(Suppression, "add")
+        self.assertContains(self.preview(r"port \d\b"), "Would silence <strong>3</strong>")
+
+    def test_change_permission_is_enough(self):
+        self.allow(Deviation, "view")
+        self.allow(Suppression, "change")
+        self.assertContains(self.preview("^DC1-CORE-01 port 1"), "Would silence <strong>1</strong>")
+
+    def test_a_slow_pattern_is_stopped(self):
+        import time
+
+        self.allow(Deviation, "view")
+        self.allow(Suppression, "add")
+        started = time.monotonic()
+        response = self.preview("(a+)+$x")
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertContains(response, "took too long")
+
+    def test_long_patterns_and_many_rows_are_refused(self):
+        self.allow(Deviation, "view")
+        self.allow(Suppression, "add")
+        self.assertContains(self.preview("a" * 301), "at most 300 characters")
+        with mock.patch("netbox_drift.views.suppressions.SuppressionPreviewView.MAX_ROWS", 2):
+            self.assertContains(self.preview("port"), "Too many deviations")
