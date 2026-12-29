@@ -1,11 +1,13 @@
 """Snapshot processing: match observations, run checks, update deviations and trigger alerts."""
 import logging
 import time
+from contextlib import contextmanager
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.utils import timezone
 
+from django_pglocks import advisory_lock
 from rq.timeouts import JobTimeoutException
 
 from ..choices import DeviationKindChoices, ObservationTypeChoices, SnapshotStatusChoices
@@ -17,6 +19,8 @@ from .matching import MatchResult, Matcher
 from .proposals import get_model
 
 logger = logging.getLogger("netbox_drift.processing")
+
+PROCESSING_LOCK = 0x44524654  # first half of the advisory lock key ("DRFT"); the second is the data source's ID
 
 TOP_LEVEL = {"device", "cluster", "virtual_machine"}
 # Child types still evaluated when they have no parent (matched globally).
@@ -71,6 +75,39 @@ class Unchecked:
                 or (missing and self.no_missing))
 
 
+@contextmanager
+def source_lock(source_id, wait=True):
+    """
+    Held while a snapshot of this source is processed, so two are never processed at once. A PostgreSQL advisory lock:
+    it goes with the worker's connection, so a worker that dies never leaves it behind. Yields whether it is held.
+    """
+    with advisory_lock((PROCESSING_LOCK, source_id), wait=wait) as held:
+        yield held
+
+
+def _scope_key(snapshot):
+    return canonical_json({k: v for k, v in (snapshot.scope or {}).items()
+                           if k not in ("failed_targets", "excluded_vms", "partial_types")})
+
+
+def _reported_since(snapshot):
+    """
+    (newest, keys): this source's newest completed snapshot that is newer than this one (None: this is the latest),
+    and the observations here that newer ones already spoke for, or None for all of them (a newer complete run of the
+    same scope). Workers can take two queued snapshots in either order, and an old one can be reprocessed.
+    """
+    newer = list(Snapshot.objects.filter(data_source=snapshot.data_source, status=SnapshotStatusChoices.COMPLETED,
+                                         started__gt=snapshot.started)
+                 .exclude(pk=snapshot.pk).order_by("-started").only("scope", "complete", "errors", "started"))
+    if not newer:
+        return None, set()
+    if any(s.complete and not s.errors and _scope_key(s) == _scope_key(snapshot) for s in newer):
+        return newer[0], None
+    return newer[0], set(Observation.objects.filter(
+        in_snapshot__in=[s.pk for s in newer], key_str__in=snapshot.observations.values("key_str"))
+        .values_list("key_str", flat=True))
+
+
 def _unchecked_labels(snapshot):
     return {OBSERVATION_MODELS.get(t) for t in (snapshot.counts or {}).get("unchecked_types") or []}
 
@@ -85,11 +122,7 @@ def _previous_matches_factory(snapshot):
         .exclude(pk=snapshot.pk).order_by("-started")[:50]
     )
     # Only snapshots that covered the same scope count towards the grace period.
-    def scope_key(s):
-        return canonical_json({k: v for k, v in (s.scope or {}).items()
-                               if k not in ("failed_targets", "excluded_vms", "partial_types")})
-
-    previous = [s for s in previous if not s.errors and scope_key(s) == scope_key(snapshot)]
+    previous = [s for s in previous if not s.errors and _scope_key(s) == _scope_key(snapshot)]
     cache = {}
 
     def previous_matches(label):
@@ -138,7 +171,12 @@ def _match(obs, by_pk, matcher, parent_keys):
 
 
 def process_snapshot(snapshot, logger_=None):
-    """Process one snapshot. Returns a summary dict."""
+    """Process one snapshot, once no other of the same source is being processed. Returns a summary dict."""
+    with source_lock(snapshot.data_source_id):
+        return _process(snapshot, logger_)
+
+
+def _process(snapshot, logger_=None):
     from .. import events as drift_events
 
     log = logger_ or logger
@@ -148,6 +186,9 @@ def process_snapshot(snapshot, logger_=None):
     snapshot.status = SnapshotStatusChoices.PROCESSING
 
     checks = {c.slug: c for c in CheckDefinition.objects.filter(enabled=True)}
+    newest, reported_since = _reported_since(snapshot)
+    if newest is not None:
+        snapshot.complete = False  # not saved: what is absent here says nothing about now
     drift_settings = DriftSettings.load()
     matcher = Matcher(source, exclude_snapshot=snapshot.pk)
     evaluator = Evaluator(snapshot, checks, drift_settings, matcher)
@@ -172,7 +213,8 @@ def process_snapshot(snapshot, logger_=None):
     parent_keys = {}
     observed_keys = set()
     match_updates = []
-    unchecked, failures = Unchecked(), []
+    unchecked, notes = Unchecked(), []
+    outdated, outdated_count = Unchecked(), 0  # observations a newer snapshot already spoke for: matched, not compared
 
     def guarded(what, pointer, func):
         """Run one step in a savepoint. A failure becomes a warning, so it doesn't fail the whole snapshot."""
@@ -183,7 +225,7 @@ def process_snapshot(snapshot, logger_=None):
             raise
         except Exception as exc:
             logger.exception("Snapshot %s: %s failed (%s)", snapshot.pk, what, pointer or "whole snapshot")
-            failures.append({"pointer": pointer, "message": f"{what} failed: {type(exc).__name__}. Existing "
+            notes.append({"pointer": pointer, "message": f"{what} failed: {type(exc).__name__}. Existing "
                                                             f"deviations it would have checked are kept."})
             return False, None
 
@@ -205,18 +247,24 @@ def process_snapshot(snapshot, logger_=None):
         match, parent_obj, parent_unmatched = found
         obs._match = match
 
+        if match.obj is not None:
+            obs.matched_type = ContentType.objects.get_for_model(match.obj)
+            obs.matched_id = match.obj.pk
+            obs.match_method = match.method
+        elif match.ambiguous:
+            obs.match_method = "ambiguous"
+        if reported_since is None or obs.key_str in reported_since or getattr(parent_obs, "_outdated", False):
+            obs._outdated = True
+            outdated_count += 1
+            outdated.add(obs, match.obj or parent_obj)
+            match_updates.append(obs)
+            continue
         if parent_unmatched:
             pending = getattr(parent_obs, "_pending", None)
             if pending is None or obs.obs_type not in PENDING_CHILDREN:
                 evaluator.evaluated_keys.add(obs.key_str)
                 continue  # children of an undocumented parent Drift won't create are covered by the parent's deviation
             parent_obj = pending  # e.g. a new device's interfaces, a new interface's IPs
-        elif match.obj is not None:
-            obs.matched_type = ContentType.objects.get_for_model(match.obj)
-            obs.matched_id = match.obj.pk
-            obs.match_method = match.method
-        elif match.ambiguous:
-            obs.match_method = "ambiguous"
         match_updates.append(obs)
         evaluator.evaluate(obs, match, parent_obj)
         if getattr(obs, "_failed", False):
@@ -249,7 +297,7 @@ def process_snapshot(snapshot, logger_=None):
         lifecycle.link_dependents(evaluator.detections)
         resolved = lifecycle.resolve_unseen(snapshot, evaluator.evaluated_keys, produced, observed_keys,
                                             deferred=evaluator.deferred, covered=evaluator.covered,
-                                            keep=lambda d: evaluator.keeps(d) or unchecked.keeps(d))
+                                            keep=lambda d: evaluator.keeps(d) or unchecked.keeps(d) or outdated.keeps(d))
         result.merge(resolved)
 
     matched = sum(1 for o in match_updates if o.matched_id)
@@ -262,6 +310,10 @@ def process_snapshot(snapshot, logger_=None):
         **{f"deviations_{k}": v for k, v in result.summary().items()},
         "duration_seconds": round(time.monotonic() - started, 2),
     }
+    if outdated_count:
+        notes.append({"pointer": "", "message": f"Snapshot #{newest.pk} of this source is newer and was processed "
+                                                f"first. {outdated_count} of the {len(observations)} observations "
+                                                f"here were not compared, because newer ones replace them."})
     counts.pop("unchecked_types", None)
     if unchecked.types:
         counts["unchecked_types"] = sorted(unchecked.types)
@@ -269,7 +321,7 @@ def process_snapshot(snapshot, logger_=None):
     with transaction.atomic():
         Snapshot.objects.filter(pk=snapshot.pk).update(
             status=SnapshotStatusChoices.COMPLETED, finished=now, counts=counts,
-            warnings=[*failures, *(snapshot.warnings or [])][:1000])
+            warnings=[*notes, *(snapshot.warnings or [])][:1000])
         type(source).objects.filter(pk=source.pk).update(
             last_success=now if not snapshot.errors else source.last_success, last_run=now)
     log.info("Snapshot %s processed: %s", snapshot.pk, counts)

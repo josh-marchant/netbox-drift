@@ -3,7 +3,7 @@ import datetime
 from dataclasses import dataclass, field
 
 from django.contrib.contenttypes.models import ContentType
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from ..choices import DeviationEventChoices as E
@@ -105,6 +105,24 @@ def _reopen(deviation, result, now, note=""):
         deviation.log_event(E.FLAPPING, note=f"Reopened {reopens} times in the flap window.")
 
 
+def _create(detection, values, source, suppressions, result, now):
+    deviation = Deviation(fingerprint=detection.fingerprint, first_seen=now, last_seen=now, status_changed=now,
+                          status=S.OPEN, **values)
+    suppression = suppressions.match(deviation)
+    if suppression is not None:
+        deviation.status, deviation.suppression = S.SUPPRESSED, suppression
+    deviation.save()
+    if source is not None:
+        deviation.data_sources.add(source)
+    deviation.log_event(E.DETECTED, data={"diffs": detection.field_diffs})
+    result.created.append(deviation.pk)
+    if suppression is not None:
+        deviation.log_event(E.SUPPRESSED, note=f"Matched suppression '{suppression}'.")
+        result.suppressed.append(deviation.pk)
+    drift_events.queue(deviation, drift_events.DETECTED)
+    return deviation
+
+
 def record(detection, source=None, suppressions=None, result=None, now=None):
     """Create or update the deviation for one detection."""
     now = now or timezone.now()
@@ -112,23 +130,16 @@ def record(detection, source=None, suppressions=None, result=None, now=None):
     suppressions = suppressions or SuppressionIndex()
     values = _values(detection)
     with transaction.atomic():
-        deviation = Deviation.objects.select_for_update().filter(fingerprint=detection.fingerprint).first()
+        existing = Deviation.objects.select_for_update().filter(fingerprint=detection.fingerprint)
+        deviation = existing.first()
         if deviation is None:
-            deviation = Deviation(fingerprint=detection.fingerprint, first_seen=now, last_seen=now,
-                                  status_changed=now, status=S.OPEN, **values)
-            suppression = suppressions.match(deviation)
-            if suppression is not None:
-                deviation.status, deviation.suppression = S.SUPPRESSED, suppression
-            deviation.save()
-            if source is not None:
-                deviation.data_sources.add(source)
-            deviation.log_event(E.DETECTED, data={"diffs": detection.field_diffs})
-            result.created.append(deviation.pk)
-            if suppression is not None:
-                deviation.log_event(E.SUPPRESSED, note=f"Matched suppression '{suppression}'.")
-                result.suppressed.append(deviation.pk)
-            drift_events.queue(deviation, drift_events.DETECTED)
-            return deviation
+            try:
+                with transaction.atomic():
+                    return _create(detection, values, source, suppressions, result, now)
+            except IntegrityError:
+                deviation = existing.first()  # another worker has just created it: update that one
+                if deviation is None:
+                    raise
 
         old_hash, old_rank, old_status = deviation.diff_hash(), deviation.severity_rank, deviation.status
         old_severity = deviation.severity
@@ -352,13 +363,21 @@ def _chunks(items, size):
         yield items[start:start + size]
 
 
+def _locked(pk, *statuses):
+    """The deviation, locked, if it still has one of these statuses (someone may have applied or closed it since)."""
+    return Deviation.objects.select_for_update().filter(pk=pk, status__in=statuses).first()
+
+
 def refresh_suppressions():
     """Apply new suppressions to existing deviations and release deviations whose suppression ended."""
     result = LifecycleResult()
     now = timezone.now()
     index = SuppressionIndex()
-    for deviation in Deviation.objects.filter(status=S.SUPPRESSED).select_related("suppression"):
-        if deviation.suppression is None or not deviation.suppression.is_active:
+    for pk in list(Deviation.objects.filter(status=S.SUPPRESSED).values_list("pk", flat=True)):
+        with transaction.atomic():
+            deviation = _locked(pk, S.SUPPRESSED)
+            if deviation is None or (deviation.suppression is not None and deviation.suppression.is_active):
+                continue
             replacement = index.match(deviation)
             if replacement is not None:
                 deviation.suppression = replacement
@@ -369,9 +388,14 @@ def refresh_suppressions():
             deviation.log_event(E.UNSUPPRESSED, note="Suppression expired or was removed; returned to open.")
             result.reopened.append(deviation.pk)
     if index.items:
-        for deviation in Deviation.objects.filter(status__in=(S.OPEN, S.ACKNOWLEDGED)):
-            suppression = index.match(deviation)
-            if suppression is not None:
+        for candidate in Deviation.objects.filter(status__in=(S.OPEN, S.ACKNOWLEDGED)):
+            if index.match(candidate) is None:
+                continue
+            with transaction.atomic():
+                deviation = _locked(candidate.pk, S.OPEN, S.ACKNOWLEDGED)
+                suppression = index.match(deviation) if deviation is not None else None
+                if suppression is None:
+                    continue
                 deviation.status, deviation.status_changed, deviation.suppression = S.SUPPRESSED, now, suppression
                 deviation.save(update_fields=["status", "status_changed", "suppression"])
                 deviation.log_event(E.SUPPRESSED, note=f"Matched suppression '{suppression}'.")
