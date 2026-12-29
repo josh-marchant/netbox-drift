@@ -16,10 +16,10 @@ from rest_framework.views import APIView
 from netbox.context import current_request
 from utilities.request import get_client_ip
 
-from ..choices import DataSourceTypeChoices, SnapshotStatusChoices
+from ..choices import DataSourceTypeChoices
 from ..constants import TOKEN_PREFIX, plugin_setting
 from ..ingestion import loader
-from ..ingestion.schema import ENVELOPE_SCHEMA
+from ..ingestion.schema import ENVELOPE_SCHEMA, MAX_DEPTH
 from ..models import DataSource, Snapshot
 
 
@@ -98,12 +98,30 @@ def _rate_limit(source):
         raise RateLimited(wait=60 - int(time.time()) % 60)
 
 
+def _read_body(request, limit):
+    """
+    The raw body, up to `limit` bytes. Read from the stream: request.body stops at DATA_UPLOAD_MAX_MEMORY_SIZE (2.5 MB
+    unless changed for the whole of NetBox) long before ingest_max_bytes.
+    """
+    if hasattr(request, "_body"):  # something before the view has read it already
+        raw = request._body
+    else:
+        try:
+            declared = int(request.META.get("CONTENT_LENGTH") or 0)
+        except ValueError:
+            declared = 0
+        if declared > limit:
+            raise PayloadTooLarge()
+        raw = request._body = request.read(limit + 1)  # kept as request.body for anything that asks later
+    if len(raw) > limit:
+        raise PayloadTooLarge()
+    return raw
+
+
 def _read_json(request):
     """Read the (optionally gzip-compressed) JSON body with a hard size limit."""
     limit = int(plugin_setting("ingest_max_bytes") or 10 * 1024 * 1024)
-    raw = request._request.body
-    if len(raw) > limit:
-        raise PayloadTooLarge()
+    raw = _read_body(request._request, limit)
     if (request.headers.get("Content-Encoding") or "").lower() == "gzip":
         decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
         try:
@@ -116,6 +134,8 @@ def _read_json(request):
         return json.loads(raw or b"null")
     except (ValueError, UnicodeDecodeError) as exc:
         raise exceptions.ParseError(f"Invalid JSON: {exc}")
+    except RecursionError:
+        raise loader.IngestError([{"pointer": "", "message": f"Nested more than {MAX_DEPTH} levels deep."}])
 
 
 class PayloadTooLarge(exceptions.APIException):
@@ -226,11 +246,8 @@ class SnapshotStatusView(IngestBaseView):
 
     def delete(self, request, pk):
         snapshot = self.own_snapshot(pk)
-        if snapshot.status != SnapshotStatusChoices.OPEN:
-            raise loader.IngestError([{"pointer": "", "message": "Only open snapshots can be aborted."}], status=409)
         with _NoChangeLog():
-            snapshot.observations.all().delete()
-            Snapshot.objects.filter(pk=snapshot.pk).update(status=SnapshotStatusChoices.ABORTED)
+            loader.abort_snapshot(snapshot)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

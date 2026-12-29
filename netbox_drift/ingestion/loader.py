@@ -19,6 +19,8 @@ class IngestError(Exception):
         self.status = status
 
 
+KEY_LENGTH = 1000  # Observation.key_str
+
 # Key fields that are normalised so different sources produce the same identity.
 _KEY_NORMALISERS = {
     "name": {"interface": normalise.interface_name, "vm_interface": str.lower, "device": normalise.hostname,
@@ -73,25 +75,36 @@ def _build_rows(snapshot, observations, existing_refs, offset=0):
 
     key_strs = {}
 
-    def resolve(index, chain=()):
-        if index in key_strs:
-            return key_strs[index]
-        if index in chain:
-            raise IngestError([{"pointer": f"/observations/{index + offset}/parent", "message": "Parent cycle."}])
-        obs = observations[index]
-        parent = obs.get("parent")
-        parent_str = ""
+    def parent_key(index):
+        """The parent's key string, or the position of the parent in this batch when it isn't worked out yet."""
+        parent = observations[index].get("parent")
         if isinstance(parent, str):
             if parent in refs:
-                parent_str = resolve(refs[parent], chain + (index,))
-            elif parent in existing_refs:
-                parent_str = existing_refs[parent][0]
-            else:
-                raise IngestError([{"pointer": f"/observations/{index + offset}/parent",
-                                    "message": f"Unknown parent ref '{parent}'."}])
-        elif isinstance(parent, dict):
-            parent_str = key_string(parent["type"], normalise_key(parent["type"], parent["key"]))
-        key_strs[index] = key_string(obs["type"], normalise_key(obs["type"], obs["key"]), parent_str)
+                return key_strs.get(refs[parent], refs[parent])
+            if parent in existing_refs:
+                return existing_refs[parent][0]
+            raise IngestError([{"pointer": f"/observations/{index + offset}/parent",
+                                "message": f"Unknown parent ref '{parent}'."}])
+        if isinstance(parent, dict):
+            return key_string(parent["type"], normalise_key(parent["type"], parent["key"]))
+        return ""
+
+    def resolve(index):
+        chain = {}  # observations waiting for their parent's key, in order
+        while index not in key_strs:
+            parent_str = parent_key(index)
+            if isinstance(parent_str, int):
+                chain[index] = True
+                index = parent_str
+                if index in chain:
+                    raise IngestError([{"pointer": f"/observations/{index + offset}/parent",
+                                        "message": "Parent cycle."}])
+                continue
+            obs = observations[index]
+            # The column holds KEY_LENGTH characters, starting with the parents' keys, so no more of those is needed.
+            key_strs[index] = key_string(obs["type"], normalise_key(obs["type"], obs["key"]), parent_str[:KEY_LENGTH])
+            if chain:
+                index, _ = chain.popitem()
         return key_strs[index]
 
     rows = []
@@ -103,7 +116,7 @@ def _build_rows(snapshot, observations, existing_refs, offset=0):
             in_snapshot=snapshot,
             obs_type=obs["type"],
             natural_key=obs["key"],
-            key_str=key_str[:1000],
+            key_str=key_str[:KEY_LENGTH],
             ref=obs.get("ref") or "",
             parent_ref=parent if isinstance(parent, str) else "",
             parent_key=parent if isinstance(parent, dict) else None,
@@ -177,6 +190,14 @@ def create_snapshot(data_source, envelope, status=SnapshotStatusChoices.QUEUED, 
     return snapshot, True
 
 
+def _open_snapshot(snapshot):
+    """The snapshot, locked until the transaction ends, so uploads, commit and abort take turns. It must be open."""
+    locked = Snapshot.objects.select_for_update().get(pk=snapshot.pk)
+    if locked.status != SnapshotStatusChoices.OPEN:
+        raise IngestError([{"pointer": "", "message": f"Snapshot is {locked.status}, not open."}], status=409)
+    return locked
+
+
 def append_observations(snapshot, batch, max_batch):
     if snapshot.status != SnapshotStatusChoices.OPEN:
         raise IngestError([{"pointer": "", "message": f"Snapshot is {snapshot.status}, not open."}], status=409)
@@ -187,25 +208,37 @@ def append_observations(snapshot, batch, max_batch):
     if len(observations) > max_batch:
         raise IngestError([{"pointer": "/observations", "message": f"At most {max_batch} observations per batch."}],
                           status=413)
-    offset = snapshot.counts.get("observations", 0)
     with transaction.atomic():
-        locked = Snapshot.objects.select_for_update().get(pk=snapshot.pk)
+        locked = _open_snapshot(snapshot)
+        offset = locked.counts.get("observations", 0)
         existing = _existing_refs(locked)
         rows = _build_rows(locked, observations, existing, offset=offset)
         _save_rows(locked, rows, existing)
         locked.counts = {**locked.counts, "observations": offset + len(observations),
                          "batches": locked.counts.get("batches", 0) + 1}
         locked.warnings = (locked.warnings + unknown_field_warnings(observations, offset))[:1000]
-        locked.save(update_fields=["counts", "warnings"])
+        locked.save(update_fields=["counts", "warnings", "last_updated"])  # last_updated: still being uploaded
     return locked
 
 
 def commit_snapshot(snapshot):
-    if snapshot.status != SnapshotStatusChoices.OPEN:
-        raise IngestError([{"pointer": "", "message": f"Snapshot is {snapshot.status}, not open."}], status=409)
-    snapshot.status = SnapshotStatusChoices.QUEUED
-    snapshot.save(update_fields=["status"])
-    return snapshot
+    with transaction.atomic():
+        locked = _open_snapshot(snapshot)
+        locked.status = SnapshotStatusChoices.QUEUED
+        locked.save(update_fields=["status", "last_updated"])
+    return locked
+
+
+def abort_snapshot(snapshot, note=""):
+    """Give up an open snapshot: its observations are deleted. `note` says why, when nobody asked for it."""
+    with transaction.atomic():
+        locked = _open_snapshot(snapshot)
+        locked.observations.all().delete()
+        locked.status, locked.finished = SnapshotStatusChoices.ABORTED, timezone.now()
+        if note:
+            locked.warnings = [{"pointer": "", "message": note}, *locked.warnings][:1000]
+        locked.save(update_fields=["status", "finished", "warnings", "last_updated"])
+    return locked
 
 
 def queue_processing(snapshot, user=None):

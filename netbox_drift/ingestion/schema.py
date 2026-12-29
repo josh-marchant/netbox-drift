@@ -1,4 +1,7 @@
 """The published observation JSON Schema (schema_version 1.0) and validation helpers."""
+import math
+import re
+
 from jsonschema import Draft202012Validator
 
 from ..constants import SCHEMA_VERSION
@@ -185,9 +188,54 @@ def _errors(validator, document, limit=100):
     return errors
 
 
+MAX_DEPTH = 100  # levels of nesting accepted; real observations use a handful
+_UNSTORABLE = re.compile("[\x00\ud800-\udfff]")
+
+
+def unusable_values(document, limit=100):
+    """
+    Values Python's JSON parser accepts but the database can't store: NaN and Infinity, text with a NUL character or
+    half a surrogate pair, and very deep nesting. As validation errors.
+    """
+    errors = []
+    todo = [(document, ())]  # (value, path as nested pairs): a path is only spelled out for an error
+
+    def pointer(path):
+        parts = []
+        while path:
+            path, part = path
+            parts.append(part)
+        return _pointer(parts[::-1])
+
+    depths = [0]
+    while todo and len(errors) < limit:
+        value, path = todo.pop()
+        depth = depths.pop()
+        if isinstance(value, float) and not math.isfinite(value):
+            errors.append({"pointer": pointer(path), "message": "NaN and Infinity are not valid JSON numbers."})
+        elif isinstance(value, str) and _UNSTORABLE.search(value):
+            errors.append({"pointer": pointer(path),
+                           "message": "Contains a character that can't be stored (NUL or an unpaired surrogate)."})
+        elif isinstance(value, (dict, list)):
+            if depth >= MAX_DEPTH:
+                errors.append({"pointer": pointer(path), "message": f"Nested more than {MAX_DEPTH} levels deep."})
+                continue
+            for key, child in value.items() if isinstance(value, dict) else enumerate(value):
+                if isinstance(key, str) and _UNSTORABLE.search(key):
+                    errors.append({"pointer": pointer(path), "message": "A field name contains a character that can't "
+                                                                        "be stored (NUL or an unpaired surrogate)."})
+                    continue
+                todo.append((child, (path, key)))
+                depths.append(depth + 1)
+    return sorted(errors, key=lambda e: e["pointer"])
+
+
 def validate_envelope(document, require_observations=True):
     if not isinstance(document, dict):
         return [{"pointer": "", "message": "The body must be a JSON object."}]
+    unusable = unusable_values(document)
+    if unusable:
+        return unusable
     errors = _errors(_envelope_validator, document)
     collected = document.get("collected_at")
     if isinstance(collected, str) and not any(e["pointer"] == "/collected_at" for e in errors):
@@ -207,7 +255,7 @@ def validate_envelope(document, require_observations=True):
 def validate_batch(document):
     if not isinstance(document, dict):
         return [{"pointer": "", "message": "The body must be a JSON object."}]
-    return _errors(_batch_validator, document)
+    return unusable_values(document) or _errors(_batch_validator, document)
 
 
 def unknown_field_warnings(observations, offset=0):
