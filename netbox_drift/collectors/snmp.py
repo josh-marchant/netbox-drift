@@ -115,6 +115,7 @@ CISCO = {
     "vtpVlanName": "1.3.6.1.4.1.9.9.46.1.3.1.1.4",
     "vlanTrunkPortVlansEnabled": "1.3.6.1.4.1.9.9.46.1.6.1.1.4",
     "vlanTrunkPortNativeVlan": "1.3.6.1.4.1.9.9.46.1.6.1.1.5",
+    "vlanTrunkPortDynamicState": "1.3.6.1.4.1.9.9.46.1.6.1.1.13",
     "vlanTrunkPortDynamicStatus": "1.3.6.1.4.1.9.9.46.1.6.1.1.14",
     "vlanTrunkPortVlansEnabled2k": "1.3.6.1.4.1.9.9.46.1.6.1.1.17",
     "vlanTrunkPortVlansEnabled3k": "1.3.6.1.4.1.9.9.46.1.6.1.1.18",
@@ -138,6 +139,23 @@ DELL_OS6_PLATFORM, DELL_OS10_PLATFORM, CISCO_PLATFORM = "dell_os6", "dell_os10",
 
 # Walked with GETNEXT rather than GETBULK (see the LLDP-MIB note above).
 _GETNEXT_PREFIXES = ("1.0.8802.1.1.2.",)
+
+# Most rows read from one column. Far more than a real switch holds; a column that reaches it counts as failed.
+MAX_ROWS = 200_000
+
+# Errors that mean the credential was refused (SNMPv3 reports): the next credential or address is worth trying.
+_AUTH_ERRORS = ("auth", "unknown user", "unknown usm user", "wrong snmp pdu digest", "ciphertext is broken",
+                "unsupported snmp security level", "unknown snmp security name", "unknown snmp community name")
+
+# Columns that can only be read together with others: when one of those failed, using the column alone would report
+# something wrong (broadcast addresses as IPs, invalid ARP entries, a MAC address shown as text), so it's left out too.
+_NEEDS = {
+    "ipAddressIfIndex": ("ipAddressType",),
+    "ipNetToMediaPhysAddress": ("ipNetToMediaType",),
+    "ipNetToPhysicalPhysAddress": ("ipNetToPhysicalType",),
+    "lldpRemChassisId": ("lldpRemChassisIdSubtype",),
+    "lldpRemPortId": ("lldpRemPortIdSubtype",),
+}
 
 # IANA ifType values; IF-MIB ifOperStatus notPresent
 IF_OTHER, IF_LAG = 1, 161
@@ -236,7 +254,7 @@ async def read_snmp(host, credential, secrets, timeout, scalars, columns, requir
             if "timeout" in text.lower() or "no snmp response" in text.lower():
                 raise AuthenticationFailed(f"SNMP: no response from {host} (wrong community or credentials, SNMP "
                                            f"disabled, or an ACL blocks this server)")
-            if "auth" in text.lower() or "unknown user" in text.lower():
+            if any(error in text.lower() for error in _AUTH_ERRORS):
                 raise AuthenticationFailed(f"SNMP: {text}")
             raise CollectorError(f"SNMP: {text}")
         if error_status:
@@ -245,12 +263,15 @@ async def read_snmp(host, credential, secrets, timeout, scalars, columns, requir
 
     async def walk(oid, getnext):
         """One column. Returns (rows, error): rows maps the index suffix to a plain value."""
-        rows, prefix = {}, oid + "."
+        rows, prefix, seen = {}, oid + ".", 0
         start = hlapi.ObjectType(hlapi.ObjectIdentity(oid))
         responses = hlapi.walk_cmd(engine, auth, target, context, start, lexicographicMode=False) if getnext else             hlapi.bulk_walk_cmd(engine, auth, target, context, 0, 25, start, lexicographicMode=False)
         async for error_indication, error_status, _, binds in responses:
             if error_indication or error_status:
                 return rows, str(error_indication or error_status.prettyPrint())
+            seen += len(binds)
+            if seen > MAX_ROWS:
+                return rows, f"more than {MAX_ROWS} rows"
             for name, value in binds:
                 name = str(name)
                 if not name.startswith(prefix):
@@ -267,7 +288,7 @@ async def read_snmp(host, credential, secrets, timeout, scalars, columns, requir
         for name, oid in (columns(raw) if callable(columns) else columns).items():
             getnext = oid.startswith(_GETNEXT_PREFIXES)
             rows, error = await walk(oid, getnext)
-            if error is not None and not getnext:
+            if error is not None and not getnext and not error.startswith("more than"):
                 # A bulk response that runs past the column into objects the agent can't serve times out: retry the
                 # column one entry at a time.
                 rows, error = await walk(oid, True)
@@ -334,14 +355,20 @@ def _col(raw, name):
     return raw.get(name) or {}
 
 
+def _failed(raw, *names):
+    """Whether any of these columns failed to read, as opposed to the device having nothing in them."""
+    return any(name in (raw.get("_failed") or {}) for name in names)
+
+
 def to_device_data(raw):
     platform = detect_platform(_text(raw.get("sysDescr")), raw.get("sysObjectID"))
     failed = raw.get("_failed") or {}
+    raw = {k: v for k, v in raw.items() if not any(n in failed for n in _NEEDS.get(k, ()))}
     data = empty_device()
     names = _interface_names(raw, platform)
     data["interfaces"] = _interfaces(raw, platform, names)
     present = {n: e for n, e in data["interfaces"].items() if e.get("present") is not False}
-    _switchports(raw, platform, names, present)
+    switchports_partial = _switchports(raw, platform, names, present)
     _lags(raw, platform, names, present)
     data["ips"] = [ip for ip in _ips(raw, names) if ip["interface"] in data["interfaces"]]  # not on dropped ones
     data["arp"] = _arp(raw, names)
@@ -352,6 +379,8 @@ def to_device_data(raw):
     data["facts"], data["inventory"] = _hardware(raw, platform, data["interfaces"])
     data["facts"]["interfaces_complete"] = True  # every interface column read in full, or collection failed
     data["notes"] = [f"SNMP: {name} could not be read ({error}); left out." for name, error in sorted(failed.items())]
+    if switchports_partial:
+        data["notes"].append("SNMP: the 802.1Q mode and VLANs of the ports that depend on those columns were left out.")
     data["notes"].append("Collected over SNMP: no running configuration, so config compliance was skipped.")
     return data
 
@@ -406,6 +435,8 @@ def _interfaces(raw, platform, names):
     alias, mtu, speed, phys = _col(raw, "ifAlias"), _col(raw, "ifMtu"), _col(raw, "ifHighSpeed"), \
         _col(raw, "ifPhysAddress")
     lag_parents = set(_lag_members(raw, names).values())
+    lags_unknown = _failed(raw, "dot3adAggActorAdminKey", "dot3adAggPortActorAdminKey", "dot3adAggPortSelectedAggID",
+                           "ifAlias")
     interfaces = {}
     for index, name in names.items():
         if_type = _int(types.get(index), 0)
@@ -423,7 +454,10 @@ def _interfaces(raw, platform, names):
         up = _int(oper.get(index)) == 1
         if platform == DELL_OS6_PLATFORM and if_type == IF_LAG and index not in lag_parents and not up \
                 and not _text(alias.get(index)):
-            continue  # OS6 lists all 128 port-channels; only configured ones (members, description or up) count
+            # OS6 lists all 128 port-channels; only configured ones (members, description or up) count.
+            if lags_unknown:
+                interfaces[name] = {"present": False}  # may be configured: neither missing nor undocumented
+            continue
         entry = {"oper_status": "up" if up else "down"}
         if index in admin:
             entry["enabled"] = _int(admin[index]) == 1
@@ -442,13 +476,15 @@ def _interfaces(raw, platform, names):
 
 
 def _switchports(raw, platform, names, interfaces):
-    """802.1Q mode, untagged and tagged VLANs per port."""
-    if platform == DELL_OS6_PLATFORM and _col(raw, "dnosSwitchportMode"):
-        _dnos_switchports(raw, names, interfaces)
-    elif platform == CISCO_PLATFORM:
-        _cisco_switchports(raw, names, interfaces)
-    else:
-        _bridge_switchports(raw, platform, names, interfaces)
+    """
+    802.1Q mode, untagged and tagged VLANs per port. Ports that need a column that failed get none of the three (not
+    reported) rather than a guess. Returns whether any columns those values come from failed.
+    """
+    if platform == DELL_OS6_PLATFORM and (_col(raw, "dnosSwitchportMode") or _failed(raw, "dnosSwitchportMode")):
+        return _dnos_switchports(raw, names, interfaces)
+    if platform == CISCO_PLATFORM:
+        return _cisco_switchports(raw, names, interfaces)
+    return _bridge_switchports(raw, platform, names, interfaces)
 
 
 def _set_vlans(entry, mode, untagged, tagged, every_vlan=False):
@@ -468,12 +504,16 @@ def _all_vlans(vids):
 def _dnos_switchports(raw, names, interfaces):
     access, native, allowed = (_col(raw, "dnosSwitchportAccessVlan"), _col(raw, "dnosSwitchportNativeVlan"),
                                _col(raw, "dnosSwitchportTrunkVlans"))
+    access_failed = _failed(raw, "dnosSwitchportAccessVlan")
+    trunk_failed = _failed(raw, "dnosSwitchportNativeVlan", "dnosSwitchportTrunkVlans")
     general = []
     for index, mode in _col(raw, "dnosSwitchportMode").items():
         entry = interfaces.get(names.get(str(index), ""))
         if entry is None:
             continue
         mode = _int(mode)
+        if mode == 1 and access_failed or mode == 2 and trunk_failed:
+            continue
         if mode == 1:
             _set_vlans(entry, "access", _int(access.get(index), 1), [])
         elif mode == 2:
@@ -488,6 +528,8 @@ def _dnos_switchports(raw, names, interfaces):
             entry = interfaces.get(names.get(index, ""))
             if entry is not None and index in membership:
                 _set_vlans(entry, *membership[index])
+    return _failed(raw, "dnosSwitchportMode") or access_failed or trunk_failed or \
+        bool(general) and _failed(raw, *MEMBERSHIP)
 
 
 def _bridge_switchports(raw, platform, names, interfaces):
@@ -495,13 +537,21 @@ def _bridge_switchports(raw, platform, names, interfaces):
         entry = interfaces.get(names.get(index, ""))
         if entry is not None:
             _set_vlans(entry, *values)
+    return _failed(raw, *MEMBERSHIP)
+
+
+# The columns _bridge_membership() needs, all of them.
+MEMBERSHIP = ("dot1dBasePortIfIndex", "dot1qVlanStaticEgressPorts", "dot1qVlanStaticUntaggedPorts")
 
 
 def _bridge_membership(raw, platform):
     """
     Q-BRIDGE static membership: per VLAN, bitmaps of the bridge ports that carry it and of those that send it
-    untagged. Returns {ifIndex: (mode, untagged VLAN, tagged VLANs)}.
+    untagged. Returns {ifIndex: (mode, untagged VLAN, tagged VLANs)}; nothing when a column failed (without the
+    untagged one, access ports would look like trunks).
     """
+    if _failed(raw, *MEMBERSHIP):
+        return {}
     port_if = {_int(port): str(index) for port, index in _col(raw, "dot1dBasePortIfIndex").items()}
     if not port_if:
         return {}
@@ -529,26 +579,43 @@ def _bridge_membership(raw, platform):
     return result
 
 
+# The allowed VLANs of a trunk, in four bitmaps: column -> its first VLAN.
+_CISCO_VLAN_COLUMNS = (("vlanTrunkPortVlansEnabled", 0), ("vlanTrunkPortVlansEnabled2k", 1024),
+                       ("vlanTrunkPortVlansEnabled3k", 2048), ("vlanTrunkPortVlansEnabled4k", 3072))
+# vlanTrunkPortDynamicState values: configured as a trunk (the others are off, desirable and auto)
+TRUNK_ON, TRUNK_ON_NO_NEGOTIATE = 1, 5
+
+
 def _cisco_vlan_list(raw, index):
     vids = []
-    for column, base in (("vlanTrunkPortVlansEnabled", 0), ("vlanTrunkPortVlansEnabled2k", 1024),
-                         ("vlanTrunkPortVlansEnabled3k", 2048), ("vlanTrunkPortVlansEnabled4k", 3072)):
+    for column, base in _CISCO_VLAN_COLUMNS:
         vids += [v for v in _bits(_col(raw, column).get(index), first=base) if 1 <= v <= 4094]
     return vids
 
 
 def _cisco_switchports(raw, names, interfaces):
-    trunking = _col(raw, "vlanTrunkPortDynamicStatus")
-    native = _col(raw, "vlanTrunkPortNativeVlan")
+    """
+    vlanTrunkPortDynamicStatus is operational: a trunk whose link is down is "not trunking", and vmVlan then gives its
+    unused access VLAN. vlanTrunkPortDynamicState is the configured mode, as in the CLI's "Administrative Mode".
+    """
+    trunking, state = _col(raw, "vlanTrunkPortDynamicStatus"), _col(raw, "vlanTrunkPortDynamicState")
+    native, access = _col(raw, "vlanTrunkPortNativeVlan"), _col(raw, "vmVlan")
+    mode_failed = _failed(raw, "vlanTrunkPortDynamicStatus", "vlanTrunkPortDynamicState")
+    trunk_failed = _failed(raw, "vlanTrunkPortNativeVlan", *(column for column, _ in _CISCO_VLAN_COLUMNS))
     for index, name in names.items():
         entry = interfaces.get(name)
         if entry is None:
             continue
-        if _int(trunking.get(index)) == 1:
+        # Configured as a trunk, and a switchport (vmVlan has no row for routed ports, whose old trunk mode stays).
+        down_trunk = _int(state.get(index)) in (TRUNK_ON, TRUNK_ON_NO_NEGOTIATE) and index in access
+        if _int(trunking.get(index)) == 1 or down_trunk:
+            if trunk_failed:
+                continue
             vids = _cisco_vlan_list(raw, index)
             _set_vlans(entry, "tagged", _int(native.get(index), 1), vids, every_vlan=_all_vlans(vids))
-        elif index in _col(raw, "vmVlan"):
-            _set_vlans(entry, "access", _int(_col(raw, "vmVlan")[index], 1), [])
+        elif index in access and not mode_failed:
+            _set_vlans(entry, "access", _int(access[index], 1), [])
+    return mode_failed or trunk_failed or _failed(raw, "vmVlan")
 
 
 def _lags(raw, platform, names, interfaces):
@@ -781,6 +848,8 @@ def _hardware(raw, platform, interfaces):
         # Every ENTITY chassis row carries the management unit's board serial: that identifies the unit whose service
         # tag 'show system id' (and so the CLI collector) reports for the switch.
         manager = next((u for u, s in boards.items() if s == first.get("serial")), min(tags) if tags else None)
+        if len(tags) > 1 and _failed(raw, "dellUnitBoardSerial", "entPhysicalSerialNum"):
+            manager = None  # which unit manages the stack isn't known: no serial rather than another unit's
         facts.update(serial=tags.get(manager, ""), vendor="Dell", platform=DELL_OS6_PLATFORM, unit_serials=tags,
                      model=first.get("model", "").replace("Dell EMC Networking ", "").replace("Dell Networking ", ""))
         if boards.get(manager):
@@ -791,7 +860,9 @@ def _hardware(raw, platform, interfaces):
     if platform == DELL_OS10_PLATFORM:
         tag = next((_text(t) for t in _col(raw, "os10ChassisServiceTag").values() if _text(t)), "") or \
             first.get("asset", "")
-        facts.update(serial=tag or first.get("serial", ""), vendor="Dell", platform=DELL_OS10_PLATFORM,
+        # Without the service tag column, the chassis entity's serial (a part number) would look like a hardware swap.
+        fallback = "" if _failed(raw, "os10ChassisServiceTag") else first.get("serial", "")
+        facts.update(serial=tag or fallback, vendor="Dell", platform=DELL_OS10_PLATFORM,
                      os_version=first.get("sw") or facts["os_version"])
         model = facts["model"]
         for entity in entities:

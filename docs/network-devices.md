@@ -94,7 +94,7 @@ and the snapshot warns that SNMP was used and why.
 - **Not available over SNMP:** the running configuration (so no config compliance), addresses in VRFs other than the
   global table, OS10 transceiver types, and OS10's `null0` interface.
 - **Partial data is never reported as complete:** a column that fails part-way is left out as a whole (with a
-  snapshot warning naming it), and collection fails if the interface table itself can't be read in full. Dell OS10
+  snapshot warning naming it), as are the VLANs of ports that depend on it, and collection fails if the interface table itself can't be read in full. Dell OS10
   stops answering requests that reach the LLDP capability objects, so LLDP is read one entry at a time; any other
   column that times out is retried that way once.
 - Verified against Dell N3248P-ON (OS6 6.8) stacks and S4148F/S5224F/S4128T (OS10 10.5/10.6): run through the
