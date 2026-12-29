@@ -1,6 +1,9 @@
 """Built-in collectors with mocked libraries: credential resolution, CLI/SNMP fallback, vCenter, Meraki."""
 import io
+import os
+import re
 import socket
+import tempfile
 import threading
 import uuid
 from types import SimpleNamespace
@@ -425,7 +428,8 @@ class CollectorTests(TestCase):
 
 
 class KeyOnlySSHServer:
-    """A loopback SSH server that accepts one public key and nothing else, with a bare Cisco/Dell-like prompt."""
+    """A loopback SSH server that accepts one public key and nothing else, with a bare Cisco/Dell-like prompt and an
+    empty NETCONF service (Junos)."""
     PROMPT = "DC1-CORE-01#"
 
     def __init__(self, public_key):
@@ -468,6 +472,10 @@ class KeyOnlySSHServer:
                 threading.Thread(target=server._shell, args=(channel,), daemon=True).start()
                 return True
 
+            def check_channel_subsystem_request(self, channel, name):
+                threading.Thread(target=server._netconf, args=(channel,), daemon=True).start()
+                return name == "netconf"
+
         while True:
             try:
                 client, _ = self.listener.accept()
@@ -494,6 +502,23 @@ class KeyOnlySSHServer:
         except OSError:
             pass  # the client hung up
 
+    def _netconf(self, channel):
+        """Say hello, then answer every request with an empty reply."""
+        end, base = b"]]>]]>", 'xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"'
+        try:
+            channel.sendall(f"<hello {base}><capabilities><capability>urn:ietf:params:netconf:base:1.0</capability>"
+                            f"</capabilities><session-id>1</session-id></hello>".encode() + end)
+            pending = b""
+            while data := channel.recv(4096):
+                pending += data
+                while end in pending:
+                    request, pending = pending.split(end, 1)
+                    if message := re.search(rb'message-id="([^"]+)"', request):
+                        channel.sendall(f'<rpc-reply {base} message-id="{message[1].decode()}"><ok/></rpc-reply>'
+                                        .encode() + end)
+        except OSError:
+            pass  # the client hung up
+
 
 @drift_settings()
 class SSHKeyLoginTests(TestCase):
@@ -515,7 +540,9 @@ class SSHKeyLoginTests(TestCase):
             io.StringIO(self.pem(self.key, serialization.PrivateFormat.OpenSSH)))
         with KeyOnlySSHServer(public_key) as server:
             cred = Credential(name="key", type="ssh_key", username="netops", options={"port": server.port})
-            with mock.patch("napalm.ios.IOSDriver.get_facts", return_value={"hostname": "DC1-CORE-01"}):
+            facts = {"hostname": "DC1-CORE-01"}
+            with mock.patch("napalm.ios.IOSDriver.get_facts", return_value=facts), \
+                    mock.patch("napalm.junos.JunOSDriver.get_facts", return_value=facts):
                 DeviceCollector(self.source)._cli(driver, "127.0.0.1", cred, secrets)
         return len(server.logins)
 
@@ -524,7 +551,40 @@ class SSHKeyLoginTests(TestCase):
             for passphrase in (None, "pass phrase"):
                 with self.subTest(encoding=encoding.name, passphrase=bool(passphrase)):
                     secrets = {"private_key": self.pem(self.key, encoding, passphrase), "key_passphrase": passphrase}
-                    self.assertTrue(self.login("napalm:ios", secrets))
+                    for driver in ("napalm:ios", "napalm:junos"):
+                        with self.subTest(driver=driver):
+                            self.assertTrue(self.login(driver, secrets))
+
+    def test_junos_reads_the_key_from_memory(self):
+        """Junos only takes a key file path: it gets one to an in-memory file, which is gone after the login."""
+        paths = []
+        load = paramiko.PKey.from_path
+
+        def from_path(path, passphrase=None):
+            paths.append((path, os.readlink(path)))
+            return load(path, passphrase)
+
+        secrets = {"private_key": self.pem(self.key, serialization.PrivateFormat.OpenSSH, "pass phrase"),
+                   "key_passphrase": "pass phrase"}
+        before = set(os.listdir("/proc/self/fd"))
+        with mock.patch("paramiko.PKey.from_path", side_effect=from_path):
+            self.assertTrue(self.login("napalm:junos", secrets))
+        [(path, target)] = paths
+        self.assertTrue(target.startswith("/memfd:"), target)
+        leaked = [fd for fd in set(os.listdir("/proc/self/fd")) - before
+                  if os.path.exists(f"/proc/self/fd/{fd}") and "memfd" in os.readlink(f"/proc/self/fd/{fd}")]
+        self.assertEqual(leaked, [])
+
+    def test_junos_never_tries_the_workers_own_keys(self):
+        """Only assigned credentials may be tried, not key files in the worker's ~/.ssh."""
+        own = self.pem(self.key, serialization.PrivateFormat.OpenSSH)
+        other = self.pem(ed25519.Ed25519PrivateKey.generate(), serialization.PrivateFormat.OpenSSH)
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}):
+            os.mkdir(f"{home}/.ssh")
+            with open(f"{home}/.ssh/id_ed25519", "w") as f:
+                f.write(own)  # the server would accept this one
+            with self.assertRaises(AuthenticationFailed):
+                self.login("napalm:junos", {"private_key": other})
 
     def test_netmiko_logs_in_with_the_stored_key(self):
         secrets = {"private_key": self.pem(self.key, serialization.PrivateFormat.OpenSSH)}
@@ -533,12 +593,12 @@ class SSHKeyLoginTests(TestCase):
     def test_wrong_key_is_an_authentication_failure(self):
         """So the next assigned credential is tried and the credential's health is recorded."""
         other = self.pem(ed25519.Ed25519PrivateKey.generate(), serialization.PrivateFormat.OpenSSH)
-        for driver in ("napalm:ios", "netmiko:dell_os10"):
+        for driver in ("napalm:ios", "napalm:junos", "netmiko:dell_os10"):
             with self.subTest(driver=driver), self.assertRaises(AuthenticationFailed):
                 self.login(driver, {"private_key": other})
 
     def test_unreadable_key_is_reported(self):
-        for driver in ("napalm:ios", "netmiko:dell_os10"):
+        for driver in ("napalm:ios", "napalm:junos", "netmiko:dell_os10"):
             with self.subTest(driver=driver), \
                     self.assertRaisesMessage(AuthenticationFailed, "The private key could not be loaded."):
                 self.login(driver, {"private_key": "not a key"})

@@ -3,9 +3,11 @@ Network device collector: Cisco IOS / IOS-XE through NAPALM, Dell OS6 / OS10 thr
 and SNMP as the fallback when CLI collection fails. Targets are NetBox devices selected by the source's filter.
 """
 import base64
+import os
 import re
 import socket
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager, nullcontext
 
 import threading
 
@@ -89,6 +91,36 @@ def key_login(secrets):
     raise AuthenticationFailed("The private key could not be loaded.")
 
 
+@contextmanager
+def memory_key_file(secrets):
+    """
+    A path to the credential's private key, for a library that only takes a key file (NAPALM's Junos driver). The file
+    is anonymous and in memory (Linux memfd): it is never on disk and is gone when the block ends. The key in it has
+    no passphrase, because the library would take that from the password, and also offer it to the device as one.
+    """
+    from cryptography.hazmat.primitives import serialization
+
+    key_login(secrets)  # raises when the key can't be loaded
+    passphrase = secrets.get("key_passphrase") or None
+    data = openssh_key(secrets["private_key"], passphrase).strip().encode() + b"\n"
+    key = None
+    for load in (serialization.load_ssh_private_key, serialization.load_pem_private_key):
+        for password in (passphrase and passphrase.encode(), None):
+            try:
+                key = key or load(data, password)
+            except Exception:
+                continue
+    if key is None:
+        raise AuthenticationFailed("The private key could not be loaded.")
+    if not hasattr(os, "memfd_create"):
+        raise CollectorError("SSH key logins with this driver need the collector worker to run on Linux.")
+    with os.fdopen(os.memfd_create("drift-key"), "wb") as file:
+        file.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
+                                     serialization.NoEncryption()))
+        file.flush()
+        yield f"/proc/self/fd/{file.fileno()}"
+
+
 class AddressUnusable(CollectorError):
     """SSH can't be reached at this address (refused or unreachable): another of the device's addresses may work."""
 
@@ -164,7 +196,7 @@ def collection_time_limit(source):
 def _is_auth_error(exc):
     name = type(exc).__name__.lower()
     text = str(exc).lower()
-    return "authentication" in name or "auth" in text and ("fail" in text or "denied" in text)
+    return "authentication" in name or "autherror" in name or "auth" in text and ("fail" in text or "denied" in text)
 
 
 ASSIGN_HINT = ("Add a credential assignment for the device, or for its virtual chassis, site, region, role, platform "
@@ -498,18 +530,26 @@ class DeviceCollector(DeviceTargetsMixin, Collector):
         optional = {"port": port, "secret": secrets.get("enable_secret", ""), "transport": "ssh",
                     "conn_timeout": login_timeout, "auth_timeout": login_timeout, "banner_timeout": login_timeout,
                     "read_timeout_override": max(login_timeout, 20)}
-        if credential.type == C.SSH_KEY:
+        password, key_file = secrets.get("password", ""), nullcontext()
+        if credential.type == C.SSH_KEY and driver_name == "junos":
+            password, key_file = None, memory_key_file(secrets)  # NETCONF, not Netmiko: it only takes a file
+        elif credential.type == C.SSH_KEY:
             optional.update(key_login(secrets))
-        device = driver(hostname=host, username=credential.login_username, password=secrets.get("password", ""),
-                        timeout=timeout, optional_args=optional)
-        try:
-            device.open()
-        except Exception as exc:
-            if _is_auth_error(exc):
-                raise AuthenticationFailed(f"Authentication failed: {type(exc).__name__}") from None
-            if _is_read_timeout(exc):
-                raise _prompt_timeout(host, login_timeout) from None
-            raise _connection_error(exc, host, port, login_timeout) from None
+        with key_file as path:
+            if path:
+                optional["key_file"] = path
+            device = driver(hostname=host, username=credential.login_username, password=password, timeout=timeout,
+                            optional_args=optional)
+            if driver_name == "junos":
+                device.device._look_for_keys = False  # else it also tries key files in the worker's ~/.ssh
+            try:
+                device.open()
+            except Exception as exc:
+                if _is_auth_error(exc):
+                    raise AuthenticationFailed(f"Authentication failed: {type(exc).__name__}") from None
+                if _is_read_timeout(exc):
+                    raise _prompt_timeout(host, login_timeout) from None
+                raise _connection_error(exc, host, port, login_timeout) from None
         _logged_in(getattr(device, "device", None), timeout)
         if recorder:
             recorder.wrap(getattr(device, "device", None))  # NAPALM getters send their commands through this
