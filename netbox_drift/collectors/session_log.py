@@ -20,10 +20,26 @@ from .base import AuthenticationFailed, CollectorError
 
 logger = logging.getLogger("netbox_drift.collectors.session_log")
 
-# Config lines whose value follows an optional encryption type: "password 7 0822455D0A16", "enable secret 5 $1$..",
-# "tacacs-server key 7 ...", "key-string ...". sanitise() alone would only redact the type digit.
+# Config lines whose value follows a keyword and, sometimes, words saying how it is stored: "password 7 0822455D0A16",
+# "enable secret level 15 5 $1$..", "username x secret sha512 $6$..", "authentication-key 1 md5 7 ...", "key encrypted
+# ...". sanitise() alone would only redact the first of those words.
+_ALGORITHM = r"(?:md5|sha\d?(?:-?\d{3})?|(?:hmac|cmac|aes)-[\w-]+)"
+_VALUE = r'("[^"\n]*"|\S+)'
 _CONFIG_SECRET = re.compile(
-    r"(?im)\b(password|secret|community|key-string|key|passphrase|pre-shared-key)([ \t]+)(\d{1,2}[ \t]+)?(\S+)")
+    r"(?im)\b(password|secret|community|key-string|key|passphrase|pre-shared-key)([ \t]+)"
+    rf"((?:level[ \t]+\d+[ \t]+)?(?:(?:local|remote)[ \t]+)?(?:(?:\d+[ \t]+)?{_ALGORITHM}[ \t]+)?"
+    rf"(?:(?:encrypted|clear|ascii|hex)[ \t]+)?(?:\d{{1,2}}[ \t]+)?){_VALUE}")
+# An algorithm and a type digit without one of the keywords above: "authentication md5 7 0822455D0A16".
+_TYPED_SECRET = re.compile(rf"(?im)\b((?:md5|sha\d*|hmac-[\w-]+)[ \t]+[05-9][ \t]+){_VALUE}")
+# SNMPv3 users: "auth sha X priv aes 128 Y" (Cisco, Arista, OS10), "auth-md5 X priv-des Y" (OS6), "priv 0x.." (NX-OS).
+_SNMP_USER = re.compile(r"(?im)^.*\bsnmp(?:-server)?[ \t]+user[ \t].*$")
+_SNMP_USER_SECRET = re.compile(
+    r"(?i)\b((?:auth|priv)(?:[ \t-]+(?:md5|sha\d?(?:-?\d{3})?|3?des(?:-?56)?|aes(?:-?\d{3})?|key|encrypted|clear|"
+    rf"localized|\d{{1,3}}))*[ \t]+)(?!(?:auth|priv)\b){_VALUE}")
+# SNMP trap receivers end with the community: "snmp-server host 192.0.2.1 traps version 2c X".
+_SNMP_HOST = re.compile(
+    r"(?im)\b(snmp-server[ \t]+host[ \t]+\S+[ \t]+(?:(?:(?:use-)?vrf[ \t]+\S+|udp-port[ \t]+\d+|traps?|informs?|"
+    rf"version[ \t]+\S+(?:[ \t]+(?:auth|noauth|priv)\b)?|community|[07])[ \t]+)*){_VALUE}")
 
 # A reply that is the device refusing the command, e.g. OS10's "% Error: Unrecognized command." (also what OS10 says
 # when the account's role may not run it) or IOS's "% Invalid input detected".
@@ -35,7 +51,10 @@ RECORDED_METHODS = {"send_command": None, "send_command_timing": None, "enable":
 def mask(text):
     """Remove secrets from a response: secret-looking config lines first (before sanitise() touches the type
     digit and hides the value from the pattern), then the credential's own values and the generic patterns."""
-    text = _CONFIG_SECRET.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(3) or ''}[redacted]", text)
+    text = _SNMP_USER.sub(lambda m: _SNMP_USER_SECRET.sub(r"\1[redacted]", m.group(0)), text)
+    text = _SNMP_HOST.sub(r"\1[redacted]", text)
+    text = _CONFIG_SECRET.sub(r"\1\2\3[redacted]", text)
+    text = _TYPED_SECRET.sub(r"\1[redacted]", text)
     return sanitise(text)
 
 

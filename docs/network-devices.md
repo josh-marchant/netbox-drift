@@ -163,8 +163,15 @@ and linked from the snapshot page and the device's Drift tab.
   duration and any error. Every credential tried is its own session, so a fallback to a second credential shows as
   two sessions. For NAPALM devices, the commands the getters send are recorded too.
 - **Masking:** responses are masked before they are saved. This removes the credential's own password, enable
-  secret and key passphrase wherever they appear, plus values on config lines with `password`, `secret`, `key`,
-  `key-string`, `community`, `passphrase` or `pre-shared-key` (including a type number such as `password 7 ...`).
+  secret and key passphrase wherever they appear, plus these values on config lines:
+  - after `password`, `secret`, `key`, `key-string`, `community`, `passphrase` or `pre-shared-key`, including forms
+    with a type number, key number, privilege level or algorithm first (`password 7 ...`, `secret sha512 ...`,
+    `authentication-key 1 md5 7 ...`)
+  - after an algorithm and a type number (`authentication md5 7 ...`)
+  - SNMPv3 users' authentication and privacy keys (`snmp-server user ... auth sha ... priv aes 128 ...`, and OS6's
+    `auth-sha ... priv-aes128 ...`)
+  - the community of `snmp-server host`
+
   Other parts of the running configuration are stored as-is, as they are in snapshots.
 - **Who can see it:** users with the *View SSH session* permission (NetBox object permissions apply). The log can
   be read but not edited; it can be deleted.
