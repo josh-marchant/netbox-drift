@@ -85,7 +85,7 @@ with a link to the list.
 | Network devices, Dell iDRAC | The devices under *Devices to collect* | — |
 | vCenter | ESXi hosts in the collected clusters | VMs in the collected clusters, less the VM filters |
 | Meraki | Devices of its Meraki manufacturers at mapped sites; also VLANs, prefixes and Wireless LANs it reported before | — |
-| External | Its **Coverage** (sites, regions, device tags, prefixes), narrowed by what a snapshot declares | VMs in the clusters a snapshot declares, inside the Coverage when there is one |
+| External | Its **Coverage** (sites, regions, device tags, prefixes), narrowed by what a snapshot declares | VMs in the clusters a snapshot declares that are inside the Coverage; without a Coverage, none |
 
 An object is reported only after it's been absent from a number of complete, error-free snapshots in a row (2 by
 default). Devices and VMs that are planned, staged, offline, decommissioning or inventory are never reported. See

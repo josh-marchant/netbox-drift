@@ -149,8 +149,13 @@ def device_candidates(source, scope, excluded_statuses=(), snapshot=None):
     return _of_manufacturers(source.limit_devices(qs, site_ids, tag_ids, prefixes), scope.get("manufacturers"))
 
 
+def has_coverage(source):
+    """Whether an external source's Coverage limits it to anything (a region without sites doesn't)."""
+    return bool(source.scope_site_ids() or source.scope_prefixes or source.scope_tags.exists())
+
+
 def _covered_vms(source, vms):
-    """The VMs inside an external source's Coverage, as limit_devices does for devices. No coverage: all of them."""
+    """The VMs inside an external source's Coverage, as limit_devices does for devices."""
     sites, tags = source.scope_site_ids(), list(source.scope_tags.values_list("pk", flat=True))
     if sites:
         vms = vms.filter(Q(site__in=sites) | Q(site__isnull=True, cluster___site__in=sites))
@@ -168,11 +173,14 @@ def _covered_vms(source, vms):
 def vm_candidates(source, scope, excluded_statuses=(), snapshot=None):
     """
     The VMs a complete snapshot with this scope answers for (VMs in its clusters), or None without clusters. For an
-    external source, only those inside its Coverage when it has one: the clusters are whatever the sender declares.
+    external source, only those inside its Coverage, and None without one: the clusters are whatever the sender
+    declares, so they prove nothing on their own.
     """
     from virtualization.models import VirtualMachine
 
     scope = scope or {}
+    if source.type == DataSourceTypeChoices.EXTERNAL and not has_coverage(source):
+        return None
     clusters = scope_clusters(source, scope, snapshot)
     if clusters is None:
         return None

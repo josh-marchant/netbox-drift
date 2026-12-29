@@ -1,6 +1,7 @@
 """vCenter: collector filters and data, VM checks driven by source options, relation rules and VM ingestion."""
 from types import SimpleNamespace
 
+from extras.models import Tag
 from utilities.testing import TestCase
 from virtualization.models import Cluster, ClusterType, VirtualMachine, VMInterface
 
@@ -286,6 +287,10 @@ class VCenterOptionTests(TestCase):
         VirtualMachine.objects.create(name="planned-vm", cluster=self.cluster, status="planned")
         self.source.parameters = {"status_preserve": ["planned"]}
         self.source.save()
+        tag = Tag.objects.create(name="prod", slug="prod")
+        for vm in VirtualMachine.objects.all():
+            vm.tags.add(tag)
+        self.source.scope_tags.add(tag)  # an external source needs a Coverage to report VMs missing
         ingest_and_process(self.source, self.envelope("filtered", [],
                                                       excluded_vms=["filtered-by-name", "uuid-9"]))
         self.assertEqual(list(by_check("vm-missing").values_list("name", flat=True)), ["gone"])

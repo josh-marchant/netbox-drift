@@ -412,10 +412,10 @@ class ClusterCoverageTests(TestCase):
     def test_an_external_source_is_held_to_its_coverage(self):
         cluster = Cluster.objects.create(name="Prod", type=self.kind)
         inside = VirtualMachine.objects.create(name="in", cluster=cluster, site=self.fx.site)
-        outside = VirtualMachine.objects.create(name="out", cluster=cluster, site=self.fx.site_b)
+        VirtualMachine.objects.create(name="out", cluster=cluster, site=self.fx.site_b)
         source = make_source()
         scope = {"clusters": ["Prod"]}
-        self.assertEqual(set(coverage.vm_candidates(source, scope)), {inside, outside})
+        self.assertIsNone(coverage.vm_candidates(source, scope))
         source.scope_sites.add(self.fx.site)
         self.assertEqual(coverage.vm_candidates(source, scope), [inside])
         source.scope_prefixes = ["192.0.2.0/24"]

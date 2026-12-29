@@ -2993,10 +2993,16 @@ class Evaluator:
             ))
 
     def _missing_vms(self, excluded, confirmed):
-        from .coverage import vm_candidates
+        from .coverage import has_coverage, vm_candidates
 
         check = self.check("vm-missing")
         if check is None:
+            return
+        if self.source.type == DataSourceTypeChoices.EXTERNAL and (self.snapshot.scope or {}).get("clusters") \
+                and not has_coverage(self.source):
+            self.snapshot.warnings.append({"pointer": "/scope/clusters", "message": (
+                "No VMs were checked for being missing: set a Coverage (sites, regions, tags or prefixes) on the data "
+                "source first.")})
             return
         candidates = vm_candidates(self.source, self.snapshot.scope, excluded, self.snapshot)
         if candidates is None:

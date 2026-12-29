@@ -276,7 +276,7 @@ looks at:
 | Network devices, Dell iDRAC | The devices it tried to collect (*Devices to collect*) | — |
 | vCenter | ESXi hosts: NetBox devices assigned to a collected cluster | VMs in the collected clusters, less the source's VM filters. Hosts and VMs another vCenter source reported in the last `source_stale_days` (7) are left out |
 | Meraki | Devices of its Meraki manufacturers at the sites its networks are mapped to; also VLANs, prefixes and Wireless LANs it reported before | — |
-| External | Its **Coverage** (sites, regions, device tags, prefixes), narrowed by the sites, devices or manufacturers a snapshot declares. With neither a coverage nor declared sites or devices, nothing | VMs in the clusters a snapshot declares, inside the Coverage when there is one (site, VM tags, primary IP) |
+| External | Its **Coverage** (sites, regions, device tags, prefixes), narrowed by the sites, devices or manufacturers a snapshot declares. With neither a coverage nor declared sites or devices, nothing | VMs in the clusters a snapshot declares that are inside the **Coverage** (site, VM tags, primary IP). Without a Coverage, nothing, and the snapshot has a warning |
 
 The data source's form and page show what it answers for right now ("13 devices and 214 VMs", each a link to the
 list), worked out by the same code as the checks. Check scopes (Checks) still apply on top. Devices and VMs with status planned, staged, offline, decommissioning or inventory are excluded, as are
