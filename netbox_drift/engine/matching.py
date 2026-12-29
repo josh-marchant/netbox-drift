@@ -1,13 +1,13 @@
 """
 Identity matching: observation -> NetBox object.
 
-Top-level objects are matched in priority order, stopping at the first unique hit:
-explicit link (custom field or the plugin's own previous match), serial, management IP, normalised hostname, MAC.
+Top-level objects are matched in priority order, stopping at the first unique hit: explicit link, serial held by one
+device, the plugin's own previous match, management IP, hostname (the full name first, then normalised), MAC.
 After the serial step, a device whose NetBox serial differs from the reported one is passed over when another device
 in the same snapshot reports that serial: that box is accounted for, so this is a different one (a Meraki AP given an
 address NetBox has on a switch). A NetBox serial no device reports still matches, and is raised as a field mismatch.
-VMs: explicit link, previous match, name (within the cluster first), serial (the vCenter instance or BIOS UUID),
-adapter MAC.
+VMs: explicit link, serial (the vCenter instance or BIOS UUID), previous match, name (within the cluster first),
+adapter MAC. A VM whose serial is the UUID of another reported VM is that one, so a re-used name doesn't match it.
 Child objects are matched within their already-matched parent. Two or more candidates at one step is "ambiguous":
 the caller raises a compliance deviation instead of guessing. Ports reported under an OS name ("alias", e.g. ESXi
 vmnic2) are matched to the physical port by MAC, label or the cable to the switch port LLDP/CDP reports. Ports reported
@@ -15,6 +15,7 @@ under a hardware name NetBox may not use (iDRAC FQDDs such as NIC.Slot.1-1, with
 called) are matched by name, then MAC, then those names, then the cable; their labels are never read or written.
 """
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 
 from django.contrib.contenttypes.models import ContentType
@@ -28,6 +29,7 @@ class MatchResult:
     obj: object = None
     method: str = ""
     candidates: list = field(default_factory=list)
+    passed_over: list = field(default_factory=list)  # IP addresses not matched: another device's, in another VRF
 
     @property
     def ambiguous(self):
@@ -63,7 +65,7 @@ def _unique(queryset_or_list, method):
     if len(items) == 1:
         return MatchResult(items[0], method)
     if len(items) > 1:
-        return MatchResult(None, method, items[:10])
+        return MatchResult(None, method, items)
     return None
 
 
@@ -71,6 +73,54 @@ def _field(obs, name):
     key, data = obs.natural_key or {}, obs.data or {}
     value = key.get(name)
     return value if value not in (None, "") else data.get(name)
+
+
+def _device_names():
+    from dcim.models import Device
+
+    return Device.objects.exclude(name__isnull=True).exclude(name="").values_list("pk", "name")
+
+
+class InterfaceIndex:
+    """
+    A device's or VM's interfaces by normalised name. NetBox can hold names that normalise alike (Gi0/1 and
+    GigabitEthernet0/1): the one spelt as asked for wins, and without one the name is ambiguous.
+    """
+
+    def __init__(self, interfaces, normaliser):
+        self._all, self._normaliser, self._by_name = list(interfaces), normaliser, {}
+        for interface in self._all:
+            self._by_name.setdefault(normaliser(interface.name), []).append(interface)
+
+    def values(self):
+        return list(self._all)
+
+    def named(self, name):
+        """Every interface the name can mean."""
+        hits = self._by_name.get(self._normaliser(name), [])
+        if len(hits) > 1:
+            text = str(name or "").strip()
+            exact = [i for i in hits if i.name == text] or [i for i in hits if i.name.lower() == text.lower()]
+            return exact or list(hits)
+        return list(hits)
+
+    def get(self, name):
+        """The one interface with this name, or None."""
+        hits = self.named(name)
+        return hits[0] if len(hits) == 1 else None
+
+
+def _owner(assigned):
+    """The device or VM an IP address's assigned interface belongs to, or None."""
+    return getattr(assigned, "device", None) or getattr(assigned, "virtual_machine", None)
+
+
+def _same_owner(a, b):
+    """The same device or VM, or members of the same stack."""
+    if a is None or b is None or type(a) is not type(b):
+        return False
+    stack = getattr(a, "virtual_chassis_id", None)
+    return a.pk == b.pk or (stack is not None and stack == getattr(b, "virtual_chassis_id", None))
 
 
 class Matcher:
@@ -83,7 +133,8 @@ class Matcher:
         self._previous_objects = {}
         self._device_names = None
         self._serials = None
-        self._reported_serials = None
+        self._reported = None
+        self._reported_vm_uuids = None
         self._interfaces = {}
         self.aliases = {}  # (device pk, normalised OS name) -> matched physical port (None when not identified)
         self._mac_ports = {}
@@ -118,25 +169,59 @@ class Matcher:
         return self._previous_objects[ct.pk].get(prior)
 
     # Devices ------------------------------------------------------------------------------------------------------
-    def reported_serials(self):
-        """Upper-cased serials of the devices this snapshot reports."""
+    def _load_reported(self):
+        """What identifies the devices this snapshot reports: (upper-case serials, full host names)."""
         from ..models import Observation
 
-        if self._reported_serials is None:
-            self._reported_serials = set()
+        if self._reported is None:
+            serials, names = set(), set()
             if self.exclude_snapshot:
                 rows = Observation.objects.filter(in_snapshot_id=self.exclude_snapshot, obs_type="device") \
                     .values_list("natural_key", "data")
                 for key, data in rows:
-                    value = (key or {}).get("serial") or (data or {}).get("serial")
-                    if value:
-                        self._reported_serials.add(str(value).strip().upper())
-        return self._reported_serials
+                    both = {**(data or {}), **{k: v for k, v in (key or {}).items() if v not in (None, "")}}
+                    if both.get("serial"):
+                        serials.add(str(both["serial"]).strip().upper())
+                    names.add(normalise.full_hostname(both.get("hostname") or both.get("name")))
+            self._reported = serials, names - {""}
+        return self._reported
+
+    def reported_serials(self):
+        """Upper-cased serials of the devices this snapshot reports."""
+        return self._load_reported()[0]
 
     def another_box(self, device, serial):
         """`device` has its own serial, not `serial`, and this snapshot reports that device under it."""
         own = str(getattr(device, "serial", "") or "").strip().upper()
         return bool(serial and own and own != str(serial).strip().upper() and own in self.reported_serials())
+
+    def another_name(self, device, full):
+        """`device` has the same name in another domain, which this snapshot reports too (sw1.london, sw1.paris)."""
+        known = normalise.full_hostname(device.name)
+        return known != full and "." in known and "." in full and known in self._load_reported()[1]
+
+    def named_devices(self, name):
+        """
+        Groups of device primary keys the name can mean, best first: the devices with that full name, then those
+        whose normalised name (no domain) is the same. With several of those, one in another domain is left out.
+        """
+        full, short = normalise.full_hostname(name), normalise.hostname(name)
+        if not short:
+            return
+        if self._device_names is None:
+            self._device_names = {}, {}
+            for pk, value in _device_names():
+                self._device_names[0].setdefault(normalise.full_hostname(value), []).append(pk)
+                self._device_names[1].setdefault(normalise.hostname(value), []).append(
+                    (pk, normalise.full_hostname(value)))
+        exact = self._device_names[0].get(full, [])
+        if exact:
+            yield exact
+        alike = self._device_names[1].get(short, [])
+        if len(alike) > 1 and "." in full:
+            alike = [(pk, known) for pk, known in alike if known == full or "." not in known] or alike
+        if alike:
+            yield [pk for pk, _ in alike]
 
     def match_device(self, obs):
         from dcim.models import Device, MACAddress
@@ -145,20 +230,21 @@ class Matcher:
         hit = _unique(identity.matches(Device, self.data_source, _field(obs, "external_id")), "explicit")
         if hit:
             return hit
-        serial = _field(obs, "serial")
-        previous = self.previous_match(obs, Device) if obs.pk else None
-        if previous is not None and not self.another_box(previous, serial):
-            return MatchResult(previous, "previous")
-
+        serial, by_serial = str(_field(obs, "serial") or "").strip(), None
         if serial:
             if self._serials is None:
                 self._serials = {}
                 for pk, value in Device.objects.exclude(serial="").values_list("pk", "serial"):
                     self._serials.setdefault(value.strip().upper(), []).append(pk)
-            pks = self._serials.get(str(serial).strip().upper(), [])
-            hit = _unique(list(Device.objects.filter(pk__in=pks)), "serial") if pks else None
-            if hit:
-                return hit
+            pks = self._serials.get(serial.upper(), [])
+            by_serial = _unique(list(Device.objects.filter(pk__in=pks)), "serial") if pks else None
+        if by_serial and by_serial.obj is not None:
+            return by_serial
+        previous = self.previous_match(obs, Device) if obs.pk else None
+        if previous is not None and not self.another_box(previous, serial):
+            return MatchResult(previous, "previous")
+        if by_serial:
+            return by_serial
 
         mgmt = normalise.ip_host(_field(obs, "management_ip"))
         if mgmt:
@@ -175,15 +261,11 @@ class Matcher:
             if hit:
                 return hit
 
-        host = normalise.hostname(_field(obs, "hostname") or _field(obs, "name"))
-        if host:
-            if self._device_names is None:
-                self._device_names = {}
-                for pk, name in Device.objects.exclude(name__isnull=True).exclude(name="").values_list("pk", "name"):
-                    self._device_names.setdefault(normalise.hostname(name), []).append(pk)
-            pks = self._device_names.get(host, [])
-            hit = _unique([d for d in Device.objects.filter(pk__in=pks) if not self.another_box(d, serial)],
-                          "hostname") if pks else None
+        host = _field(obs, "hostname") or _field(obs, "name")
+        full = normalise.full_hostname(host)
+        for pks in self.named_devices(host):
+            hit = _unique([d for d in Device.objects.filter(pk__in=pks) if not self.another_box(d, serial)
+                           and not self.another_name(d, full)], "hostname")
             if hit:
                 return hit
 
@@ -209,6 +291,25 @@ class Matcher:
                 return hit
         return MatchResult()
 
+    def reported_vm_uuids(self):
+        """How many of the VMs this snapshot reports have each UUID (lower case)."""
+        from ..models import Observation
+
+        if self._reported_vm_uuids is None:
+            self._reported_vm_uuids = Counter()
+            if self.exclude_snapshot:
+                for key, data in Observation.objects.filter(in_snapshot_id=self.exclude_snapshot,
+                                                            obs_type="virtual_machine") \
+                        .values_list("natural_key", "data"):
+                    both = [{**(data or {}), **(key or {})}.get(k) for k in ("instance_uuid", "bios_uuid")]
+                    self._reported_vm_uuids.update({str(u).lower() for u in both if u})
+        return self._reported_vm_uuids
+
+    def another_vm(self, vm, uuids):
+        """`vm`'s serial is a UUID this snapshot reports for another VM, not one of `uuids`."""
+        own = str(vm.serial or "").strip().lower()
+        return bool(uuids and own and own not in uuids and self.reported_vm_uuids()[own])
+
     def match_virtual_machine(self, obs, cluster=None):
         from virtualization.models import VirtualMachine
 
@@ -216,22 +317,28 @@ class Matcher:
                                        _field(obs, "instance_uuid")), "explicit")
         if hit:
             return hit
+        # The VM's serial records its instance UUID (or, in some NetBox installations, its BIOS UUID, which copied VMs
+        # share: then it says nothing on its own).
+        instance, bios = (str(_field(obs, k) or "").strip().lower() for k in ("instance_uuid", "bios_uuid"))
+        for uuid in (instance, bios if self.reported_vm_uuids()[bios] < 2 else ""):
+            hit = _unique(VirtualMachine.objects.filter(serial__iexact=uuid), "serial") if uuid else None
+            if hit and hit.obj is not None:
+                return hit
+        uuids = [u for u in (instance, bios) if u]
         previous = self.previous_match(obs, VirtualMachine) if obs.pk else None
-        if previous is not None:
+        if previous is not None and not self.another_vm(previous, uuids):
             return MatchResult(previous, "previous")
         name = _field(obs, "name")
         if name:
-            qs = VirtualMachine.objects.filter(name__iexact=name)
+            named = [vm for vm in VirtualMachine.objects.filter(name__iexact=name) if not self.another_vm(vm, uuids)]
             if cluster is not None:
-                scoped = _unique(qs.filter(cluster=cluster), "name")
+                scoped = _unique([vm for vm in named if vm.cluster_id == cluster.pk], "name")
                 if scoped:
                     return scoped
-            hit = _unique(qs, "name")
+            hit = _unique(named, "name")
             if hit:
                 return hit
-        # Renamed in vCenter (or named differently in NetBox): the VM's serial, which records its instance UUID (or,
-        # in some NetBox installations, its BIOS UUID), then the MAC address of any of its network adapters.
-        uuids = [str(u) for u in (_field(obs, "instance_uuid"), _field(obs, "bios_uuid")) if u]
+        # No name to go by either: a UUID several VMs have, then the MAC address of any of its network adapters.
         if uuids:
             serial = Q()
             for uuid in uuids:
@@ -245,7 +352,8 @@ class Matcher:
 
             owners = VMInterface.objects.filter(primary_mac_address__mac_address__in=sorted(macs)) \
                 .values_list("virtual_machine_id", flat=True)
-            hit = _unique(VirtualMachine.objects.filter(pk__in=list(owners)), "mac")
+            hit = _unique([vm for vm in VirtualMachine.objects.filter(pk__in=list(owners))
+                           if not self.another_vm(vm, uuids)], "mac")
             if hit:
                 return hit
         return MatchResult()
@@ -255,21 +363,19 @@ class Matcher:
         if device.pk not in self._interfaces:
             from dcim.models import Interface
 
-            self._interfaces[device.pk] = {
-                normalise.interface_name(i.name): i
-                for i in Interface.objects.filter(device=device).select_related(
-                    "lag", "untagged_vlan", "primary_mac_address", "cable", "vrf").prefetch_related("tagged_vlans")
-            }
+            self._interfaces[device.pk] = InterfaceIndex(
+                Interface.objects.filter(device=device).select_related(
+                    "lag", "untagged_vlan", "primary_mac_address", "cable", "vrf").prefetch_related("tagged_vlans"),
+                normalise.interface_name)
         return self._interfaces[device.pk]
 
     def vm_interfaces(self, vm):
         if vm.pk not in self._vm_interfaces:
             from virtualization.models import VMInterface
 
-            self._vm_interfaces[vm.pk] = {
-                i.name.lower(): i for i in VMInterface.objects.filter(virtual_machine=vm).select_related(
-                    "primary_mac_address")
-            }
+            self._vm_interfaces[vm.pk] = InterfaceIndex(
+                VMInterface.objects.filter(virtual_machine=vm).select_related("primary_mac_address"),
+                lambda name: str(name or "").lower())
         return self._vm_interfaces[vm.pk]
 
     def match_child(self, obs, parent):
@@ -287,12 +393,15 @@ class Matcher:
                 return self.match_alias_port(obs, device)
             name = _field(obs, "name")
             interfaces = self.device_interfaces(device)
-            obj = interfaces.get(normalise.interface_name(name))
+            hits = interfaces.named(name)
+            if len(hits) > 1:
+                return MatchResult(None, "name", hits)
+            obj = hits[0] if hits else None
             if obj is None and device.virtual_chassis_id and device.vc_position and device.vc_position != 1 \
                     and normalise.stack_unit(name) == device.vc_position:
                 # A stack member whose ports kept the device type's unit-1 names (Hu1/0/1 on member 2, which the
                 # switch calls Hu2/0/1): on this member, that name can only be this port.
-                obj = interfaces.get(normalise.interface_name(normalise.unit_one(name)))
+                obj = interfaces.get(normalise.unit_one(name))
             if obj is None and (obs.data or {}).get("names"):
                 return self.match_hardware_port(obs, device)
             if obj is None and (obs.data or {}).get("mgmt_only"):
@@ -300,9 +409,9 @@ class Matcher:
             return MatchResult(obj, "name") if obj else MatchResult()
         if t == "vm_interface" and vm is not None:
             interfaces = self.vm_interfaces(vm)
-            obj = interfaces.get(str(_field(obs, "name") or "").lower())
-            if obj:
-                return MatchResult(obj, "name")
+            hit = _unique(interfaces.named(_field(obs, "name")), "name")
+            if hit:
+                return hit
             # Naming conventions differ ("Network adapter 1" in vCenter, "vNIC 1 (Production)" in NetBox): the MAC
             # address is the stable identity of a virtual NIC.
             mac = normalise.mac(_field(obs, "mac"))
@@ -360,6 +469,14 @@ class Matcher:
                 scoped = qs.filter(vrf__name__iexact=vrf) if vrf else qs.filter(vrf__isnull=True)
                 if scoped.exists():
                     qs = scoped
+                elif vrf:
+                    # Not recorded in that VRF: the address may be recorded without one, on nothing, or on this
+                    # device. The same address on another device in another VRF is a different one.
+                    known = list(qs)
+                    qs = [ip for ip in known if ip.vrf_id is None or ip.assigned_object is None
+                          or _same_owner(_owner(ip.assigned_object), device or vm)]
+                    if not qs:
+                        return MatchResult(passed_over=known)
             items = list(qs)
             # Tie-breakers for duplicate hosts, most specific first: exact address with prefix length (the same host
             # recorded twice with different masks), then assignment to the observed interface, then global VRF.
@@ -440,7 +557,7 @@ class Matcher:
             if (device.pk, local) in self.aliases:  # reported under an OS name: use the physical port it maps to
                 obj = self.aliases[(device.pk, local)]
                 return MatchResult(obj, "alias") if obj else MatchResult()
-            obj = self.device_interfaces(device).get(local)
+            obj = self.device_interfaces(device).get(_field(obs, "local_interface"))
             return MatchResult(obj, "local_interface") if obj else MatchResult()
         if t == "config" and device is not None:
             return MatchResult(device, "parent")
@@ -494,15 +611,9 @@ class Matcher:
     def device_by_hostname(self, name):
         from dcim.models import Device
 
-        host = normalise.hostname(name)
-        if not host:
-            return None
-        if self._device_names is None:
-            self._device_names = {}
-            for pk, value in Device.objects.exclude(name__isnull=True).exclude(name="").values_list("pk", "name"):
-                self._device_names.setdefault(normalise.hostname(value), []).append(pk)
-        pks = self._device_names.get(host, [])
-        return Device.objects.filter(pk=pks[0]).first() if len(pks) == 1 else None
+        for pks in self.named_devices(name):
+            return Device.objects.filter(pk=pks[0]).first() if len(pks) == 1 else None
+        return None
 
     def device_by_mac(self, mac):
         """The one device with an interface holding this MAC (a switch's chassis MAC, as LLDP reports it)."""
@@ -525,7 +636,7 @@ class Matcher:
         candidates = self.port_candidates(device)
         result = MatchResult()
         if not candidates:
-            obj = self.device_interfaces(device).get(normalise.interface_name(alias))
+            obj = self.device_interfaces(device).get(alias)
             result = MatchResult(obj, "name") if obj else MatchResult()
         else:
             mac = normalise.mac(_field(obs, "mac"))
@@ -588,7 +699,7 @@ class Matcher:
         remote = self.device_by_hostname(neighbor.get("remote_system")) or             self.device_by_mac(neighbor.get("remote_chassis_id"))
         if remote is None or not neighbor.get("remote_port"):
             return None
-        port = self.device_interfaces(remote).get(normalise.interface_name(neighbor["remote_port"]))
+        port = self.device_interfaces(remote).get(neighbor["remote_port"])
         if port is None or not port.cable_id:
             return None
         pks = {c.pk for c in candidates}

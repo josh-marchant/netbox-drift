@@ -62,6 +62,11 @@ def hostname(name):
     return text.split(".")[0]
 
 
+def full_hostname(name):
+    """Lower case with its domain kept: tells sw1.london from sw1.paris, which hostname() makes the same."""
+    return str(name or "").strip().lower().rstrip(".")
+
+
 def _looks_like_ip(text):
     try:
         ipaddress.ip_address(text)
