@@ -57,7 +57,7 @@ is covered and what is done with it.
   transfers them (AXFR) once, from the first listed server that allows it, which finds names pointing at an address
   without a PTR record, the only way to see every record for an IP. On Windows DNS, allow transfers to the NetBox
   worker's address under the zone's *Zone Transfers* tab. A refused zone becomes a warning and its records are looked
-  up one by one.
+  up one by one. So are addresses in a reverse zone delegated out of a transferred one.
 - **Domain for short names.** A PTR record can hold just a host name (`app01`) where NetBox documents names in full
   (`app01.example.com`). Set *Domain for short names* and fixes propose `app01.example.com`.
   - The deviation still shows what DNS holds (*PTR records: app01*), with a *Proposed as* line.
@@ -111,6 +111,9 @@ These settings show when *Hosts online but not in NetBox* is ticked.
 
   Without it, the sweep uses the TCP ports alone and warns on every run and on Test connection. It doesn't report *not
   responding*, because hosts that only answer ping would all look offline.
+- **Incomplete sweeps.** If some addresses couldn't be probed (a ping failed to leave the server, or it ran out of
+  sockets), a warning says so and the snapshot isn't complete: *not responding* isn't judged from it, and hosts found
+  earlier stay open.
 - **The fix** creates the IP address:
   - with the prefix length of the smallest NetBox prefix containing it, and that prefix's VRF
   - with status Active

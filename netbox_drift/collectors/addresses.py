@@ -14,6 +14,7 @@ allows when net.ipv4.ping_group_range includes the worker's group: Docker's defa
 one of the source's ports. Without ping permission the sweep uses TCP alone and says so in a warning.
 """
 import asyncio
+import errno
 import ipaddress
 import time
 
@@ -30,6 +31,10 @@ SWEEP_EXTRA = "scan"
 PING_UNAVAILABLE = ("Ping isn't permitted for the NetBox worker, so only the TCP ports were tried: hosts that block "
                     "them aren't found, and 'not responding' isn't reported. Allow unprivileged ping with the sysctl "
                     "net.ipv4.ping_group_range = 0 2147483647 (in Docker: sysctls on the worker container).")
+SWEEP_INCOMPLETE = ("Some addresses couldn't be probed, so this sweep counts as incomplete: 'not responding' isn't judged "
+                    "from it.")
+# Connection errors that are this server's own shortage of sockets, not an answer about the host.
+LOCAL_ERRORS = (errno.EMFILE, errno.ENFILE, errno.ENOBUFS)
 NOTHING_IN_SCOPE = "Nothing is in scope: choose IP ranges or prefixes under Addresses to check on the data source."
 
 
@@ -66,6 +71,7 @@ class IpAddressCollector(Collector):
         self.dns_scope = None  # every documented address in scope (no size cap)
         self.sweep_scope = None  # the addresses swept (size cap, IPv4 only)
         self.icmp_ok = False
+        self.sweep_incomplete = False  # some addresses in scope couldn't be probed
         self.ip_statuses = params.get("ip_statuses") or DEFAULT_STATUSES
         self.zones = (params.get("zones") or []) if params.get("use_axfr", True) else []
         self.lookup_concurrency = int(params.get("lookup_concurrency") or DEFAULT_LOOKUP_CONCURRENCY)
@@ -167,6 +173,8 @@ class IpAddressCollector(Collector):
             alive = asyncio.run(self._sweep(hosts)) if hosts else {}
             self.logger.info("Sweep: %d of %d address(es) answered in %.1fs", len(alive), len(hosts),
                              time.monotonic() - started)
+            if self.sweep_incomplete:
+                self._warn([SWEEP_INCOMPLETE])
             # Name the hosts found: records already looked up for the DNS check are reused.
             unknown = [h for h in alive if h not in raw["records"]]
             records = dict(raw["records"])
@@ -209,8 +217,11 @@ class IpAddressCollector(Collector):
                                                       concurrent_tasks=concurrency, privileged=False)
             except icmplib.ICMPLibError as exc:
                 self.warnings.append({"pointer": "", "message": f"Ping failed for {chunk[0]}…: {exc}"})
+                self.sweep_incomplete = True
                 continue
             for host in hosts:
+                if not host.packets_sent:
+                    self.sweep_incomplete = True  # no ping left this server, e.g. no route: nothing known
                 if host.is_alive:
                     results[host.address] = {"via": "icmp", "rtt_ms": round(host.avg_rtt, 1), "open_ports": []}
         return results
@@ -221,7 +232,9 @@ class IpAddressCollector(Collector):
             started = time.monotonic()
             try:
                 _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=self.probe_timeout)
-            except (OSError, asyncio.TimeoutError):
+            except (OSError, asyncio.TimeoutError) as exc:
+                if getattr(exc, "errno", None) in LOCAL_ERRORS:
+                    self.sweep_incomplete = True
                 return None
             rtt = round((time.monotonic() - started) * 1000, 1)
             writer.close()
@@ -254,7 +267,8 @@ class IpAddressCollector(Collector):
     def scope(self):
         """Only the ticked kinds count as covered, so turning one off leaves its open deviations as they are."""
         types = (["dns_record"] if self.check_dns else []) + (["scan_host"] if self.sweep else [])
-        scope = {"complete": True, "object_types": types}
+        # An incomplete sweep neither counts towards "not responding" nor closes what earlier sweeps found.
+        scope = {"complete": not self.sweep_incomplete, "object_types": types}
         # The swept addresses when sweeping: "not responding" is judged inside them (checks._missing_scan_ips).
         described = self.sweep_scope if self.sweep else self.dns_scope
         if described is not None:
