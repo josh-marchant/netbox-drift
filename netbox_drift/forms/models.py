@@ -860,8 +860,8 @@ class DataSourceForm(NetBoxModelForm):
                        "Raise it for devices that are slow to answer.",
             T.IDRAC: "Seconds to wait for each Redfish API reply, or each SNMP reply on iDRACs read over SNMP. Raise it "
                      "for iDRACs that are slow to answer.",
-            T.VCENTER: "Seconds an idle connection to vCenter is kept open for reuse. It doesn't limit how long vCenter "
-                       "may take to answer; the default suits almost every vCenter.",
+            T.VCENTER: "Seconds to wait for vCenter to answer when logging in. Reading the inventory is allowed at least "
+                       "180 seconds per reply, or this if it's longer.",
             T.MERAKI: "Seconds to wait for each reply from the Meraki dashboard API. Raise it if collecting a large "
                       "organisation times out.",
         })

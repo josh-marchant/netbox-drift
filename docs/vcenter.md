@@ -51,6 +51,16 @@ credential on the data source itself. The data source page lists the same settin
   shown as "8 GB" is normally recorded as 8000. The default *Decimal* size units follows that convention; choose
   *Exact* to compare raw values.
 
+**What vCenter doesn't give is unknown, not empty.** An inaccessible or orphaned VM, a disconnected host, or an object
+the account can't read comes back without some of its details. Those are left out of the comparison, and the snapshot has
+a warning naming the VM or host:
+
+- The VM or host keeps the instance UUID or serial an earlier run read, so it still matches the same NetBox object. A VM
+  never read before is matched by name.
+- Its CPU, memory, disks, adapters and (while vCenter has lost touch with it) power state aren't compared, and it's never
+  reported as gone.
+- VMs on a host the account can't see are left alone. Give the account read-only access to every host.
+
 ## Filters
 
 Most filters are lists to pick from: the clusters, VM folders, resource pools and port groups vCenter has, read

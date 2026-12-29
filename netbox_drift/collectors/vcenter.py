@@ -6,9 +6,16 @@ Filters (source parameters, regular expressions searched anywhere in the value, 
 cluster_include/exclude ("Cluster" or "Datacenter/Cluster"), vm_include/exclude (VM name), folder_include/exclude
 and pool_include/exclude (path like "Prod/Web", or the plain folder/pool name). VMs filtered out are listed in the
 snapshot scope so the missing checks leave their NetBox records alone.
+
+vCenter leaves out the properties it can't give (an inaccessible or orphaned VM, a disconnected host, no permission).
+Those are unknown: they are left out of the observation, never reported as empty or zero.
 """
+import http.client
 import re
+import socket
 import ssl
+
+from rq.timeouts import BaseTimeoutException
 
 from ..choices import CredentialTypeChoices as C
 from ..engine import normalise
@@ -19,7 +26,7 @@ from .base import AuthenticationFailed, Collector, CollectorError
 VM_PROPS = ["name", "config.instanceUuid", "config.uuid", "config.template", "runtime.powerState",
             "config.hardware.numCPU", "config.hardware.memoryMB", "config.hardware.device", "guest.net",
             "guest.guestFullName", "config.guestFullName", "runtime.host", "resourcePool", "parent",
-            "guest.hostName", "guest.ipAddress", "config.managedBy"]
+            "guest.hostName", "guest.ipAddress", "config.managedBy", "summary.config", "runtime.connectionState"]
 HOST_PROPS = ["name", "hardware.systemInfo.serialNumber", "hardware.systemInfo.model", "hardware.systemInfo.vendor",
               "config.product.version", "config.product.build", "parent", "summary.managementServerIp",
               "config.network.vnic", "runtime.connectionState", "config.network.pnic", "hardware.pciDevice",
@@ -29,7 +36,41 @@ TREE_PROPS = ["name", "parent"]  # folders and resource pools, to build their pa
 PORTGROUP_PROPS = ["name", "key", "config.defaultPortConfig"]
 ROOT_FOLDER, ROOT_POOL = "vm", "Resources"
 SRM_EXTENSION = "com.vmware.vcdr"
+READ_TIMEOUT = 180  # seconds a bulk read may take to answer, at least (the source's timeout can raise it)
+BLANK_SERIALS = ("none", "to be filled by o.e.m.")
 UPLINK_PORTGROUP = re.compile(r"-DVUplinks-\d+$")  # a distributed switch's own uplink port group; no VM uses it
+
+
+class ConnectionFailed(CollectorError):
+    """Connecting to vCenter failed. `reason` says why in fixed words, without the address (for the form)."""
+
+    def __init__(self, message, reason):
+        super().__init__(message)
+        self.reason = reason
+
+
+def connection_problem(exc):
+    """Why connecting to vCenter failed, in words that repeat nothing the user typed."""
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return "Could not connect to vCenter: its certificate isn't trusted."
+    if isinstance(exc, ssl.SSLError):
+        return "Could not connect to vCenter: the TLS connection failed."
+    if isinstance(exc, TimeoutError):
+        return "Could not connect to vCenter: it didn't answer in time."
+    if isinstance(exc, (socket.gaierror, http.client.InvalidURL, ValueError)):
+        return "Could not connect to vCenter: the address isn't valid or can't be looked up."
+    return f"Could not connect to vCenter ({type(exc).__name__})."
+
+
+def readable_name(name):
+    """The VM's name, or "" when vCenter only has a placeholder for it (its files can't be read)."""
+    name = str(name or "")
+    return "" if name.startswith("/vmfs/") or name.lower() == "unknown" else name
+
+
+def in_tree(node, nodes):
+    """Whether a folder or pool can be placed: no folder at all, or one that was read."""
+    return node is None or not nodes or getattr(node, "_moId", None) in nodes
 
 
 def passes(params, name, *values):
@@ -158,18 +199,22 @@ def list_inventory(host, credential, port=443, verify_ssl=True, timeout=10):
                         parameters={"host": host, "port": port, "verify_ssl": verify_ssl, "host_nics": False})
     collector = VCenterCollector(source)
     collector.http_timeout = timeout
-    try:
-        collector.connect()
-        inventory = collector.inventory()
-    except CollectorError as exc:
-        cache.set(cache_key, str(exc), 60)
-        raise
-    except Exception as exc:
-        message = sanitise(f"Could not read the vCenter inventory: {type(exc).__name__}")
+    message = None
+    with secret_scope():
+        try:
+            collector.connect()
+            inventory = collector.inventory()
+        except ConnectionFailed as exc:
+            message = exc.reason
+        except CollectorError as exc:
+            message = str(exc)
+        except Exception as exc:
+            message = f"Could not read the vCenter inventory: {type(exc).__name__}"
+        finally:
+            collector.close()
+    if message is not None:
         cache.set(cache_key, message, 60)
-        raise CollectorError(message) from None
-    finally:
-        collector.close()
+        raise CollectorError(message)
     cache.set(cache_key, inventory, 300)
     return inventory
 
@@ -184,9 +229,10 @@ class VCenterCollector(Collector):
     def __init__(self, data_source, logger=None):
         super().__init__(data_source, logger)
         self.si = None
-        self.http_timeout = None  # socket timeout; set for the form's quick inventory read, not for collections
+        self.http_timeout = None  # socket timeout for every call; set for the form's quick inventory read
         self.clusters = []
         self.excluded_vms = []
+        self.partial_types = set()  # object types not read in full: deviations about them aren't closed
 
     @property
     def host_nics(self):
@@ -204,13 +250,20 @@ class VCenterCollector(Collector):
         if not params.get("verify_ssl", True):
             context = ssl._create_unverified_context()  # noqa: S323 - explicit opt-out per data source
         try:
-            with secret_scope():
-                secrets = resolve_secrets(credential)
-                self.si = SmartConnect(host=params["host"], user=credential.login_username, pwd=secrets.get("password", ""),
-                                       port=int(params.get("port", 443)), sslContext=context,
-                                       connectionPoolTimeout=self.source.timeout,
-                                       httpConnectionTimeout=self.http_timeout)
+            secrets = resolve_secrets(credential)  # registered for masking: the callers hold the scope
+        except BaseTimeoutException:
+            raise
+        except Exception as exc:
+            raise CollectorError(sanitise(f"Could not read the credential: {exc}")[:300]) from None
+        timeout = self.http_timeout or self.source.timeout
+        try:
+            self._check_answers(params["host"], int(params.get("port", 443)), timeout)
+            self.si = SmartConnect(host=params["host"], user=credential.login_username, pwd=secrets.get("password", ""),
+                                   port=int(params.get("port", 443)), sslContext=context,
+                                   connectionPoolTimeout=self.source.timeout, httpConnectionTimeout=timeout)
             self.note_credential(credential, True)
+        except BaseTimeoutException:
+            raise
         except Exception as exc:
             message = sanitise(f"{type(exc).__name__}: {getattr(exc, 'msg', '') or exc}")[:300]
             if "InvalidLogin" in type(exc).__name__ or "incorrect user name or password" in message.lower():
@@ -219,7 +272,33 @@ class VCenterCollector(Collector):
                 hint = "" if "@" in username or "\\" in username else \
                     " (vCenter usually expects user@domain, e.g. user@vsphere.local)"
                 raise AuthenticationFailed(f"vCenter login failed: {type(exc).__name__}{hint}") from None
-            raise CollectorError(f"vCenter connection failed: {message}") from None
+            raise ConnectionFailed(f"vCenter connection failed: {message}", connection_problem(exc)) from None
+        if self.http_timeout is None:
+            self._allow_slow_reads(max(self.source.timeout, READ_TIMEOUT))
+
+    @staticmethod
+    def _check_answers(host, port, timeout):
+        """Open and close a connection: pyVmomi's first request, for the API version, has no timeout of its own."""
+        from pyVim.connect import parse_hostport
+
+        host, port = parse_hostport(host, port)
+        socket.create_connection((host.strip("[]"), int(port)), timeout=timeout).close()
+
+    def _allow_slow_reads(self, timeout):
+        """Logged in: a large vCenter can take minutes to answer a bulk read, longer than a login should."""
+        stub = getattr(self.si, "_stub", None)
+        if isinstance(getattr(stub, "schemeArgs", None), dict):
+            stub.schemeArgs["timeout"] = timeout
+            stub.DropConnections()  # the open ones keep the old timeout; the session is a cookie, so it stays
+
+    def run(self):
+        with secret_scope():
+            try:
+                return super().run()
+            except (CollectorError, BaseTimeoutException):
+                raise
+            except Exception as exc:  # masked here, while the password is still registered
+                raise CollectorError(sanitise(f"{type(exc).__name__}: {exc}")[:500]) from None
 
     def close(self):
         if self.si is not None:
@@ -227,9 +306,12 @@ class VCenterCollector(Collector):
 
             try:
                 Disconnect(self.si)
+            except BaseTimeoutException:
+                raise
             except Exception:
                 pass
-            self.si = None
+            finally:
+                self.si = None
 
     def _retrieve(self, vim_type, props):
         from pyVmomi import vim, vmodl
@@ -273,6 +355,8 @@ class VCenterCollector(Collector):
                 config = props.get("config.defaultPortConfig")
                 portgroups[props.get("key") or obj._moId] = (props.get("name") or "",
                                                              vlan_of_spec(getattr(config, "vlan", None)))
+        except BaseTimeoutException:
+            raise
         except Exception as exc:  # no distributed switches licensed/visible: standard port groups still work
             self.warnings.append({"pointer": "", "message": sanitise(
                 f"Could not read distributed port groups ({type(exc).__name__}); their VLANs are not checked.")})
@@ -318,6 +402,8 @@ class VCenterCollector(Collector):
             return None
         try:
             hints = host.configManager.networkSystem.QueryNetworkHint(device=names) or []
+        except BaseTimeoutException:
+            raise
         except Exception as exc:
             name = props.get("name") or host._moId
             if type(exc).__name__ == "NoPermission":
@@ -342,6 +428,8 @@ class VCenterCollector(Collector):
             scope["permitted_subnets"] = list(params["permitted_subnets"])
         if self.excluded_vms:
             scope["excluded_vms"] = sorted(set(self.excluded_vms))
+        if self.partial_types & set(types):
+            scope["partial_types"] = sorted(self.partial_types & set(types))
         return scope
 
     @staticmethod
@@ -355,6 +443,33 @@ class VCenterCollector(Collector):
                 return datacenters[node._moId]
         return None
 
+    def _last_reported(self, obs_type, id_field, objects):
+        """
+        {external ID: what this source last reported} for objects vCenter won't identify now: an object keeps its
+        vCenter object ID, so its instance UUID or serial is the one an earlier run read.
+        """
+        from ..models import Observation
+
+        wanted = [f"{(self.source.parameters or {})['host']}/{obj._moId}" for obj in objects]
+        if not wanted or not self.source.pk:
+            return {}
+        rows = Observation.objects.filter(in_snapshot__data_source=self.source, obs_type=obs_type,
+                                          data__external_id__in=wanted) \
+            .order_by("in_snapshot__started", "pk").values_list("natural_key", "data")
+        known = {}
+        for key, data in rows.iterator():
+            facts, external_id = {**data, **key}, data["external_id"]
+            identifier = str(facts.get(id_field) or "")
+            # Older snapshots used the object ID itself as the UUID.
+            if identifier and identifier.lower() != external_id.rsplit("/", 1)[-1].lower():
+                known[external_id] = facts
+        return known
+
+    def _note_unread(self, what, names, effect):
+        if names:
+            shown = ", ".join(sorted(names)[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else "")
+            self.warnings.append({"pointer": "", "message": f"vCenter didn't give the {what} of {shown}: {effect}"})
+
     def to_observations(self, raw):
         from pyVmomi import vim
 
@@ -364,6 +479,7 @@ class VCenterCollector(Collector):
         cluster_refs = {}
         excluded_clusters = set()
         self.excluded_vms = []
+        self.partial_types = set()
         for index, (obj, props) in enumerate(raw["clusters"]):
             datacenter = self._datacenter_of(obj, raw["datacenters"]) or ""
             name = props["name"]
@@ -379,12 +495,16 @@ class VCenterCollector(Collector):
         self.clusters = sorted({o["key"]["name"] for o in observations})
         host_cluster = {}
         host_portgroups = {}
+        excluded_hosts, unread_hosts = set(), []
+        known_hosts = self._last_reported("device", "serial", [
+            obj for obj, props in raw["hosts"] if props.get("hardware.systemInfo.serialNumber") is None])
         for index, (obj, props) in enumerate(raw["hosts"]):
             parent = props.get("parent")
             parent_id = getattr(parent, "_moId", None)
             if parent_id in excluded_clusters or (parent_id not in cluster_refs and parent is not None and not passes(
                     params, "cluster", getattr(parent, "name", ""))):
                 excluded_clusters.add(parent_id)  # a standalone host is filtered like a cluster of its own
+                excluded_hosts.add(obj._moId)
                 continue
             cluster_ref = cluster_refs.get(parent_id)
             host_cluster[obj._moId] = (cluster_ref, getattr(parent, "name", None))
@@ -392,7 +512,10 @@ class VCenterCollector(Collector):
                 getattr(pg.spec, "name", ""): (pg.spec.vlanId if 1 <= int(getattr(pg.spec, "vlanId", 0) or 0) <= 4094
                                                else None)
                 for pg in props.get("config.network.portgroup") or [] if getattr(pg, "spec", None) is not None}
+            external_id = f"{params['host']}/{obj._moId}"
             serial = (props.get("hardware.systemInfo.serialNumber") or "").strip()
+            if serial.lower() in BLANK_SERIALS:
+                serial = ""
             name = props.get("name") or ""
             mgmt = ""
             for vnic in props.get("config.network.vnic") or []:
@@ -400,66 +523,95 @@ class VCenterCollector(Collector):
                 if ip:
                     mgmt = ip
                     break
-            key = {"serial": serial} if serial and serial.lower() not in ("none", "to be filled by o.e.m.") \
-                else {"hostname": name}
+            known_serial = serial or known_hosts.get(external_id, {}).get("serial")
+            key = {"serial": known_serial} if known_serial else {"hostname": name}
+            if "config.network.pnic" not in props:
+                unread_hosts.append(name or obj._moId)
+                self.partial_types.update(("interface", "neighbor"))
             data = {"hostname": name, "model": props.get("hardware.systemInfo.model") or "",
                     "manufacturer": props.get("hardware.systemInfo.vendor") or "",
                     "os_version": props.get("config.product.version") or "", "platform": "VMware ESXi",
-                    "external_id": f"{params['host']}/{obj._moId}"}
+                    "external_id": external_id}
             if mgmt:
                 data["management_ip"] = mgmt
             if serial:
                 data["serial"] = serial
-            observation = {"type": "device", "ref": f"h{index}", "key": key, "data": data}
+            observation = {"type": "device", "ref": f"h{index}", "key": key,
+                           "data": {k: v for k, v in data.items() if v not in (None, "")}}
             if cluster_ref:
                 observation["parent"] = cluster_ref
             observations.append(observation)
             if self.host_nics:
+                if (raw.get("hints") or {}).get(obj._moId) is None:
+                    self.partial_types.add("neighbor")
                 observations += self._host_nic_observations(f"h{index}", name, props,
                                                             (raw.get("hints") or {}).get(obj._moId))
 
         subnets = params.get("permitted_subnets") or []
+        folders, pools = raw.get("folders") or {}, raw.get("pools") or {}
+        unread_vms, unplaced = [], []
+        known_vms = self._last_reported("virtual_machine", "instance_uuid", [
+            obj for obj, props in raw["vms"] if not self._setting(props, "instanceUuid")])
         for index, (obj, props) in enumerate(raw["vms"]):
-            if props.get("config.template") and not include_templates:
+            template = self._setting(props, "template")
+            if template and not include_templates:
                 continue
             host = props.get("runtime.host")
             host_id = getattr(host, "_moId", None)
-            if host_id is not None and host_id not in host_cluster:
+            if host_id in excluded_hosts:
                 continue  # on a host or cluster filtered out: outside this source's scope altogether
+            external_id = f"{params['host']}/{obj._moId}"
+            known = known_vms.get(external_id, {})
+            name = readable_name(props.get("name")) or readable_name(known.get("name"))
+            # Without its configuration a VM has no UUID here: the one read earlier, or else just its object ID.
+            uuid = self._setting(props, "instanceUuid") or known.get("instance_uuid") or self._setting(props, "uuid")
+            leave_alone = [str(v).lower() for v in (name, uuid, external_id) if v]
+            if (host_id is not None and host_id not in host_cluster) or not (name or uuid) or (
+                    host_id is None and (params.get("cluster_include") or params.get("cluster_exclude"))):
+                unplaced.append(name or obj._moId)  # it exists, but which cluster (or which VM) it is isn't known
+                self.excluded_vms += leave_alone
+                continue
+            if "config.hardware.device" not in props:
+                unread_vms.append(name or obj._moId)
+                self.excluded_vms += leave_alone  # it exists, even if nothing in NetBox matches it
+                self.partial_types.update(("vm_interface", "virtual_disk", "ip_address"))
             cluster_ref, cluster_name = host_cluster.get(host_id, (None, None))
-            name = props.get("name") or ""
-            uuid = props.get("config.instanceUuid") or props.get("config.uuid") or obj._moId
-            folder = tree_path(props.get("parent"), raw.get("folders") or {}, ROOT_FOLDER)
-            pool = tree_path(props.get("resourcePool"), raw.get("pools") or {}, ROOT_POOL) \
-                if props.get("resourcePool") is not None else ""
-            managed_by = props.get("config.managedBy")
+            folder = tree_path(props.get("parent"), folders, ROOT_FOLDER) if in_tree(props.get("parent"), folders) \
+                else None
+            pool = "" if props.get("resourcePool") is None else \
+                tree_path(props["resourcePool"], pools, ROOT_POOL) if in_tree(props["resourcePool"], pools) else None
+            managed_by = self._setting(props, "managedBy")
             srm = SRM_EXTENSION in str(getattr(managed_by, "extensionKey", "") or "").lower()
             if srm and params.get("skip_srm_placeholders", True):
                 continue  # a copy of a protected VM, which is reported where it runs
             if not self._vm_passes(params, name, folder, pool):
-                self.excluded_vms += [name.lower(), str(uuid).lower()]
+                self.excluded_vms += leave_alone
                 continue
             ref = f"v{index}"
             devices = props.get("config.hardware.device") or []
             disks = [d for d in devices if isinstance(d, vim.vm.device.VirtualDisk)]
             nics = [d for d in devices if isinstance(d, vim.vm.device.VirtualEthernetCard)]
-            disk_gb = disk_size(sum((d.capacityInKB or 0) for d in disks), params)
-            data = {"name": name, "power_state": str(props.get("runtime.powerState") or ""),
+            sizes = [d.capacityInKB for d in disks]
+            disk_gb = disk_size(sum(sizes), params) if "config.hardware.device" in props and all(sizes) else None
+            # vCenter can't tell the power state of a VM it has lost touch with.
+            in_touch = str(props.get("runtime.connectionState") or "connected") == "connected"
+            data = {"name": name, "power_state": str(props.get("runtime.powerState") or "") if in_touch else "",
                     "vcpus": props.get("config.hardware.numCPU"),
                     "memory_mb": memory_size(props.get("config.hardware.memoryMB"), params),
                     "disk_gb": disk_gb,
                     "guest_os": props.get("guest.guestFullName") or props.get("config.guestFullName") or "",
                     "host": getattr(host, "name", "") if host is not None else "",
                     "cluster": cluster_name or "", "instance_uuid": uuid,
-                    "bios_uuid": props.get("config.uuid") or "",
+                    "bios_uuid": self._setting(props, "uuid") or "",
                     "guest_hostname": str(props.get("guest.hostName") or "").strip().lower()[:255],
                     "folder": folder, "resource_pool": pool,
-                    "external_id": f"{params['host']}/{obj._moId}"}
-            if props.get("config.template"):
+                    "external_id": external_id}
+            if template:
                 data["template"] = True
             if srm:
                 data["srm_placeholder"] = True
-            observation = {"type": "virtual_machine", "ref": ref, "key": {"instance_uuid": uuid}, "data": data}
+            observation = {"type": "virtual_machine", "ref": ref,
+                           "key": {"instance_uuid": uuid} if uuid else {"external_id": external_id}, "data": data}
             if cluster_ref:
                 observation["parent"] = cluster_ref
             observations.append(observation)
@@ -468,7 +620,8 @@ class VCenterCollector(Collector):
                 datastore = getattr(getattr(disk.backing, "datastore", None), "name", "") \
                     if getattr(disk, "backing", None) else ""
                 observations.append({"type": "virtual_disk", "parent": ref, "key": {"name": label},
-                                     "data": {"size_gb": disk_size(disk.capacityInKB or 0, params),
+                                     "data": {**({"size_gb": disk_size(disk.capacityInKB, params)}
+                                                 if disk.capacityInKB else {}),
                                               **({"datastore": datastore} if datastore else {})}})
             guest_net = {normalise.mac(n.macAddress): n for n in (props.get("guest.net") or []) if n.macAddress}
             addresses, excluded_nics, ip_observations = [], [], {}
@@ -476,8 +629,9 @@ class VCenterCollector(Collector):
                 label = getattr(nic.deviceInfo, "label", None) or f"Network adapter {nic_index + 1}"
                 mac = normalise.mac(getattr(nic, "macAddress", ""))
                 portgroup, vlan_id = self._portgroup(nic, raw.get("portgroups") or {}, host_portgroups.get(host_id))
-                if any(_search(p, v) for p in params.get("vm_interface_exclude") or [] for v in (label, portgroup)
-                       if v):
+                patterns = params.get("vm_interface_exclude") or []
+                # With a port group that couldn't be read, no telling whether it's one to skip.
+                if (patterns and not portgroup) or any(_search(p, v) for p in patterns for v in (label, portgroup)):
                     excluded_nics.append(label)
                     continue
                 nref = f"{ref}n{nic_index}"
@@ -486,7 +640,7 @@ class VCenterCollector(Collector):
                 if vlan_id:  # a port group with one VLAN: an access port on it, in NetBox terms
                     nic_data.update(untagged_vlan=vlan_id, mode="access")
                 observations.append({"type": "vm_interface", "ref": nref, "parent": ref, "key": {"name": label},
-                                     "data": nic_data})
+                                     "data": {k: v for k, v in nic_data.items() if v != ""}})
                 if params.get("collect_ips", True) and mac in guest_net:
                     for ip in getattr(guest_net[mac].ipConfig, "ipAddress", None) or []:
                         address = f"{ip.ipAddress}/{ip.prefixLength}"
@@ -508,25 +662,41 @@ class VCenterCollector(Collector):
             if excluded_nics:
                 data["excluded_interfaces"] = excluded_nics
             observation["data"] = {k: v for k, v in data.items() if v not in (None, "")}
+        self._note_unread("network adapters", unread_hosts, "their ports and cabling aren't compared. The host may be "
+                          "disconnected, or the account can't read it.")
+        self._note_unread("configuration", unread_vms, "their hardware, disks and adapters aren't compared. The VM may "
+                          "be inaccessible or orphaned, or the account can't read it.")
+        self._note_unread("host or name", unplaced, "they aren't compared, and their NetBox records are left alone. "
+                          "Check the account can read every host.")
         return observations
 
     @staticmethod
+    def _setting(props, name):
+        """A VM's config.<name>, or the copy in its summary, which vCenter often still has when config is unreadable."""
+        value = props.get(f"config.{name}")
+        return value if value is not None else getattr(props.get("summary.config"), name, None)
+
+    @staticmethod
     def _vm_passes(params, name, folder, pool):
+        """Whether the filters let the VM in. A folder or pool that couldn't be read (None) passes no filter on it."""
         if not passes(params, "vm", name):
             return False
         leaf = lambda path: path.rsplit("/", 1)[-1]  # noqa: E731
-        if not passes(params, "folder", folder, leaf(folder)):
+        for kind, path in (("folder", folder), ("pool", pool)):
+            if path is None and (params.get(f"{kind}_include") or params.get(f"{kind}_exclude")):
+                return False
+        if folder is not None and not passes(params, "folder", folder, leaf(folder)):
             return False
         return not pool or passes(params, "pool", pool, leaf(pool))
 
     @staticmethod
     def _portgroup(nic, distributed, standard):
-        """(port group name, VLAN ID or None) of a VM network adapter, from its backing."""
+        """(port group name, VLAN ID or None) of a VM network adapter, from its backing; "" for one not read."""
         backing = getattr(nic, "backing", None)
         port = getattr(backing, "port", None)
         key = getattr(port, "portgroupKey", None)
-        if key and key in distributed:
-            return distributed[key]
+        if key:
+            return distributed.get(key, ("", None))
         name = getattr(backing, "deviceName", None)
         if name:
             return name, (standard or {}).get(name)
@@ -580,14 +750,17 @@ class VCenterCollector(Collector):
         return observations
 
     def test_connection(self):
-        try:
-            self.connect()
-            about = self.si.content.about
-            return True, f"Connected to {about.fullName}."
-        except CollectorError as exc:
-            return False, str(exc)
-        finally:
-            from .base import record_credential_health
+        with secret_scope():
+            try:
+                self.connect()
+                about = self.si.content.about
+                return True, f"Connected to {about.fullName}."
+            except CollectorError as exc:
+                return False, str(exc)
+            except Exception as exc:
+                return False, sanitise(f"{type(exc).__name__}: {exc}")[:300]
+            finally:
+                from .base import record_credential_health
 
-            record_credential_health(self)
-            self.close()
+                record_credential_health(self)
+                self.close()
