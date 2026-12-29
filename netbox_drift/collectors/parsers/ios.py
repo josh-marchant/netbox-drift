@@ -1,4 +1,4 @@
-"""Cisco IOS / IOS-XE: convert NAPALM getter results (plus a few CLI commands) into the normalised structure."""
+"""Convert NAPALM getter results (plus a few CLI commands) into the normalised structure; Cisco IOS by default."""
 import ipaddress
 import re
 
@@ -7,16 +7,20 @@ from .common import empty_device, expand_vlan_list, parse_ios_style_config
 
 
 def from_napalm(facts, interfaces, interfaces_ip, vlans, lldp, arp, config, cdp=None, inventory=None,
-                switchport=None):
+                switchport=None, platform="cisco_ios", ios_style_config=True):
+    """
+    platform: what the device is reported as running, and its config's format ("" when the driver isn't known).
+    ios_style_config: the config has IOS-like interface blocks, so port VLANs and LAGs can be read from it.
+    """
     data = empty_device()
     data["facts"] = {
         "hostname": facts.get("hostname") or "",
         "serial": facts.get("serial_number") or "",
         "model": facts.get("model") or "",
-        "vendor": facts.get("vendor") or "Cisco",
+        "vendor": facts.get("vendor") or ("Cisco" if platform.startswith("cisco") else ""),
         "os_version": _ios_version(facts.get("os_version") or ""),
         "uptime": facts.get("uptime"),
-        "platform": "cisco_ios",
+        "platform": platform,
     }
     for name, info in (interfaces or {}).items():
         speed = info.get("speed")
@@ -107,7 +111,7 @@ def from_napalm(facts, interfaces, interfaces_ip, vlans, lldp, arp, config, cdp=
                 target["mode"] = "access"
                 target["untagged_vlan"] = _int(row.get("access_vlan"))
                 target["tagged_vlans"] = []
-    elif config:
+    elif config and ios_style_config:
         _, parsed, _, _ = parse_ios_style_config(config)
         for name, cfg in parsed.items():
             target = _find(data["interfaces"], name)

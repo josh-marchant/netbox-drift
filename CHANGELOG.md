@@ -9,6 +9,10 @@
   Netmiko (Dell).
 - Fixed: the Junos driver also tried SSH keys from the worker's own `~/.ssh`, and a refused Junos login did not move on
   to the next assigned credential.
+- Fixed: devices collected with the NX-OS, IOS-XR, EOS and Junos drivers were reported as platform `cisco_ios`, which
+  raised false platform mismatches whose fix could set the wrong platform. The platform and the config format now follow
+  the driver, and match NetBox platforms named with or without the vendor ("Juniper Junos" or "junos"). Cisco IOS
+  commands and config parsing are no longer used on platforms that don't have them.
 - **Removed:** the HashiCorp Vault and AWS Secrets Manager credential backends, their settings (`hashicorp_*`,
   `aws_region`) and the `aws` extra. Move any credential that uses them to another backend before upgrading.
 

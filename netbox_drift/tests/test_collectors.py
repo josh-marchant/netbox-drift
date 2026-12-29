@@ -22,7 +22,7 @@ from ..collectors.devices import DeviceCollector, driver_for
 from ..models import Credential, CredentialAssignment, DataSource, Deviation, SiteMapping, Snapshot
 from ..secrets import store_secrets
 from . import test_units as samples
-from .utils import Fixtures, drift_settings
+from .utils import Fixtures, drift_settings, no_alert_jobs
 
 
 def credential(name, kind="ssh_password", secret=None, **kwargs):
@@ -602,6 +602,129 @@ class SSHKeyLoginTests(TestCase):
             with self.subTest(driver=driver), \
                     self.assertRaisesMessage(AuthenticationFailed, "The private key could not be loaded."):
                 self.login(driver, {"private_key": "not a key"})
+
+
+def napalm_driver(connection, hostname="DC1-CORE-01", vendor="", config="", interfaces=()):
+    """A NAPALM driver class whose getters return this and whose device connection is `connection`."""
+    class Driver:
+        def __init__(self, *args, **kwargs):
+            self.device = connection
+
+        def open(self):
+            pass
+
+        def close(self):
+            pass
+
+        def get_facts(self):
+            return {"hostname": hostname, "serial_number": "AAA111", "model": "SW-48", "vendor": vendor,
+                    "os_version": "1.2.3"}
+
+        def get_interfaces(self):
+            return {name: {"is_enabled": True, "is_up": True} for name in interfaces}
+
+        def get_config(self, retrieve="all"):
+            return {"running": config}
+
+        def __getattr__(self, name):
+            return lambda *a, **k: {}
+
+    return Driver
+
+
+@drift_settings()
+class NapalmDriverTests(TestCase):
+    """What each NAPALM driver offered in Drift settings reports, asks for and has parsed."""
+
+    # A config every IOS-style parser reads as an access port on VLAN 10 in LAG 1.
+    IOS_STYLE = ("interface Ethernet1\n switchport mode access\n switchport access vlan 10\n"
+                 " channel-group 1 mode active\n!\n")
+
+    def setUp(self):
+        super().setUp()
+        self.source = DataSource.objects.create(name="switches", type="devices", timeout=10)
+
+    def collect(self, driver, **kwargs):
+        """Returns (data, commands sent on top of the getters')."""
+        connection = mock.Mock()
+        connection.send_command.return_value = ""
+        with mock.patch("napalm.get_network_driver", return_value=napalm_driver(connection, **kwargs)):
+            data = DeviceCollector(self.source)._cli(driver, "192.0.2.1", credential(f"c{uuid.uuid4()}"),
+                                                     {"password": "p"})
+        return data, [call.args[0] for call in connection.send_command.call_args_list]
+
+    def test_platform_and_config_format_follow_the_driver(self):
+        from ..collectors.devices import device_observations
+
+        for driver, platform in (("napalm:ios", "cisco_ios"), ("napalm:nxos_ssh", "cisco_nxos"),
+                                 ("napalm:iosxr", "cisco_iosxr"), ("napalm:eos", "arista_eos"),
+                                 ("napalm:junos", "juniper_junos")):
+            with self.subTest(driver=driver):
+                data, _ = self.collect(driver, config="some config\n")
+                observations = {o["type"]: o["data"] for o in device_observations("d0", data)}
+                self.assertEqual(observations["device"]["platform"], platform)
+                self.assertEqual(observations["config"]["format"], platform)
+
+    def test_every_offered_napalm_driver_has_a_platform(self):
+        from ..forms.settings import DRIVER_CHOICES
+
+        for driver, _ in DRIVER_CHOICES:
+            if driver.startswith("napalm:"):
+                with self.subTest(driver=driver):
+                    self.assertTrue(self.collect(driver)[0]["facts"]["platform"])
+
+    def test_unknown_driver_reports_no_platform(self):
+        """A driver only set in configuration.py: no platform (so no mismatch) and no guessed manufacturer."""
+        data, commands = self.collect("napalm:other_os", config=self.IOS_STYLE, interfaces=["Ethernet1"])
+        self.assertEqual((data["facts"]["platform"], data["facts"]["vendor"]), ("", ""))
+        self.assertNotIn("mode", data["interfaces"]["Ethernet1"])
+        self.assertEqual(commands, [])
+
+    def test_only_commands_the_platform_has_are_sent(self):
+        cdp, inventory = "show cdp neighbors detail", "show inventory"
+        for driver, expected in (("napalm:ios", [cdp, inventory, "show interfaces switchport"]),
+                                 ("napalm:nxos_ssh", [cdp, inventory]), ("napalm:eos", [inventory]),
+                                 ("napalm:iosxr", []), ("napalm:junos", [])):
+            with self.subTest(driver=driver):
+                self.assertEqual(self.collect(driver)[1], expected)
+
+    def test_config_is_parsed_only_where_it_is_ios_style(self):
+        """NX-OS and EOS port VLANs and LAGs come from their config, which uses the IOS interface syntax."""
+        for driver, parsed in (("napalm:ios", True), ("napalm:nxos_ssh", True), ("napalm:eos", True),
+                               ("napalm:iosxr", False), ("napalm:junos", False)):
+            with self.subTest(driver=driver):
+                data, _ = self.collect(driver, config=self.IOS_STYLE, interfaces=["Ethernet1"])
+                port = data["interfaces"]["Ethernet1"]
+                self.assertEqual((port.get("mode"), port.get("untagged_vlan"), port.get("lag")),
+                                 ("access", 10, "Port-channel1") if parsed else (None, None, None))
+                self.assertEqual(data["config"], self.IOS_STYLE)
+
+    def test_no_platform_deviation_for_a_correctly_documented_device(self):
+        from ..engine.processing import process_snapshot
+
+        fx = Fixtures()
+        Platform.objects.create(name="Cisco IOS", slug="cisco_ios")  # what the wrong fix would have set
+        CredentialAssignment.objects.create(credential=credential("cli"), scope=fx.site)
+        self.source.targets_filter = {"id": [fx.sw1.pk]}
+        self.source.save()
+        for driver, name, slug in (("napalm:nxos_ssh", "Cisco NX-OS", "cisco-nx-os"),
+                                   ("napalm:nxos_ssh", "NX-OS 10.3", "nxos-103"),
+                                   ("napalm:iosxr", "Cisco IOS-XR", "cisco-ios-xr"),
+                                   ("napalm:iosxr", "IOS XR", "iosxr"),
+                                   ("napalm:eos", "Arista EOS", "arista-eos"), ("napalm:eos", "EOS", "eos"),
+                                   ("napalm:junos", "Juniper Junos", "juniper-junos"),
+                                   ("napalm:junos", "Junos OS", "junos")):
+            with self.subTest(driver=driver, slug=slug):
+                fx.sw1.platform = Platform.objects.create(name=name, slug=slug)
+                fx.sw1.save()
+                fake = napalm_driver(mock.Mock(), hostname="sw1")
+                with drift_settings(driver_map={f"^{slug}$": driver}), no_alert_jobs(), \
+                        mock.patch("napalm.get_network_driver", return_value=fake), \
+                        mock.patch("netbox_drift.ingestion.loader.queue_processing"):
+                    snapshot = run_collector(self.source)
+                    process_snapshot(snapshot)
+                self.assertEqual(snapshot.observations.filter(obs_type="device").count(), 1, snapshot.warnings)
+                self.assertFalse(Deviation.objects.filter(field="platform").exclude(status="resolved").exists())
 
 
 @drift_settings()

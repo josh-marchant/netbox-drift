@@ -100,15 +100,24 @@ def device_type(observed, documented, spec=None):
     return wanted in names or (len(wanted) >= 5 and any(n.endswith(wanted) for n in names))
 
 
+# Other names NetBox platforms have for what the collectors report ("junos" for juniper_junos), without punctuation.
+PLATFORM_ALIASES = {
+    "cisconxos": ("nxos",),
+    "ciscoiosxr": ("iosxr", "ciscoxr"),
+    "aristaeos": ("eos",),
+    "juniperjunos": ("junos",),
+}
+
+
 def platform(observed, documented, spec=None):
-    """documented is a Platform; matches slug or name, ignoring punctuation and a trailing version."""
+    """documented is a Platform; matches slug or name, ignoring punctuation, a trailing version and known aliases."""
     if _blank(observed):
         return True
     if documented is None:
         return False
     wanted = _slugish(observed)
     names = {_slugish(documented.slug), _slugish(documented.name)}
-    return wanted in names or any(n.startswith(wanted) for n in names if n)
+    return wanted in names or any(n.startswith((wanted, *PLATFORM_ALIASES.get(wanted, ()))) for n in names if n)
 
 
 POWER_STATES = {

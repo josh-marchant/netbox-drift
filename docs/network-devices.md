@@ -20,9 +20,17 @@ addresses, VLANs, LLDP/CDP neighbours, ARP and the running configuration. Drift 
 | Platform | Library | Commands / getters |
 | --- | --- | --- |
 | Cisco IOS / IOS-XE | NAPALM `ios` | facts, interfaces, interface IPs, VLANs, LLDP detail, ARP, running config; `show cdp neighbors detail`, `show inventory`, `show interfaces switchport` via TextFSM |
+| Cisco NX-OS | NAPALM `nxos_ssh` | the same getters; `show cdp neighbors detail`, `show inventory`; port VLANs and LAGs from the running config |
+| Arista EOS | NAPALM `eos` | the same getters; `show inventory`; port VLANs and LAGs from the running config |
+| Cisco IOS-XR, Juniper Junos | NAPALM `iosxr`, `junos` | the same getters where the driver has them; no port VLANs or LAGs |
 | Dell OS6 (N-series) | Netmiko `dell_os6` + plugin parsers | `show version`, `show system`, `show running-config`, `show interfaces status`, `show lldp remote-device all`, `show arp` |
 | Dell OS10 | Netmiko `dell_os10` + plugin parsers | `show version`, `show inventory`, `show running-configuration` (optional), `show interface status`, `show interface`, `show vlan`, `show lldp neighbors`, `show ip arp` |
 | Any (SNMP) | pysnmp | IF-MIB, IP-MIB, ENTITY-MIB, LLDP-MIB, BRIDGE/Q-BRIDGE-MIB, IEEE8023-LAG-MIB; plus Dell-Vendor-MIB and DNOS-SWITCHING/ROUTING (OS6), DELLEMC-OS10-CHASSIS-MIB (OS10), CISCO-VTP/VLAN-MEMBERSHIP/PAGP/CDP-MIB (Cisco) |
+
+NX-OS, IOS-XR, EOS and Junos have no default mapping: map your platforms to them in Drift settings. They are tested
+with simulated devices only. Each is reported as the platform `cisco_nxos`, `cisco_iosxr`, `arista_eos` or
+`juniper_junos`, which agrees with a NetBox platform named with or without the vendor (*Juniper Junos*, *junos*,
+*NX-OS 10.3*).
 
 Other platforms can be collected over SNMP, or pushed through the [ingestion API](ingestion-api.md).
 

@@ -1,5 +1,5 @@
 """
-Network device collector: Cisco IOS / IOS-XE through NAPALM, Dell OS6 / OS10 through Netmiko with plugin parsers,
+Network device collector: Cisco, Arista and Juniper through NAPALM, Dell OS6 / OS10 through Netmiko with plugin parsers,
 and SNMP as the fallback when CLI collection fails. Targets are NetBox devices selected by the source's filter.
 """
 import base64
@@ -8,6 +8,7 @@ import re
 import socket
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager, nullcontext
+from typing import NamedTuple
 
 import threading
 
@@ -29,6 +30,29 @@ SNMP_TYPES = (C.SNMP_V2C, C.SNMP_V3)
 COMMANDS_PER_DEVICE = 10
 OBJECT_TYPES = ["device", "interface", "ip_address", "vlan", "neighbor", "inventory_item", "config", "arp_entry",
                 "mac_address"]
+
+
+CDP, INVENTORY, SWITCHPORT = "show cdp neighbors detail", "show inventory", "show interfaces switchport"
+
+
+class NapalmPlatform(NamedTuple):
+    platform: str = ""  # reported platform and config format; blank: no opinion, so never a mismatch
+    commands: tuple = ()  # sent on top of the getters, where the platform has them and a TextFSM template
+    ios_style_config: bool = False  # port VLANs and LAGs can be read from the config's interface blocks
+
+
+# NAPALM driver -> what it collects. A driver missing here (driver_map in configuration.py) only uses its getters.
+_NXOS = NapalmPlatform("cisco_nxos", (CDP, INVENTORY), True)
+_IOSXR = NapalmPlatform("cisco_iosxr")  # its connection speaks XML, not CLI
+NAPALM_PLATFORMS = {
+    "ios": NapalmPlatform("cisco_ios", (CDP, INVENTORY, SWITCHPORT), True),
+    "nxos_ssh": _NXOS,
+    "nxos": _NXOS,
+    "iosxr": _IOSXR,
+    "iosxr_netconf": _IOSXR,
+    "eos": NapalmPlatform("arista_eos", (INVENTORY,), True),
+    "junos": NapalmPlatform("juniper_junos"),  # NETCONF, not CLI
+}
 
 
 def driver_for(device):
@@ -524,6 +548,7 @@ class DeviceCollector(DeviceTargetsMixin, Collector):
 
     def _napalm(self, driver_name, host, port, credential, secrets, timeout, login_timeout=30, recorder=None):
         napalm = self.require("napalm", "napalm")
+        profile = NAPALM_PLATFORMS.get(driver_name, NapalmPlatform())
         driver = napalm.get_network_driver(driver_name)
         # NAPALM passes these to its Netmiko connection. read_timeout_override replaces Netmiko's 10 s default for
         # every command the getters send (show running-config is often the slow one).
@@ -574,7 +599,7 @@ class DeviceCollector(DeviceTargetsMixin, Collector):
             connection = getattr(device, "device", None)
 
             def textfsm(command):
-                if connection is None:
+                if connection is None or command not in profile.commands:
                     return []
                 try:
                     result = connection.send_command(command, use_textfsm=True)
@@ -584,13 +609,14 @@ class DeviceCollector(DeviceTargetsMixin, Collector):
                         notes.append(_timeout_note(command, timeout))
                     return []
 
-            cdp = textfsm("show cdp neighbors detail")
-            inventory = textfsm("show inventory")
-            switchport = textfsm("show interfaces switchport")
+            cdp = textfsm(CDP)
+            inventory = textfsm(INVENTORY)
+            switchport = textfsm(SWITCHPORT)
         finally:
             device.close()
         data = ios.from_napalm(facts, interfaces, interfaces_ip, vlans, lldp, arp, config, cdp=cdp,
-                               inventory=inventory, switchport=switchport)
+                               inventory=inventory, switchport=switchport, platform=profile.platform,
+                               ios_style_config=profile.ios_style_config)
         data["notes"] = data.get("notes", []) + notes
         return data
 

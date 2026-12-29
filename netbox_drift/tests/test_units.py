@@ -84,6 +84,13 @@ class ComparatorTests(SimpleTestCase):
         self.assertTrue(comparators.compare("platform", "dellos10", platform))
         self.assertTrue(comparators.compare("platform", "DELLOS10 10.5.4.3", platform))
         self.assertFalse(comparators.compare("platform", "ios", platform))
+        # NetBox platforms are often named without the vendor.
+        for observed, slug in (("cisco_nxos", "nx-os"), ("cisco_iosxr", "ios-xr"), ("cisco_iosxr", "cisco-xr"),
+                               ("arista_eos", "eos"), ("juniper_junos", "junos-21-4")):
+            self.assertTrue(comparators.compare("platform", observed, SimpleNamespace(slug=slug, name=slug)), slug)
+        ios = SimpleNamespace(slug="cisco-ios", name="Cisco IOS")
+        for observed in ("cisco_nxos", "cisco_iosxr", "arista_eos", "juniper_junos"):
+            self.assertFalse(comparators.compare("platform", observed, ios), observed)
         self.assertTrue(comparators.compare("power_state", "poweredOn", "active"))
         self.assertFalse(comparators.compare("power_state", "poweredOff", "active"))
         self.assertTrue(comparators.compare("power_state", "poweredOff", "offline"))
