@@ -11,6 +11,7 @@ key-encryption key (KEK) and only the wrapped key and ciphertext are stored. The
 import base64
 import json
 import os
+import re
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -48,12 +49,17 @@ def _parse_keyring(text):
     return ring, current
 
 
+def _version_order(version):
+    """Sorts versions as people number them: 9 before 10, 2026-02 before 2026-10."""
+    return [(0, int(part), "") if part.isdecimal() else (1, 0, part) for part in re.split(r"(\d+)", version) if part]
+
+
 def load_keyring():
-    """Return (keys by version, current version)."""
+    """Return (keys by version, current version). Without kek_current the highest version is current."""
     configured = plugin_setting("kek") or {}
     if configured:
         ring = {str(k): v for k, v in configured.items()}
-        current = str(plugin_setting("kek_current") or sorted(ring)[-1])
+        current = str(plugin_setting("kek_current") or max(ring, key=_version_order))
         return ring, current
     path = plugin_setting("kek_file")
     if path:
@@ -77,8 +83,8 @@ def _key_bytes(encoded):
 
 def is_configured():
     try:
-        ring, current = load_keyring()
-        return bool(current) and len(_key_bytes(ring[current])) == 32
+        ring, _ = load_keyring()
+        return bool(_key_bytes(ring[current_local_version()[len(LOCAL_PREFIX):]]))
     except EncryptionError:
         return False
 
@@ -88,6 +94,8 @@ def current_local_version():
     if not current:
         raise KEKNotConfigured("No key-encryption key is configured. Set DRIFT_KEK or PLUGINS_CONFIG['netbox_drift']"
                                "['kek'].")
+    if current not in ring:
+        raise KEKNotConfigured(f"kek_current is {current!r}, but 'kek' has no key with that version.")
     return LOCAL_PREFIX + current
 
 

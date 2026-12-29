@@ -113,3 +113,34 @@ class CredentialApiTests(CredentialTestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual({c.name: c.get_secrets()["password"] for c in Credential.objects.all()},
                          {"one": "new-one", "two": "new-two", "three": "stored-pw"})
+
+
+class KeyringTests(CredentialTestCase):
+    def test_latest_version_is_the_highest_number(self):
+        ring = {"9": TEST_KEK, "10": TEST_KEK_2}
+        with drift_settings(kek=ring, kek_current=None):
+            self.assertEqual(crypto.load_keyring()[1], "10")
+        with drift_settings(kek={"2026-02": TEST_KEK, "2026-10": TEST_KEK_2}, kek_current=None):
+            self.assertEqual(crypto.load_keyring()[1], "2026-10")
+
+    def test_current_version_missing_from_the_ring(self):
+        credential = make_credential("c", "ssh_password")
+        with drift_settings(kek={"1": TEST_KEK}, kek_current="3"):
+            self.assertFalse(crypto.is_configured())
+            with self.assertRaisesMessage(crypto.KEKNotConfigured, "kek_current is '3'"):
+                crypto.current_local_version()
+            self.assertEqual(credential.get_secrets(), {"password": "stored-pw"})  # the old key still reads
+
+    def test_azure_cache_is_per_credential_type(self):
+        from ..secrets.backends import AzureReferenceBackend, clear_cache
+
+        clear_cache()
+        self.addCleanup(clear_cache)
+        backend, secret = AzureReferenceBackend(), mock.Mock(value="abc")
+        where = {"backend": "azure_reference", "vault_name": "kv-one", "vault_secret_name": "shared"}
+        with drift_settings(vault_cache_seconds=60), mock.patch.object(backend, "_client") as client:
+            client.return_value.get_secret.return_value = secret
+            self.assertEqual(backend.get(Credential(type="ssh_password", **where)), {"password": "abc"})
+            self.assertEqual(backend.get(Credential(type="snmp_v2c", **where)), {"community": "abc"})
+            backend.get(Credential(type="snmp_v2c", **where))
+            self.assertEqual(client.return_value.get_secret.call_count, 2)

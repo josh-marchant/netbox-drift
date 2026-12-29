@@ -263,7 +263,7 @@ class AzureReferenceBackend(SecretBackend):
         return SecretClient(vault_url=url, credential=_azure_credential())
 
     def get(self, credential):
-        cache_key = ("azure", credential.vault_name, credential.vault_secret_name, credential.vault_secret_version)
+        cache_key = ("azure", credential.type, credential.vault_name, credential.vault_secret_name, credential.vault_secret_version)
         cached = _cache_get(cache_key)
         if cached is not None:
             return dict(cached)
