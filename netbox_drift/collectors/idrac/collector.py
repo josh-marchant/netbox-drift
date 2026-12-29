@@ -124,42 +124,42 @@ class IdracCollector(DeviceTargetsMixin, Collector):
             errors = []
             redfish_hosts = list(hosts)
             for credential in redfish_credentials:
-                try:
-                    with secret_scope():
+                with secret_scope():  # around the except clauses too: sanitise() needs the secrets still known
+                    try:
                         secrets = resolve_secrets(credential)
                         data = self._redfish_any_address(redfish_hosts, credential, secrets, light)
-                    self.note_credential(credential, True)
-                    data["_via"] = "Redfish"
-                    return data, None
-                except Exception as exc:
-                    message = sanitise(str(exc) if isinstance(exc, CollectorError) else
-                                       f"{type(exc).__name__}: {exc}")[:300]
-                    errors.append(f"Redfish ({credential.name}): {message}")
-                    if not isinstance(exc, AuthenticationFailed):
-                        break  # not a login problem: another credential won't do better
-                    self.note_credential(credential, False, message)
+                        self.note_credential(credential, True)
+                        data["_via"] = "Redfish"
+                        return data, None
+                    except Exception as exc:
+                        message = sanitise(str(exc) if isinstance(exc, CollectorError) else
+                                           f"{type(exc).__name__}: {exc}")[:300]
+                        errors.append(f"Redfish ({credential.name}): {message}")
+                        if not isinstance(exc, AuthenticationFailed):
+                            break  # not a login problem: another credential won't do better
+                        self.note_credential(credential, False, message)
             if not redfish_credentials:
                 errors.append("no HTTP basic credential assigned for Redfish")
             redfish_errors = list(errors)
             for credential in snmp_credentials:
-                try:
-                    with secret_scope():
+                with secret_scope():  # around the except clauses too: sanitise() needs the secrets still known
+                    try:
                         secrets = resolve_secrets(credential)
                         data = self._snmp_any_address(hosts, credential, secrets, light)
-                    self.note_credential(credential, True)
-                    data["_via"] = "SNMP"
-                    data["notes"] = [f"Collected over SNMP because Redfish couldn't be used ({'; '.join(redfish_errors)}): no "
-                                     f"LLDP neighbours, link speeds or NIC cards."] + data.get("notes", [])
-                    return data, None
-                except DependencyMissing as exc:
-                    errors.append(str(exc))
-                    break
-                except Exception as exc:
-                    message = sanitise(str(exc) if isinstance(exc, CollectorError) else
-                                       f"{type(exc).__name__}: {exc}")[:300]
-                    errors.append(f"SNMP ({credential.name}): {message}")
-                    if isinstance(exc, AuthenticationFailed):
-                        self.note_credential(credential, False, message)
+                        self.note_credential(credential, True)
+                        data["_via"] = "SNMP"
+                        data["notes"] = [f"Collected over SNMP because Redfish couldn't be used ({'; '.join(redfish_errors)}): no "
+                                         f"LLDP neighbours, link speeds or NIC cards."] + data.get("notes", [])
+                        return data, None
+                    except DependencyMissing as exc:
+                        errors.append(str(exc))
+                        break
+                    except Exception as exc:
+                        message = sanitise(str(exc) if isinstance(exc, CollectorError) else
+                                           f"{type(exc).__name__}: {exc}")[:300]
+                        errors.append(f"SNMP ({credential.name}): {message}")
+                        if isinstance(exc, AuthenticationFailed):
+                            self.note_credential(credential, False, message)
             return None, "; ".join(errors) or "No usable credential."
         finally:
             if threading.current_thread() is not threading.main_thread():

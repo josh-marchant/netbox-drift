@@ -368,47 +368,47 @@ class DeviceCollector(DeviceTargetsMixin, Collector):
             errors = []
             if driver and cli_credentials:
                 for credential in cli_credentials:
-                    try:
-                        with secret_scope():
+                    with secret_scope():  # around the except clauses too: sanitise() needs the secrets still known
+                        try:
                             secrets = resolve_secrets(credential)
                             data, used = self._cli_any_address(driver, hosts, credential, secrets, device)
+                            self.note_credential(credential, True)
+                            data["facts"]["management_ip"] = used if normalise.ip_host(used) else ""
+                            return data, None
+                        except DependencyMissing as exc:
+                            errors.append(str(exc))
+                            break
+                        except Exception as exc:
+                            message = sanitise(f"{type(exc).__name__}: {exc}")[:300]
+                            errors.append(f"CLI ({credential.name}): {message}")
+                            if _is_auth_error(exc):
+                                self.note_credential(credential, False, message)
+                                continue
+                            break
+            elif not driver:
+                errors.append(f"No collector driver mapped for platform '{device.platform or 'none'}'.")
+            elif not cli_credentials:
+                errors.append("No CLI credential assigned.")
+            for credential in snmp_credentials:
+                with secret_scope():  # around the except clauses too: sanitise() needs the secrets still known
+                    try:
+                        secrets = resolve_secrets(credential)
+                        data, used = self._snmp_any_address(snmp_hosts, credential, secrets)
                         self.note_credential(credential, True)
                         data["facts"]["management_ip"] = used if normalise.ip_host(used) else ""
+                        data["_via"] = "snmp"
+                        if errors:
+                            data["notes"] = [f"Collected over SNMP because CLI collection failed ({'; '.join(errors)})."] \
+                                + data.get("notes", [])
                         return data, None
                     except DependencyMissing as exc:
                         errors.append(str(exc))
                         break
                     except Exception as exc:
                         message = sanitise(f"{type(exc).__name__}: {exc}")[:300]
-                        errors.append(f"CLI ({credential.name}): {message}")
-                        if _is_auth_error(exc):
+                        errors.append(f"SNMP ({credential.name}): {message}")
+                        if isinstance(exc, AuthenticationFailed):
                             self.note_credential(credential, False, message)
-                            continue
-                        break
-            elif not driver:
-                errors.append(f"No collector driver mapped for platform '{device.platform or 'none'}'.")
-            elif not cli_credentials:
-                errors.append("No CLI credential assigned.")
-            for credential in snmp_credentials:
-                try:
-                    with secret_scope():
-                        secrets = resolve_secrets(credential)
-                        data, used = self._snmp_any_address(snmp_hosts, credential, secrets)
-                    self.note_credential(credential, True)
-                    data["facts"]["management_ip"] = used if normalise.ip_host(used) else ""
-                    data["_via"] = "snmp"
-                    if errors:
-                        data["notes"] = [f"Collected over SNMP because CLI collection failed ({'; '.join(errors)})."] \
-                            + data.get("notes", [])
-                    return data, None
-                except DependencyMissing as exc:
-                    errors.append(str(exc))
-                    break
-                except Exception as exc:
-                    message = sanitise(f"{type(exc).__name__}: {exc}")[:300]
-                    errors.append(f"SNMP ({credential.name}): {message}")
-                    if isinstance(exc, AuthenticationFailed):
-                        self.note_credential(credential, False, message)
             return None, "; ".join(errors) or "No usable credential."
         finally:
             if threading.current_thread() is not threading.main_thread():
