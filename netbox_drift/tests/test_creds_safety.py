@@ -473,15 +473,14 @@ class GenericObjectTests(CredentialTestCase):
         ids = {s.name: CredentialAssignment.objects.create(credential=credential, scope=s).pk
                for s in (shown, hidden, gone)}
         gone_id = gone.pk
-        gone.delete()
+        Site.objects.filter(pk=gone.pk)._raw_delete("default")  # leaves the assignment pointing at nothing
         self.allow("view", Site, name="shown")
         response = self.api().get(reverse(f"{API}:credentialassignment-list"))
         self.assertEqual(response.status_code, 200)
         scopes = {row["id"]: row["scope"] for row in response.json()["results"]}
         self.assertEqual(scopes[ids["shown"]]["display"], "shown")
         self.assertTrue(scopes[ids["shown"]]["url"])
-        if ids["gone"] in scopes:
-            self.assertEqual(scopes[ids["gone"]], {"id": gone_id, "object_type": "dcim.site", "display": None})
+        self.assertEqual(scopes[ids["gone"]], {"id": gone_id, "object_type": "dcim.site", "display": None})
         self.assertEqual(scopes[ids["hidden"]], {"id": hidden.pk, "object_type": "dcim.site", "display": None})
 
     def test_same_target_is_read_once(self):
