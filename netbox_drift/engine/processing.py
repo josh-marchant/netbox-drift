@@ -1,4 +1,5 @@
 """Snapshot processing: match observations, run checks, update deviations and trigger alerts."""
+import itertools
 import logging
 import time
 from contextlib import contextmanager
@@ -108,8 +109,37 @@ def _reported_since(snapshot):
         .values_list("key_str", flat=True))
 
 
-def _unchecked_labels(snapshot):
-    return {OBSERVATION_MODELS.get(t) for t in (snapshot.counts or {}).get("unchecked_types") or []}
+# What an object's match hangs on: an ambiguous device leaves its interfaces and their addresses unmatched too.
+MATCHED_THROUGH = {"dcim.interface": {"device"}, "virtualization.vminterface": {"virtual_machine"},
+                   "ipam.ipaddress": {"device", "interface", "virtual_machine", "vm_interface"}}
+
+
+def _proves_absence(snapshot, label):
+    """Whether an object of this model without a match in the snapshot was absent, rather than unread or ambiguous."""
+    types = {t for t, model in OBSERVATION_MODELS.items() if model == label}
+    unread = {*((snapshot.counts or {}).get("unchecked_types") or []),
+              *((snapshot.scope or {}).get("partial_types") or [])}
+    return not types & unread and not Observation.objects.filter(
+        in_snapshot=snapshot, obs_type__in=types | MATCHED_THROUGH.get(label, set()),
+        match_method="ambiguous").exists()
+
+
+def _not_reached(snapshot, label):
+    """Primary keys of the devices the snapshot's run failed to reach, or of their interfaces or IP addresses."""
+    from dcim.models import Device, Interface
+    from ipam.models import IPAddress
+
+    names = (snapshot.scope or {}).get("failed_targets")
+    if not names or label not in ("dcim.device", "dcim.interface", "ipam.ipaddress"):
+        return set()
+    from .coverage import devices_named
+
+    devices = [d.pk for d in devices_named(Device.objects.all(), names)]
+    if label == "dcim.device":
+        return set(devices)
+    rows = Interface.objects.filter(device__in=devices) if label == "dcim.interface" else \
+        IPAddress.objects.filter(interface__device__in=devices)
+    return set(rows.values_list("pk", flat=True))
 
 
 def _previous_matches_factory(snapshot):
@@ -126,16 +156,16 @@ def _previous_matches_factory(snapshot):
     cache = {}
 
     def previous_matches(label):
-        # A run that couldn't check every object of this type (Unchecked) can't say one was absent.
-        usable = [s for s in previous if label not in _unchecked_labels(s)][: grace - 1]
-        if len(usable) < grace - 1:
-            return None
         if label not in cache:
+            usable = list(itertools.islice((s for s in previous if _proves_absence(s, label)), grace - 1))
+            if len(usable) < grace - 1:
+                cache[label] = None
+                return None
             model = get_model(label)
             ct = ContentType.objects.get_for_model(model)
             cache[label] = [
                 set(Observation.objects.filter(in_snapshot=s, matched_type=ct).values_list("matched_id", flat=True))
-                for s in usable
+                | _not_reached(s, label) for s in usable
             ]
         return cache[label]
 

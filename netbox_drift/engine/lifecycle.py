@@ -239,7 +239,7 @@ def resolve_unseen(snapshot, evaluated_keys, produced, observed_keys, deferred=N
                   .exclude(fingerprint__in=produced).exclude(compliance_rule__isnull=False)
                   .exclude(status=S.APPLIED_PENDING))
     for deviation in candidates.iterator():
-        if not snapshot.covers_type(deviation.object_type) or (keep is not None and keep(deviation)):
+        if not snapshot.covers_type(deviation.object_type):
             continue
         if deviation.object_type in partial and (deviation.object_type == "neighbor"  # keyed by its port, seen anyway
                                                  or deviation.key_str not in evaluated_keys):

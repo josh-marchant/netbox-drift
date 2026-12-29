@@ -190,3 +190,66 @@ class BadValueTests(TestCase):
             envelope = device_envelope(self.fx, key=f"vid-{key['vid']!r}")
             envelope["observations"].append({"type": "vlan", "parent": "d0", "key": key})
             self.assertEqual(ingest_and_process(self.source, envelope).status, "completed")
+
+
+@drift_settings(missing_grace_snapshots=2)
+class GracePeriodTests(TestCase):
+    """Only an earlier run that could have seen an object counts towards it being missing."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.fx = Fixtures()
+
+    def setUp(self):
+        super().setUp()
+        self.source = make_source()
+        CheckDefinition.objects.filter(slug__in=("device-missing", "interface-missing", "ip-missing")) \
+            .update(enabled=True)
+        self.runs = 0
+
+    def run_with(self, mutate=None, scope=None, **kwargs):
+        self.runs += 1
+        envelope = device_envelope(self.fx, key=f"g{self.runs}", mutate=mutate, **kwargs)
+        envelope["scope"].update(scope or {})
+        return ingest_and_process(self.source, envelope)
+
+    def missing(self, object_type):
+        return Deviation.objects.filter(kind="missing", object_type=object_type).count()
+
+    @staticmethod
+    def drop(obs):
+        """sw1 no longer reports one port, nor the address on its VLAN interface."""
+        obs.remove(find(obs, "interface", name="ethernet1/1/3"))
+        obs.remove(find(obs, "ip_address", address="10.10.0.1/24"))
+        obs.append({"type": "ip_address", "parent": "d0-vlan10", "key": {"address": "10.10.0.9/24"}})
+
+    def test_run_that_failed_to_reach_the_device(self):
+        self.run_with(include_sw2=False, scope={"failed_targets": ["sw2.example.com"]})
+        self.run_with(include_sw2=False)
+        self.assertEqual(self.missing("device"), 0)
+        self.run_with(include_sw2=False)
+        self.assertEqual(self.missing("device"), 1)
+
+    def test_ports_and_addresses_of_a_device_not_reached(self):
+        self.run_with(lambda obs: obs.__setitem__(slice(None), [o for o in obs if o.get("ref", "").startswith("d1")
+                                                                or o.get("parent", "").startswith("d1")]),
+                      scope={"failed_targets": ["sw1"]})
+        self.run_with(self.drop)
+        self.assertEqual((self.missing("interface"), self.missing("ip_address")), (0, 0))
+        self.run_with(self.drop)
+        self.assertEqual((self.missing("interface"), self.missing("ip_address")), (1, 1))
+
+    def test_run_that_read_the_type_in_part(self):
+        self.run_with(self.drop, scope={"partial_types": ["interface"]})
+        self.run_with(self.drop)
+        self.assertEqual((self.missing("interface"), self.missing("ip_address")), (0, 1))
+        self.run_with(self.drop)
+        self.assertEqual(self.missing("interface"), 1)
+
+    def test_run_with_an_ambiguous_match(self):
+        first = self.run_with(self.drop)
+        first.observations.filter(obs_type="device").update(match_method="ambiguous", matched_id=None)
+        self.run_with(self.drop)
+        self.assertEqual((self.missing("interface"), self.missing("ip_address")), (0, 0))
+        self.run_with(self.drop)
+        self.assertEqual((self.missing("interface"), self.missing("ip_address")), (1, 1))
