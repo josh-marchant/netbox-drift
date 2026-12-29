@@ -51,6 +51,15 @@ docker exec netbox-drift-dev-drift-netbox-1 sh -c "cd /opt/netbox/netbox && /opt
 | `test_dns` | DNS sources: prefix scope (filters, picks, excluded ranges and roles, size cap), lookups and zone transfers against a fake server, timeouts skipped, each DNS check, resolve after a fix, choosing between several names, form |
 | `test_scan` | Network scans (ping and TCP mocked): observations and scope, no ping permission, undocumented host with DNS lines and the editable create fix (cleared inputs stay empty, tag), not responding after N scans and resolving, form |
 | `test_branching` | Plugin models exempt from branching, apply to a new branch, merge → Applied, unmerged branch → Open, permissions inside a branch |
+| `test_alerts_safety` | One bad rule or template doesn't stop the others, test sends, interrupted and concurrent sends, quiet hours, backlog, schedule changes |
+| `test_perms_safety` | Object permissions on run, test and send-test, related records, metrics, retry, redirects, query counts |
+| `test_creds_safety` | Credentials from templates, bulk REST creates, re-pointing a credential, Load lists, key versions, imports, redrawn forms |
+| `test_apply_*` | Fixes applied as reviewed and once, dry and failed runs, permission constraints, branch permissions, action statuses and assignees |
+| `test_engine_safety` | Matching strength, same-named objects, invalid filters, unjudged deviations, blank values, data areas, Collect now permissions |
+| `test_pipeline_*` | Ingestion limits and unusable values, one failure per warning, several sources on one deviation, late snapshots, lost jobs |
+| `test_devcol_*` | Redfish link and size limits, log masking, zone transfers, partial SNMP and sweeps, trunks with no VLANs |
+| `test_vmcol_*` | Meraki failures and time limit, vCenter objects without details, hidden hosts, timeouts |
+| `test_job_limit` | A job's time limit ends the job, wherever it is raised |
 
 ## Integration and load tests (local copy only)
 

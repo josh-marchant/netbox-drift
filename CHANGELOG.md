@@ -16,6 +16,99 @@
 - **Removed:** the HashiCorp Vault and AWS Secrets Manager credential backends, their settings (`hashicorp_*`,
   `aws_region`) and the `aws` extra. Move any credential that uses them to another backend before upgrading.
 
+**Before upgrading**, check these changes of behaviour:
+
+- **Changed:** `/metrics` only counts what the account may view. A monitoring account now needs `view` on data
+  sources, snapshots and notification logs as well as deviations, or those metrics disappear.
+- **Changed:** choosing or changing where a stored credential is sent (a data source's address or credential, the mail
+  server, a credential assignment) needs `change` permission on that credential, in the UI, imports and the REST API.
+- **Changed:** applying fixes to a branch needs netbox-branching's own permissions: `view_branch` to use a branch,
+  `add_branch` to create one. Only branches you can view are listed.
+- **Changed:** Run, Test connection, Collect now and Send test follow object permissions (`view` plus `run` or `test`
+  on that object). `send-test` and `test-access` refuse read-only API tokens.
+- **Changed:** the Meraki API base URL must be https on one of Meraki's own domains, and a vCenter address must be a
+  plain host name or IP address.
+- **Changed:** in alert templates `rule` holds only the rule's own settings. Compliance messages accept only
+  `{object}`, `{detail}` and `{rule}`, and compliance rules only NetBox's public object types.
+- **Changed:** with several `kek` versions and no `kek_current`, the highest version by number is used (10 before 9).
+  Set `kek_current` to choose another.
+- **Re-enter** any credentials that were created several at a time over the REST API: each one was saved with the last
+  one's secret.
+- Open duplicate-IP deviations for addresses in a VRF close and are raised again once.
+
+Security:
+
+- Templates could read or change credentials through related objects.
+- A link to the data source form could send a stored vCenter or Meraki credential to another address. Pick-lists for a
+  new address or credential are now read with a **Load lists** button.
+- iDRAC: Redfish links are only followed on the iDRAC itself, and endless or oversized answers are refused.
+- Secrets are masked in every Drift log record, traceback and collector error, and SNMPv3 keys, trap communities and
+  keys behind a number or algorithm in the SSH session log. The SMTP password could appear in the notification log.
+- Pages, counts and the REST API leave out related records you may not view, and object permission constraints are
+  checked on everything a fix writes, on suppressions made from a deviation and on every credential assignment.
+- Suppression previews need permission to add or change suppressions, and have a size and time limit.
+- Links back from the review and compliance pages only lead to NetBox, and connection errors are escaped in forms.
+
+Applying fixes:
+
+- Fixes are applied as reviewed: if one changes after you opened the review page, nothing is applied and the page shows
+  it again. Queued runs leave out fixes that changed or were closed. The REST API has `proposal_digest` on deviations
+  and optional `digest`/`digests` on apply and bulk-apply.
+- Fixed: a run could be applied twice, and a queued run didn't check that its user was still active and permitted.
+- Fixed: a dry run marked changed fixes stale and could create a branch. It now only writes its own record.
+- Fixed: a failed run showed the fixes written before the failure as ok. They now show as rolled back.
+- Fixed: applied and resolved deviations could be dismissed, and deviations assigned to any user ID. Bulk actions skip
+  the ones they can't change and say how many.
+
+Detection:
+
+- Fixed: open deviations were resolved when their device was unreachable, their check failed, their match was ambiguous
+  or another source still reported them.
+- Fixed: an object counts as missing only after runs that could have seen it.
+- Fixed: a rule or check scope with an invalid filter, such as a deleted tag, matched every object. It is now skipped.
+- Fixed: wrong matches: a new VM with an old VM's name, devices with the same short name in different domains, VRF
+  addresses, same-named clusters in two vCenters, and interface names that only look alike. Where several VRFs,
+  clusters, platforms, roles or module types share a name, none is picked.
+- Fixed: a blank or null value could clear a NetBox field, and loopback, link-local and other-VRF addresses were
+  reported as duplicates.
+- Fixed: external observations could name any data area and so avoid its source of truth.
+- A trunk known to have no untagged VLAN is now compared with NetBox; one that couldn't be read is left alone.
+
+Collectors:
+
+- Fixed: a failed Meraki API call was read as an empty answer, which reported everything as missing.
+- Fixed: vCenter objects without details were reported with no disk or the wrong UUID, and VMs on hidden hosts as
+  missing. Connections now time out.
+- Fixed: DNS zone transfers never worked, and delegated reverse zones weren't looked up.
+- Fixed: a network sweep that couldn't probe every address counted as complete.
+- Fixed: SNMP columns that couldn't be read gave wrong VLANs, Cisco trunks that were down were read as access ports, and
+  refused SNMPv3 logins weren't counted as failures.
+- Fixed: Dell and Cisco trunks allowing no VLANs, and OS6 general mode with no tagged VLANs, were read as allowing all.
+
+Ingestion and background jobs:
+
+- Fixed: uploads over 2.5 MB failed whatever `ingest_max_bytes` said. Values that can't be stored (NaN, NUL characters,
+  very deep nesting) get a 400 instead of a server error.
+- Fixed: one unusable value or failing check failed the whole snapshot. It is now a warning on the snapshot.
+- Snapshots of one source are processed one at a time, and an older one processed late doesn't undo newer results.
+- Fixed: overlapping chunked uploads lost counts or added to a committed snapshot.
+- Collections, uploads and snapshots whose worker stopped are closed or queued again, instead of blocking their source.
+  Jobs now end at their time limit, and one failing part of the scheduler doesn't stop the others.
+
+Alerts and forms:
+
+- Fixed: one broken alert template stopped every alert. Templates are tried when saved, and a rule that still fails is
+  sent with the standard wording and recorded as failed.
+- Fixed: a test email or "Send digest now" could stop the real alert, and an interrupted email was never sent.
+- Fixed: quiet hours queued another job every 5 minutes. Enabling a rule sent its whole backlog. Schedule changes made
+  over the API kept the old send time.
+- Fixed: turning off a failing source sent "recovered", and reminders set for late in the day never went out.
+- Fixed: Retry could send a message again that had already gone.
+- Fixed: emptied lists came back when a form redrew. vCenter and Meraki sources can now be imported, with the new
+  columns `vcenter_host` and `meraki_organization_id`.
+- Fixed: REST lists failed once a linked object had been deleted, and invalid IDs gave a server error.
+- Lists of sources, snapshots and rules no longer run a query for every row.
+
 ## 1.0.0 (2026-11-23)
 
 First release, covering delivery phases 1 to 3 of the design plan (v1.0) and most of phases 4 and 5.
