@@ -61,6 +61,72 @@ class AlertCase(TestCase):
 
 @LOCMEM
 @drift_settings()
+class ScheduleTests(AlertCase):
+    def test_enabling_or_switching_a_rule_starts_from_now(self):
+        self.ready("backlog")
+        off = self.rule("off", "off@example.invalid", enabled=False)
+        digest = self.rule("digest", "digest@example.invalid", mode="digest")
+        for rule in (off, digest):
+            rule.enabled, rule.mode = True, "immediate"
+            rule.save()
+        self.dispatch()
+        self.assertEqual(self.recipients(), [])
+        deviation(self.fx, "new")
+        self.dispatch(now=timezone.now() + minutes(2))
+        self.assertEqual(self.recipients(), ["digest@example.invalid", "off@example.invalid"])
+
+    def test_other_saves_keep_the_cursor(self):
+        rule = self.rule()
+        cursor = timezone.now() - minutes(30)
+        rule.last_immediate_at = cursor
+        rule.save(update_fields=["last_immediate_at"])
+        rule.description = "edited"
+        rule.save()
+        rule.refresh_from_db()
+        self.assertEqual(rule.last_immediate_at, cursor)
+        # Only the named fields count with update_fields, and the reset is saved with them.
+        rule.enabled = False
+        rule.save()
+        rule.enabled = True
+        rule.save(update_fields=["description"])
+        rule.refresh_from_db()
+        self.assertEqual((rule.enabled, rule.last_immediate_at), (False, cursor))
+        rule.enabled = True
+        rule.save(update_fields=["enabled"])
+        rule.refresh_from_db()
+        self.assertGreater(rule.last_immediate_at, cursor)
+
+    def test_api_schedule_change_recalculates_the_next_digest(self):
+        rule = self.rule(mode="digest")
+        far = timezone.now() + datetime.timedelta(days=5)
+        AlertRule.objects.filter(pk=rule.pk).update(next_digest_at=far)
+        self.user.is_superuser = True
+        self.user.save()
+        self.client.force_login(self.user)
+        url = reverse("plugins-api:netbox_drift-api:alertrule-detail", args=[rule.pk])
+
+        def patch(**data):
+            response = self.client.patch(url, data, content_type="application/json")
+            self.assertEqual(response.status_code, 200, response.content)
+            rule.refresh_from_db()
+
+        patch(description="unrelated")
+        self.assertEqual(rule.next_digest_at, far)
+        patch(schedule="hourly")
+        self.assertIsNone(rule.next_digest_at)
+        dispatch.dispatch_due()
+        rule.refresh_from_db()
+        self.assertLess(rule.next_digest_at, timezone.now() + minutes(61))
+
+    def test_sending_a_digest_keeps_its_new_time(self):
+        rule = self.rule(mode="digest")
+        dispatch.send_digest(rule)
+        rule.refresh_from_db()
+        self.assertGreater(rule.next_digest_at, timezone.now())
+
+
+@LOCMEM
+@drift_settings()
 class DeliveryTests(AlertCase):
     def test_mail_interrupted_by_a_dead_worker_is_retried(self):
         class Killed(BaseException):

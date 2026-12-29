@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator, validate_email
 from django.db import models
 from django.urls import reverse
+from django.utils.timezone import now
 
 from netbox.models import NetBoxModel
 
@@ -44,6 +45,10 @@ def _validate_timezone(value):
         zoneinfo.ZoneInfo(value)
     except (zoneinfo.ZoneInfoNotFoundError, ValueError):
         raise ValidationError(f"{value!r} is not a known time zone.")
+
+
+# Changing any of these means the next digest time has to be worked out again.
+SCHEDULE_FIELDS = ("enabled", "mode", "schedule", "schedule_time", "schedule_weekday", "schedule_cron", "timezone")
 
 
 class AlertRule(NetBoxModel):
@@ -100,6 +105,28 @@ class AlertRule(NetBoxModel):
 
     def get_mode_color(self):
         return AlertModeChoices.colors.get(self.mode)
+
+    def save(self, *args, **kwargs):
+        """However the rule is changed (form, API, bulk edit), its dispatch state follows."""
+        only = kwargs.get("update_fields")
+        saving = [f for f in SCHEDULE_FIELDS if only is None or f in only]
+        stored = AlertRule.objects.filter(pk=self.pk).values(*SCHEDULE_FIELDS).first() if self.pk and saving else None
+        if stored is not None:
+            after = {**stored, **{f: getattr(self, f) for f in saving}}
+            state = []
+            if after != stored:
+                self.next_digest_at = None  # worked out by the scheduler
+                state.append("next_digest_at")
+
+            def immediate(values):
+                return values["enabled"] and values["mode"] == AlertModeChoices.IMMEDIATE
+
+            if immediate(after) and not immediate(stored):
+                self.last_immediate_at = now()  # from now on, not everything since it last ran
+                state.append("last_immediate_at")
+            if only is not None and state:
+                kwargs["update_fields"] = {*only, *state}
+        super().save(*args, **kwargs)
 
     @property
     def tz(self):
