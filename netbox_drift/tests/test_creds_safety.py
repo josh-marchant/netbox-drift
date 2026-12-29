@@ -1,0 +1,91 @@
+"""Stored credentials: who may read them, and who may choose where they are sent."""
+from unittest import mock
+
+from django.contrib.contenttypes.models import ContentType
+from django.urls import reverse
+from jinja2.exceptions import SecurityError
+from rest_framework.test import APIClient
+
+from core.models import ObjectType
+from dcim.models import Device, Site
+from extras.models import Tag
+from users.models import ObjectPermission
+from utilities.jinja2 import render_jinja2
+from utilities.testing import TestCase
+
+from ..collectors.base import CollectorError
+from ..models import (
+    ComplianceRule, Credential, CredentialAssignment, DataSource, EmailSettings, Suppression,
+)
+from ..secrets import crypto, store_secrets
+from .test_views import form_data
+from .utils import TEST_KEK, TEST_KEK_2, Fixtures, drift_settings, ingest_and_process, make_source, device_envelope
+
+API = "plugins-api:netbox_drift-api"
+INVENTORY = {"clusters": ["DC1/lab", "DC1/prod"], "folders": ["vm"], "pools": ["Resources"], "portgroups": ["Backup"]}
+LIST_INVENTORY = "netbox_drift.collectors.vcenter.list_inventory"
+LIST_ORGANISATIONS = "netbox_drift.collectors.meraki.list_organisations"
+SOURCE_BASE = {"priority": 100, "schedule_type": "manual", "concurrency": 5, "timeout": 60}
+
+
+def page(name, *args):
+    return reverse(f"plugins:netbox_drift:{name}", args=args)
+
+
+def browser_data(form, **overrides):
+    """form_data() without NetBox's "changed since the form was rendered" marker, so it can be posted again."""
+    return form_data(form, **{"_init_time": None, **overrides})
+
+
+def make_credential(name, type="vcenter", **secrets):
+    credential = Credential(name=name, type=type, username="reader")
+    store_secrets(credential, secrets or {"password": "stored-pw"})
+    credential.save()
+    return credential
+
+
+@drift_settings()
+class CredentialTestCase(TestCase):
+    """A user who can edit sources, assignments and mail settings and view credentials, but not change them."""
+
+    user_permissions = tuple(f"netbox_drift.{action}_{model}" for model in (
+        "datasource", "credentialassignment", "emailsettings") for action in ("view", "add", "change")) + (
+        "netbox_drift.view_credential", "dcim.view_site", "dcim.view_devicerole")
+
+    def allow(self, action, model=Credential, **constraints):
+        permission = ObjectPermission.objects.create(name=f"{action} {model.__name__} {constraints}", actions=[action],
+                                                     constraints=constraints or None)
+        permission.users.add(self.user)
+        permission.object_types.add(ObjectType.objects.get_for_model(model))
+        if hasattr(self.user, "_object_perm_cache"):
+            del self.user._object_perm_cache
+        return permission
+
+    def api(self):
+        client = APIClient()
+        client.force_authenticate(self.user)
+        client.force_login(self.user)
+        return client
+
+    def assertSaved(self, response):
+        self.assertEqual(response.status_code, 302, response.context and response.context["form"].errors)
+
+    def assertRefused(self, response):
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("permission to change this credential", str(response.context["form"].errors))
+
+
+class SandboxTests(CredentialTestCase):
+    def test_templates_cannot_read_or_change_secrets(self):
+        credential = make_credential("vc")
+        source = DataSource.objects.create(name="vc", type="vcenter", credential=credential,
+                                           parameters={"host": "vc.example.com"})
+        assignment = CredentialAssignment.objects.create(credential=credential,
+                                                         scope=Site.objects.create(name="HQ", slug="hq"))
+        for code in ("{{ source.credential.get_secrets() }}", "{{ assignment.credential.get_secrets() }}",
+                     "{{ source.credential.set_secrets({'password': 'x'}) }}",
+                     "{{ source.credential.record_use(False, 'x') }}", "{{ source.generate_token() }}"):
+            with self.subTest(code), self.assertRaises(SecurityError):
+                render_jinja2(code, {"source": source, "assignment": assignment})
+        self.assertEqual(render_jinja2("{{ source.credential.name }}", {"source": source}), "vc")
+        self.assertEqual(credential.get_secrets(), {"password": "stored-pw"})  # Drift itself still can

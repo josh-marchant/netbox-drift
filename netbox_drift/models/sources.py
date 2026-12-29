@@ -170,6 +170,8 @@ class DataSource(JobsMixin, NetBoxModel):
         self.token_created = timezone.now()
         return token
 
+    generate_token.alters_data = True  # Jinja and Django templates refuse to call it
+
     def check_token(self, token):
         return bool(self.token_hash) and secrets.compare_digest(self.token_hash, self.hash_token(token))
 
@@ -459,10 +461,16 @@ class Credential(NetBoxModel):
 
         return resolve_secrets(self)
 
+    # Export templates, custom links and alert templates reach credentials through related objects. NetBox's Jinja
+    # sandbox (like Django's templates) refuses to call a method marked this way.
+    get_secrets.alters_data = True
+
     def set_secrets(self, values, user=None):
         from ..secrets import store_secrets
 
         store_secrets(self, values)
+
+    set_secrets.alters_data = True
 
     @property
     def rotation_status(self):
@@ -494,6 +502,8 @@ class Credential(NetBoxModel):
             fields.update(last_failure=now, last_failure_message=sanitise(message)[:500],
                           failure_count=models.F("failure_count") + 1)
         Credential.objects.filter(pk=self.pk).update(**fields)
+
+    record_use.alters_data = True
 
 
 class CredentialAssignment(NetBoxModel):

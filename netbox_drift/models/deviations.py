@@ -399,6 +399,8 @@ class Deviation(NetBoxModel):
         return DeviationEvent.objects.create(deviation=self, event=event, user=user, note=note[:1000],
                                              data=data or {})
 
+    log_event.alters_data = True  # not callable from alert and export templates
+
     def set_status(self, status, event=None, user=None, note="", save=True):
         from netbox.context import current_request
 
@@ -412,6 +414,8 @@ class Deviation(NetBoxModel):
             self.save()
         if event:
             self.log_event(event, user=user, note=note)
+
+    set_status.alters_data = True
 
 
 NOTE_EVENTS = (DeviationEventChoices.ACKNOWLEDGED, DeviationEventChoices.COMMENT, DeviationEventChoices.DISMISSED,
