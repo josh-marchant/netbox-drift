@@ -181,12 +181,14 @@ def resolve(deviation, result=None, note=""):
     drift_events.queue(deviation, drift_events.RESOLVED)
 
 
-def resolve_unseen(snapshot, evaluated_keys, produced, observed_keys, deferred=None, covered=None):
+def resolve_unseen(snapshot, evaluated_keys, produced, observed_keys, deferred=None, covered=None,
+                   keep=None):
     """
     Close deviations from this source that the snapshot evaluated and no longer detects. `deferred` maps
     fingerprints this source no longer reports because another source is the source of truth: the source is
     dropped from the deviation, which is resolved only if no other source still reports it. `covered` maps
-    fingerprints whose change another deviation's fix now includes: resolved with that note.
+    fingerprints whose change another deviation's fix now includes: resolved with that note. `keep(deviation)` says
+    which ones this snapshot couldn't judge (Evaluator.keeps): they're left as they are.
     """
     deferred = deferred or {}
     covered = covered or {}
@@ -222,6 +224,8 @@ def resolve_unseen(snapshot, evaluated_keys, produced, observed_keys, deferred=N
                 locked = Deviation.objects.select_for_update().get(pk=deviation.pk)
                 if locked.status in S.ACTIVE and locked.status != S.APPLIED_PENDING:
                     resolve(locked, result, note=f"Not reported by {source} any more: {deferred[deviation.fingerprint]}")
+            continue
+        if keep is not None and keep(deviation):
             continue
         reason = None
         ct = deviation.netbox_object_type

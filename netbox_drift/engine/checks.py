@@ -13,7 +13,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 
 from ..choices import DataSourceTypeChoices, DeviationKindChoices, SeverityChoices
-from ..models import make_fingerprint
+from ..models import canonical_json, make_fingerprint
 from . import comparators, normalise, proposals
 from . import messages as msg
 from .proposals import model_label, required_input
@@ -235,7 +235,11 @@ class Evaluator:
         self.detections = []
         self.evaluated_keys = set()
         self.matched = {}  # model label -> set(pk)
-        self.observed_ips = {}  # host -> {root device/vm pk: label}
+        self.possible = {}  # model label -> set(pk): seen, but not compared (an ambiguous match, or a failed check)
+        self.unjudged_keys = set()  # keys of observations whose checks failed
+        self.unjudged_observations = set()  # ... and (type, key, device or VM) of those observations
+        self.broken_checks = {}  # check pk -> why its scope filter can't be used
+        self.observed_ips = {}  # (VRF name, host) -> {root device/vm pk: label}
         self.observed_ips_by_interface = {}  # (ct id, interface pk) -> set(host)
         self.interfaces_observed = set()  # Interface pks observed
         self.vm_interfaces_observed = set()
@@ -308,8 +312,46 @@ class Evaluator:
             self.evaluated_keys.add(nb_key(obj))
             self.matched.setdefault(model_label(obj), set()).add(obj.pk)
 
+    def seen(self, label):
+        """Primary keys of the objects this snapshot saw: matched, or one of several an observation could be."""
+        return self.matched.get(label, set()) | self.possible.get(label, set())
+
+    @property
+    def failed_devices(self):
+        """Primary keys of the devices the collector couldn't read this time."""
+        if not hasattr(self, "_failed_devices"):
+            from dcim.models import Device
+
+            from .coverage import devices_named
+
+            names = (self.snapshot.scope or {}).get("failed_targets")
+            self._failed_devices = {d.pk for d in devices_named(Device.objects.all(), names)} if names else set()
+        return self._failed_devices - self.matched.get("dcim.device", set())
+
+    def keeps(self, deviation):
+        """
+        Whether an open deviation stays as it is because this run couldn't judge it: its device wasn't reachable or
+        may be one of several, its check failed, or the check's scope filter is broken. Used by
+        lifecycle.resolve_unseen, which would otherwise take "not detected" for "agrees with NetBox".
+        """
+        ct = deviation.netbox_object_type
+        label = f"{ct.app_label}.{ct.model}" if ct is not None else ""
+        if deviation.kind == DeviationKindChoices.MISSING and deviation.netbox_object_id in self.seen(label):
+            return False  # it was seen: no longer missing, whatever else couldn't be checked
+        if deviation.check_definition_id in self.broken_checks or deviation.device_id in self.failed_devices:
+            return True
+        for name, pk in ((label, deviation.netbox_object_id), ("dcim.device", deviation.device_id),
+                         ("virtualization.virtualmachine", deviation.virtual_machine_id)):
+            if pk in self.possible.get(name, set()) and pk not in self.matched.get(name, set()):
+                return True
+        if deviation.key_str in self.unjudged_keys or f"nb|{label}|{deviation.netbox_object_id}" in self.unjudged_keys:
+            return True
+        return any((deviation.object_type, canonical_json(deviation.observed_key or {}), root) in
+                   self.unjudged_observations
+                   for root in (("device", deviation.device_id), ("virtualmachine", deviation.virtual_machine_id)))
+
     def in_scope(self, check, obj, parent=None):
-        """Apply a check's scope filter to the device/VM the object belongs to."""
+        """Apply a check's scope filter to the device/VM the object belongs to. A broken filter matches nothing."""
         scope = check.scope_filter or {}
         if not scope:
             return True
@@ -323,7 +365,17 @@ class Evaluator:
                 self._scope_cache[cache_key] = True
             else:
                 qs = type(root).objects.filter(pk=root.pk)
-                self._scope_cache[cache_key] = filterset(scope, qs).qs.exists()
+                try:
+                    self._scope_cache[cache_key] = strict_filter(filterset, scope, qs).exists()
+                except InvalidFilter as exc:
+                    self._scope_cache[cache_key] = False
+                    if check.pk not in self.broken_checks:
+                        self.broken_checks[check.pk] = str(exc)
+                        logger.warning("Check %s skipped: its scope filter is invalid (%s)", check.slug, exc)
+                        self.snapshot.warnings.append({
+                            "pointer": f"check:{check.slug}",
+                            "message": f"Check '{check.name}' skipped: its scope filter is invalid ({exc}). Its open "
+                                       f"deviations are kept until the filter is corrected."[:500]})
         return self._scope_cache[cache_key]
 
     def label(self, obs, obj=None, parent=None):
@@ -414,7 +466,7 @@ class Evaluator:
         data = {**(obs.natural_key or {}), **(obs.data or {})}
         for spec in check.enabled_fields():
             name = spec["field"]
-            if name not in data or name in skip:
+            if not reported(name, data.get(name)) or name in skip:
                 continue  # the source does not report this field (or the caller compares it itself)
             if spec.get("only_when_up") and str(data.get("oper_status", "up")).lower() not in ("up", "true", "1"):
                 continue
@@ -442,7 +494,7 @@ class Evaluator:
             for source_name, (priority, other, source_id) in self.other_observations(obj).items():
                 if chosen is not None:
                     break
-                if name in other:
+                if reported(name, other.get(name)):
                     sources[source_name] = other[name]
                     if priority > winner_priority:
                         winner_priority, winner_value = priority, other[name]
@@ -506,16 +558,18 @@ class Evaluator:
         try:
             if name in (None, ""):
                 return value, True
+            if name in ("upper", "int", "bool", "gb_to_mb") and value in (None, ""):
+                return None, False  # not reported: nothing to compare or write
             if name == "upper":
                 return str(value).strip().upper(), True
             if name == "int":
-                return (int(float(value)) if value not in (None, "") else None), True
+                return int(float(value)), True
             if name == "bool":
                 if isinstance(value, str):
                     return value.strip().lower() in ("true", "up", "enabled", "1", "yes"), True
                 return bool(value), True
             if name == "gb_to_mb":
-                return (int(round(float(value) * 1000)) if value not in (None, "") else None), True
+                return int(round(float(value) * 1000)), True
             if name == "interface_mode":
                 return INTERFACE_MODES.get(str(value or "").lower(), None), str(value or "").lower() in INTERFACE_MODES
             if name == "power_status":
@@ -545,7 +599,7 @@ class Evaluator:
             if name == "lag":
                 if value in (None, ""):
                     return None, True
-                lag = self.matcher.device_interfaces(root).get(normalise.interface_name(value)) if root else None
+                lag = self.matcher.device_interfaces(root).get(value) if root else None
                 return (lag.pk if lag else None), lag is not None
             if name == "vrf":
                 if value in (None, ""):
@@ -714,33 +768,49 @@ class Evaluator:
 
     # Dispatch ------------------------------------------------------------------------------------------------------
     def evaluate(self, obs, match, parent):
-        obs._parent_obj = parent
+        obs._parent_obj, obs._passed_over = parent, match.passed_over
         if match.ambiguous:
             self.evaluated_keys.add(obs.key_str)
+            for candidate in match.candidates:  # any of them may be the one seen: none is missing
+                self.possible.setdefault(model_label(candidate), set()).add(candidate.pk)
             candidates = ", ".join(str(c) for c in match.candidates[:5])
             self.add(Detection(
                 kind=DeviationKindChoices.COMPLIANCE, object_type=obs.obs_type, key_str=obs.key_str,
                 field="ambiguous_identity", name=self.label(obs, None, parent), severity=SeverityChoices.MEDIUM,
                 observed_key=obs.natural_key, observation=obs,
                 field_diffs={"_identity": {"label": f"Ambiguous match by {match.method}", "observed": obs.natural_key,
-                                           "documented": [str(c) for c in match.candidates]}},
+                                           "documented": [str(c) for c in match.candidates[:10]]}},
                 parts=msg.parts(f"Matches {len(match.candidates)} NetBox objects by {match.method}",
                                 [msg.line("Candidates", candidates)],
                                 msg.next_step("remove the duplicate in NetBox, or make it unique")),
                 context=context_for(match.candidates[0] if match.candidates else parent),
             ))
             return
-        self.note_match(obs, match.obj)
-        handler = getattr(self, f"eval_{obs.obs_type}", None)
-        if handler is not None:
-            try:
+        # The keys this observation covers only count once its checks have run: after a failure nothing is known about
+        # its open deviations, and counting them as evaluated would resolve them.
+        evaluated, self.evaluated_keys = self.evaluated_keys, set()
+        try:
+            self.note_match(obs, match.obj)
+            handler = getattr(self, f"eval_{obs.obs_type}", None)
+            if handler is not None:
                 # A savepoint keeps a failed query from aborting the surrounding transaction.
                 with transaction.atomic():
                     handler(obs, match.obj, parent)
-            except Exception as exc:  # keep one bad observation from failing the whole snapshot
-                logger.exception("Check evaluation failed for observation %s", obs.pk)
-                self.snapshot.warnings.append({"pointer": f"observation:{obs.pk}",
-                                               "message": f"Evaluation error: {type(exc).__name__}"})
+        except Exception as exc:  # keep one bad observation from failing the whole snapshot
+            logger.exception("Check evaluation failed for observation %s", obs.pk)
+            self.snapshot.warnings.append({"pointer": f"observation:{obs.pk}",
+                                           "message": f"Evaluation error: {type(exc).__name__}"})
+            self.unjudged_keys |= self.evaluated_keys
+            self.evaluated_keys = set()
+            root = root_of(match.obj) or root_of(parent)
+            if root is not None:
+                self.unjudged_observations.add((obs.obs_type, canonical_json(obs.natural_key or {}),
+                                                (root._meta.model_name, root.pk)))
+            if match.obj is not None:
+                self.possible.setdefault(model_label(match.obj), set()).add(match.obj.pk)
+        finally:
+            evaluated |= self.evaluated_keys
+            self.evaluated_keys = evaluated
 
     # Devices ------------------------------------------------------------------------------------------------------
     def eval_device(self, obs, obj, parent):
@@ -770,15 +840,15 @@ class Evaluator:
                                      default=device_type.pk if device_type else None,
                                      help_text=f"Observed model: {data.get('model') or 'unknown'}"))
         if data.get("platform"):
-            platform = Platform.objects.filter(slug__iexact=data["platform"]).first() or \
-                Platform.objects.filter(name__iexact=data["platform"]).first()
+            platform = only(Platform.objects.filter(slug__iexact=data["platform"])) or \
+                only(Platform.objects.filter(name__iexact=data["platform"]))
             if platform:
                 fields["platform"] = platform.pk
         site = self.guess_site(obs, parent)
         inputs.append(required_input("site", "dcim.site", "Site", default=site.pk if site else None))
         from dcim.models import DeviceRole
 
-        role = (DeviceRole.objects.filter(name__iexact=data["role"]).first() if data.get("role") else None) or \
+        role = (only(DeviceRole.objects.filter(name__iexact=data["role"])) if data.get("role") else None) or \
             self.guess_role(hostname)
         inputs.append(required_input("role", "dcim.devicerole", "Device role", default=role.pk if role else None))
         unique = {"model": "dcim.device", "filter": {"serial__iexact": fields["serial"]}} if fields["serial"] else \
@@ -855,7 +925,7 @@ class Evaluator:
         proposal, note = None, ""
         bay = ModuleBay.objects.filter(device=parent, name__iexact=data.get("bay") or data.get("name") or "").first() \
             if parent is not None else None
-        module_type = ModuleType.objects.filter(model__iexact=data.get("model") or "").first() if data.get("model") \
+        module_type = only(ModuleType.objects.filter(model__iexact=data["model"])) if data.get("model") \
             else None
         if bay is not None and module_type is not None and getattr(bay, "installed_module", None) is None:
             proposal = proposals.create("dcim.module", {"device": parent.pk, "module_bay": bay.pk,
@@ -865,7 +935,7 @@ class Evaluator:
                                         f"{parent} {bay}: install {module_type}",
                                         unique={"model": "dcim.module", "filter": {"module_bay": bay.pk}})
         else:
-            note = "the bay or module type isn't in NetBox"
+            note = "the bay or module type isn't in NetBox, or several module types have that model"
         self.undocumented("module-undocumented", obs, parent, proposal,
                           parts=msg.not_in_netbox("module", f"{data.get('model') or '?'} in {data.get('bay') or '?'}",
                                                   data.get("serial") and f"serial {data['serial']}", note,
@@ -884,7 +954,7 @@ class Evaluator:
         if data.get("bay_kind") or device_type is None or not bay_name:
             return
         template = ModuleBayTemplate.objects.filter(device_type=device_type, name__iexact=bay_name).first()
-        module_type = ModuleType.objects.filter(model__iexact=data.get("model") or "").first() if data.get("model") \
+        module_type = only(ModuleType.objects.filter(model__iexact=data["model"])) if data.get("model") \
             else None
         proposal, note = None, ""
         if template is not None and module_type is not None:
@@ -897,7 +967,7 @@ class Evaluator:
                                         f"{device} {template.name}: install {module_type}",
                                         unique={"model": "dcim.module", "filter": {"module_bay": bay.ref()}})
         else:
-            note = "the bay or module type isn't in NetBox"
+            note = "the bay or module type isn't in NetBox, or several module types have that model"
         self.undocumented("module-undocumented", obs, device, proposal,
                           parts=msg.not_in_netbox("module", f"{data.get('model') or '?'} in {bay_name}",
                                                   data.get("serial") and f"serial {data['serial']}", note,
@@ -1121,7 +1191,7 @@ class Evaluator:
         if not new_device and names:
             self.alias_devices.add(device.pk)
         fields = {"device": proposals.ref(device), "name": name, "type": self.interface_type(name, data),
-                  "enabled": True if names else bool(data.get("enabled", True))}
+                  "enabled": True if names else reported_enabled(data)}
         for src, dst in (("mtu", "mtu"), ("speed_kbps", "speed")):
             if data.get(src) not in (None, ""):
                 try:
@@ -1219,7 +1289,7 @@ class Evaluator:
         reports and proposes creating (a LAG listed after its members is looked up among the reported siblings).
         """
         if not isinstance(device, proposals.Pending):
-            lag = self.matcher.device_interfaces(device).get(normalise.interface_name(lag_name))
+            lag = self.matcher.device_interfaces(device).get(lag_name)
             if lag is not None:
                 return lag
         pending = self.new_interface_ref(device, lag_name)
@@ -1658,7 +1728,7 @@ class Evaluator:
         data = obs.data or {}
         if obj is None:
             name = (obs.natural_key or {}).get("name")
-            fields = {"virtual_machine": parent.pk, "name": name, "enabled": bool(data.get("enabled", True))}
+            fields = {"virtual_machine": parent.pk, "name": name, "enabled": reported_enabled(data)}
             mac = normalise.mac(data.get("mac"))
             proposal = proposals.create("virtualization.vminterface", fields, f"{parent}: add interface {name}",
                                         unique={"model": "virtualization.vminterface",
@@ -1790,7 +1860,6 @@ class Evaluator:
 
     def eval_ip_address(self, obs, obj, parent):
         from dcim.models import Interface
-        from ipam.models import VRF
         from virtualization.models import VMInterface
 
         key = obs.natural_key or {}
@@ -1803,11 +1872,11 @@ class Evaluator:
         interface = parent if isinstance(parent, (Interface, VMInterface)) else None
         root = root_of(interface)
         if root is not None:
-            self.observed_ips.setdefault(host, {})[(model_label(root), root.pk)] = str(root)
+            vrf_name = str(key.get("vrf") or getattr(interface, "vrf", None) or "").strip()
+            self.observed_ips.setdefault((vrf_name, host), {})[(model_label(root), root.pk)] = str(root)
             ct = ContentType.objects.get_for_model(interface)
             self.observed_ips_by_interface.setdefault((ct.pk, interface.pk), set()).add(host)
-        vrf_name = key.get("vrf")
-        vrf = VRF.objects.filter(name__iexact=vrf_name).first() if vrf_name else None
+        vrf, vrf_problem = self.vrf_named(key.get("vrf"), obs._passed_over)
         ip = ipaddress.ip_interface(address)
 
         # The device's primary IP, as the source reports it (Meraki's LAN IP): the fixes that put it on its interface
@@ -1836,8 +1905,9 @@ class Evaluator:
                     required_inputs=[
                         required_input("scope_site", "dcim.site", "Site scope", default=site.pk if site else None,
                                        required=False),
-                        required_input("confirm", None, "I have confirmed this prefix is correct", choices=["yes"])]),
-                parts=msg.parts(f"No NetBox prefix contains {address}"), context=context_for(root),
+                        required_input("confirm", None, "I have confirmed this prefix is correct", choices=["yes"])])
+                if not vrf_problem else None,
+                parts=msg.parts(f"No NetBox prefix contains {address}", note=msg.no_fix(vrf_problem)), context=context_for(root),
             ))
 
         if obj is None:
@@ -1850,12 +1920,13 @@ class Evaluator:
             if dns:
                 fields["dns_name"] = str(dns)[:255]
             where = f"{self.where(interface)}: " if interface is not None else ""
-            proposal = proposals.create("ipam.ipaddress", fields, f"{where}add IP {address}",
-                                        unique={"model": "ipam.ipaddress", "filter": {"address__net_host": host}},
-                                        post=post)
-            self.undocumented("ip-undocumented", obs, interface, proposal,
-                              parts=msg.not_in_netbox("IP", address, interface, label="Seen on"),
-                              name=address)
+            unique = {"address__net_host": host, **({"vrf": vrf.pk} if vrf and obs._passed_over else {})}
+            proposal = None if vrf_problem else proposals.create(
+                "ipam.ipaddress", fields, f"{where}add IP {address}",
+                unique={"model": "ipam.ipaddress", "filter": unique}, post=post)
+            parts = msg.not_in_netbox("IP", address, interface, label="Seen on", no_fix_text=vrf_problem)
+            parts["lines"] += self.passed_over_lines(obs)
+            self.undocumented("ip-undocumented", obs, interface, proposal, parts=parts, name=address)
             return
 
         # Reassignment to the observed interface.
@@ -1887,16 +1958,50 @@ class Evaluator:
         if normalise.dns_name((obs.data or {}).get("dns_name")):
             self.run_fields("ip-dns-name", obs, obj, interface)
 
+    @staticmethod
+    def vrf_named(name, passed_over=()):
+        """
+        (VRF or None, why no fix can use it). Names aren't unique in NetBox, so several is no answer. A VRF that isn't
+        in NetBox is only a problem when the address is recorded in another one: the fix would add it outside both.
+        """
+        from ipam.models import VRF
+
+        if not name:
+            return None, ""
+        hits = list(VRF.objects.filter(name__iexact=name)[:2])
+        if len(hits) > 1:
+            return None, f"several VRFs in NetBox are called {name}"
+        if not hits and passed_over:
+            return None, f"VRF {name} isn't in NetBox: add it first"
+        return (hits[0] if hits else None), ""
+
+    @staticmethod
+    def passed_over_lines(obs):
+        """The same address recorded in other VRFs, on other devices: a different address, so it wasn't matched."""
+        return [msg.line("Also in NetBox", f"{ip} in VRF {ip.vrf}", hint=f"on {root_of(ip) or ip.assigned_object}")
+                for ip in obs._passed_over[:3]]
+
     def ip_on_new_interface(self, obs, interface, address, host):
         """
         An address on an interface a fix creates: put on it by the same run, after it (and made the device's primary IP
         when the source says it is). An address NetBox has on another interface is left to the next collection.
         """
-        from ipam.models import VRF, IPAddress
+        from ipam.models import IPAddress
 
         key = obs.natural_key or {}
         device = interface.device
-        existing = list(IPAddress.objects.filter(address__net_host=host)[:2])
+        vrf, vrf_problem = self.vrf_named(key.get("vrf"))
+        if vrf_problem:
+            self.undocumented("ip-undocumented", obs, interface, None, name=address, parts=msg.not_in_netbox(
+                "IP", address, interface.described, label="Seen on", no_fix_text=vrf_problem))
+            return
+        addresses = IPAddress.objects.filter(address__net_host=host)
+        elsewhere = False
+        if vrf is not None:  # an address on something else in another VRF is a different one
+            others = addresses.exclude(vrf=vrf).filter(vrf__isnull=False, assigned_object_id__isnull=False)
+            elsewhere = others.exists()
+            addresses = addresses.exclude(pk__in=others.values("pk"))
+        existing = list(addresses[:2])
         if len(existing) > 1 or (existing and existing[0].assigned_object_id is not None):
             return
         post = None
@@ -1913,15 +2018,15 @@ class Evaluator:
                                         f"{where}assign existing IP {address}{primary}",
                                         extra={"post": post} if post else None)
         else:
-            vrf = VRF.objects.filter(name__iexact=key["vrf"]).first() if key.get("vrf") else None
             fields = {"address": address, "status": "active", "assigned_object": proposals.gfk(interface)}
             if vrf:
                 fields["vrf"] = vrf.pk
             dns = (obs.data or {}).get("dns_name")
             if dns:
                 fields["dns_name"] = str(dns)[:255]
+            unique = {"address__net_host": host, **({"vrf": vrf.pk} if elsewhere else {})}
             proposal = proposals.create("ipam.ipaddress", fields, f"{where}add IP {address}{primary}",
-                                        unique={"model": "ipam.ipaddress", "filter": {"address__net_host": host}},
+                                        unique={"model": "ipam.ipaddress", "filter": unique},
                                         post=post)
         self.undocumented("ip-undocumented", obs, interface, proposal,
                           parts=msg.not_in_netbox("IP", address, interface.described, label="Seen on"), name=address)
@@ -2333,7 +2438,7 @@ class Evaluator:
             return NeighborMatch(sees=f"only a MAC address ({macs})" if macs else "a neighbour with no name",
                                  no_fix="it matches nothing in NetBox")
         port = data.get("remote_port")
-        iface = self.matcher.device_interfaces(device).get(normalise.interface_name(port))
+        iface = self.matcher.device_interfaces(device).get(port)
         from .matching import ALIAS_NAME
 
         if port and (iface is None or ALIAS_NAME.match(iface.name)):
@@ -2345,7 +2450,7 @@ class Evaluator:
             member = self._stack_member(device.virtual_chassis_id, port)
             if member is not None:
                 device = member
-                iface = self.matcher.device_interfaces(member).get(normalise.interface_name(port))
+                iface = self.matcher.device_interfaces(member).get(port)
         if iface is None:
             iface = _only_wired_port(self.matcher.device_interfaces(device).values())
         if iface is None:
@@ -2468,7 +2573,7 @@ class Evaluator:
                     pass
         cluster = parent if isinstance(parent, Cluster) else None
         if cluster is None and data.get("cluster"):
-            cluster = Cluster.objects.filter(name__iexact=data["cluster"]).first()
+            cluster = only(Cluster.objects.filter(name__iexact=data["cluster"]))
         inputs = [required_input("cluster", "virtualization.cluster", "Cluster",
                                  default=cluster.pk if cluster else None)]
         related = self.relations.resolve(data)
@@ -2563,7 +2668,7 @@ class Evaluator:
             child_data, key = child.data or {}, child.natural_key or {}
             if child.obs_type == "vm_interface" and key.get("name"):
                 spec = {"model": "virtualization.vminterface",
-                        "fields": {"name": str(key["name"])[:64], "enabled": bool(child_data.get("enabled", True))},
+                        "fields": {"name": str(key["name"])[:64], "enabled": reported_enabled(child_data)},
                         "children": []}
                 mac = normalise.mac(child_data.get("mac"))
                 if mac:
@@ -2660,7 +2765,6 @@ class Evaluator:
         if not (snap.complete and self.source.authoritative and not snap.errors):
             return
         excluded = set(plugin_setting("missing_excluded_statuses") or [])
-        failed = {normalise.hostname(n) for n in (snap.scope or {}).get("failed_targets", [])}
 
         def window(label):
             return len(previous_matches(label) or []) + 1
@@ -2674,7 +2778,7 @@ class Evaluator:
             return all(pk not in seen for seen in history)
 
         if snap.covers_type("device"):
-            self._missing_devices(excluded, failed, confirmed)
+            self._missing_devices(excluded, confirmed)
         if snap.covers_type("interface"):
             self._missing_children("interface-missing", "dcim.interface", confirmed)
         if snap.covers_type("ip_address"):
@@ -2695,7 +2799,7 @@ class Evaluator:
                 if snap.covers_type(obs_type) and obs_type not in partial:
                     self._missing_reported(slug, label, obs_type, confirmed)
 
-    def _missing_devices(self, excluded, failed, confirmed):
+    def _missing_devices(self, excluded, confirmed):
         from .coverage import device_candidates
 
         check = self.check("device-missing")
@@ -2704,11 +2808,13 @@ class Evaluator:
         candidates = device_candidates(self.source, self.snapshot.scope, excluded, self.snapshot)
         if candidates is None:
             return  # nothing bounds what the source answers for, so absence can't be proven
-        seen = self.matched.get("dcim.device", set())
+        seen = self.seen("dcim.device")
         for device in candidates:
+            if device.pk in self.failed_devices:
+                continue  # not reached: nothing is known about it, so its open deviations stay too (keeps)
             key = nb_key(device)
             self.evaluated_keys.add(key)
-            if device.pk in seen or normalise.hostname(device.name) in failed:
+            if device.pk in seen:
                 continue
             if not self.in_scope(check, device) or not confirmed("dcim.device", device.pk):
                 continue
@@ -2731,16 +2837,16 @@ class Evaluator:
             return
         if label == "dcim.interface":
             parents = self.matched.get("dcim.device", set())
-            seen = self.interfaces_observed
+            seen = self.interfaces_observed | self.possible.get(label, set())
             qs = Interface.objects.filter(device__in=parents, enabled=True).exclude(mgmt_only=True) \
                 .select_related("device")
             # Only devices whose interfaces were actually reported in this snapshot.
-            reported = set(Interface.objects.filter(pk__in=seen).values_list("device_id", flat=True))
+            reported = set(Interface.objects.filter(pk__in=self.interfaces_observed).values_list("device_id", flat=True))
             qs = qs.filter(device__in=reported - self.partial_devices).exclude(name__istartswith="null")
         else:
             parents = self.matched.get("virtualization.virtualmachine", set())
-            seen = self.vm_interfaces_observed
-            reported = set(VMInterface.objects.filter(pk__in=seen).values_list("virtual_machine_id", flat=True))
+            seen = self.vm_interfaces_observed | self.possible.get(label, set())
+            reported = set(VMInterface.objects.filter(pk__in=self.vm_interfaces_observed).values_list("virtual_machine_id", flat=True))
             qs = VMInterface.objects.filter(virtual_machine__in=reported, enabled=True) \
                 .select_related("virtual_machine")
         from .matching import is_port_candidate
@@ -2792,7 +2898,7 @@ class Evaluator:
         ct = ContentType.objects.get_for_model(model)
         reported = set(Observation.objects.filter(in_snapshot__in=recent, obs_type=obs_type, matched_type=ct)
                        .values_list("matched_id", flat=True))
-        seen = self.matched.get(label, set())
+        seen = self.seen(label)
         for obj in model.objects.filter(pk__in=reported - seen, status="active"):
             key = nb_key(obj)
             self.evaluated_keys.add(key)
@@ -2820,7 +2926,7 @@ class Evaluator:
             for ip in IPAddress.objects.filter(assigned_object_type_id=ct_id, assigned_object_id=iface_pk):
                 key = nb_key(ip)
                 self.evaluated_keys.add(key)
-                if str(ip.address.ip) in hosts or not self.in_scope(check, ip.assigned_object) or \
+                if str(ip.address.ip) in hosts or ip.pk in self.possible.get("ipam.ipaddress", set()) or not self.in_scope(check, ip.assigned_object) or \
                         not confirmed("ipam.ipaddress", ip.pk):
                     continue
                 if not normalise.permitted(str(ip.address.ip), self.permitted_subnets):
@@ -2844,7 +2950,7 @@ class Evaluator:
         if check is None or scope.get("ping_unavailable"):
             return  # without ping, hosts that only answer ping would all look offline
         swept = from_snapshot(scope)
-        seen = self.matched.get("ipam.ipaddress", set())
+        seen = self.seen("ipam.ipaddress")
         for ip in documented_ips(self.source, swept, [IPAddressStatusChoices.STATUS_ACTIVE]):
             if ip.address.version != 4:
                 continue
@@ -2871,7 +2977,7 @@ class Evaluator:
         candidates = vm_candidates(self.source, self.snapshot.scope, excluded, self.snapshot)
         if candidates is None:
             return
-        seen = self.matched.get("virtualization.virtualmachine", set())
+        seen = self.seen("virtualization.virtualmachine")
         for vm in candidates:
             key = nb_key(vm)
             self.evaluated_keys.add(key)
@@ -2891,15 +2997,21 @@ class Evaluator:
         check = self.check("ip-duplicate")
         if check is None:
             return
-        for host, owners in self.observed_ips.items():
-            if len(owners) < 2:
-                continue
+        groups = {}  # VRF names in different case are one VRF; the first spelling is shown
+        for (vrf, host), owners in self.observed_ips.items():
+            groups.setdefault((vrf.lower(), host), (vrf, {}))[1].update(owners)
+        for (_, host), (vrf, owners) in groups.items():
+            address = ipaddress.ip_address(host)
+            if len(owners) < 2 or address.is_loopback or address.is_link_local:
+                continue  # every device has these: they never leave it, or the link
             names = sorted(owners.values())
             self.add(Detection(
-                kind=check.kind, object_type="ip_address", key_str=f"duplicate|{host}", field="duplicate", name=host,
-                check=check, severity=check.default_severity, observed_key={"address": host},
+                kind=check.kind, object_type="ip_address", name=host, field="duplicate",
+                key_str=f"duplicate|{vrf.lower()}|{host}" if vrf else f"duplicate|{host}",
+                check=check, severity=check.default_severity,
+                observed_key={"address": host, **({"vrf": vrf} if vrf else {})},
                 field_diffs={"owners": {"label": "Observed on", "observed": names, "documented": None}},
-                parts=msg.parts(f"Seen on {len(names)} devices", [msg.line("Devices", ", ".join(names))]),
+                parts=msg.parts(f"Seen on {len(names)} devices", [msg.line("Devices", ", ".join(names)), msg.line("VRF", vrf)]),
             ))
 
 

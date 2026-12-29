@@ -155,7 +155,8 @@ def process_snapshot(snapshot, logger_=None):
         result, produced = lifecycle.record_all(evaluator.detections, source=source)
         lifecycle.link_dependents(evaluator.detections)
         resolved = lifecycle.resolve_unseen(snapshot, evaluator.evaluated_keys, produced, observed_keys,
-                                            deferred=evaluator.deferred, covered=evaluator.covered)
+                                            deferred=evaluator.deferred, covered=evaluator.covered,
+                                            keep=evaluator.keeps)
         result.merge(resolved)
 
     matched = sum(1 for o in match_updates if o.matched_id)

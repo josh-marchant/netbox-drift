@@ -145,6 +145,12 @@ Compliance rules use either a vetted rule library (no user Python is ever execut
 matching objects are violations. The filter is written the way it appears after `?` in the NetBox list URL (or the
 whole URL pasted), e.g. object type *Device* with filter `status=active&tenant_id__n=3`. Library rules show their
 own settings (utilisation threshold, name pattern, required custom fields).
+
+A rule's message can contain `{object}`, `{detail}` and `{rule}`; no other placeholder is accepted. When a rule's
+filter stops being valid (the site it names was deleted, say), the rule isn't evaluated: the job log says so and its
+open deviations stay as they are until you correct the filter. A check whose scope filter is invalid is skipped in
+the same way, with a warning on the snapshot.
+
 Data quality fixes that are not deterministic link to a pre-filled NetBox edit form.
 
 ## Cabling (LLDP/CDP)
@@ -179,11 +185,13 @@ NetBox port yet…` (resolve its *Server NIC not tied to a NetBox port* deviatio
 Top-level observations (devices, clusters, VMs) are matched in priority order, stopping at the first unique hit:
 
 1. Explicit link: the object's identity in Drift's own *Object identities* table (recorded only when an approved fix
-   creates the object; see below), or the plugin's own match from this source's previous snapshot.
-2. Serial number.
-3. Primary / management IP (any IP assigned to the device, primary IPv4/IPv6 or OOB IP).
-4. Hostname, normalised.
-5. MAC address.
+   creates the object; see below).
+2. Serial number (for a VM, the vCenter instance UUID or BIOS UUID recorded as its serial).
+3. The plugin's own match from this source's previous snapshot.
+4. Primary / management IP (any IP assigned to the device, primary IPv4/IPv6 or OOB IP).
+5. Name: the full name first, then normalised (without its domain), so `sw1.london` and `sw1.paris` are two devices.
+   A VM's name is not used when NetBox has it on a VM whose serial is the UUID of another reported VM.
+6. MAC address.
 
 ### Object identities
 
@@ -208,7 +216,12 @@ it under *Customization → Custom Fields* whenever you like.
 Child objects (interfaces, IPs, VLANs, modules, inventory, disks, services) are matched within their matched parent.
 Children of an undocumented parent are covered by the parent's own deviation. Two or more candidates at one step raise
 a `compliance` deviation of type *ambiguous identity* instead of guessing. Duplicate IP hosts are disambiguated by exact
-mask, then the observed interface, then the global VRF.
+mask, then the observed interface, then the global VRF. When the source names a VRF, the same address on another device
+in another VRF is a different address: it isn't matched, and the deviation mentions it. When several VRFs, clusters or
+module types have the reported name, Drift doesn't pick one.
+
+**Values a source couldn't read.** A field that is absent or `null` is not compared and never written. An empty string
+means the same, except where empty is a real answer: description, 802.1Q mode, LAG, VLANs, VRF and wireless security.
 
 **Multiple sources.** When sources disagree on a field, the higher-priority source wins and the deviation lists each
 source's value under *Sources disagree*. To make one source the authority for a kind of data instead, use sources of
@@ -259,14 +272,18 @@ looks at:
 | Source | Devices it can report as not seen | VMs |
 | --- | --- | --- |
 | Network devices, Dell iDRAC | The devices it tried to collect (*Devices to collect*) | — |
-| vCenter | ESXi hosts: NetBox devices assigned to a collected cluster | VMs in the collected clusters, less the source's VM filters |
+| vCenter | ESXi hosts: NetBox devices assigned to a collected cluster | VMs in the collected clusters, less the source's VM filters. Hosts and VMs another vCenter source reported in the last 7 days are left out |
 | Meraki | Devices of its Meraki manufacturers at the sites its networks are mapped to; also VLANs, prefixes and Wireless LANs it reported before | — |
-| External | Its **Coverage** (sites, regions, device tags, prefixes), narrowed by the sites, devices or manufacturers a snapshot declares. With neither a coverage nor declared sites or devices, nothing | VMs in the clusters a snapshot declares |
+| External | Its **Coverage** (sites, regions, device tags, prefixes), narrowed by the sites, devices or manufacturers a snapshot declares. With neither a coverage nor declared sites or devices, nothing | VMs in the clusters a snapshot declares, inside the Coverage when there is one (site, VM tags, primary IP) |
 
 The data source's form and page show what it answers for right now ("13 devices and 214 VMs", each a link to the
 list), worked out by the same code as the checks. Check scopes (Checks) still apply on top. Devices and VMs with status planned, staged, offline, decommissioning or inventory are excluded, as are
 devices a collector could not reach (`failed_targets`). Missing interfaces and IPs are evaluated only for devices whose
-interfaces were reported.
+interfaces were reported. An object an ambiguous observation could be counts as seen. Clusters are the NetBox clusters
+the snapshot's clusters were matched to; when several have the name and none was matched, nothing is reported missing.
+
+Open deviations of a device the collector could not reach, or that couldn't be told apart from another, are left as
+they are rather than resolved.
 
 ## NetBox-owned fields
 
