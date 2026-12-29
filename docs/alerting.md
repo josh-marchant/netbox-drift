@@ -55,7 +55,7 @@ nobody, and its recent emails. **Send digest now** sends a digest straight away.
 | Mode | Immediate or Digest. A deviation can match several rules: immediate criticals plus a daily digest of everything else is a common pattern |
 | Recipients | Any mix of the recipient types below |
 | Quiet hours | Immediate mode: hold non-critical alerts until the end of the window, in the rule's time zone |
-| Templates | Optional Jinja2 overrides for subject, plain text and HTML (sandboxed) |
+| Templates | Optional Jinja2 overrides for subject, plain text and HTML (sandboxed), set through the API. See [Custom wording](#custom-wording) |
 
 | Recipient type | Resolves to |
 | --- | --- |
@@ -67,13 +67,31 @@ nobody, and its recent emails. **Send digest now** sends a digest straight away.
 
 Addresses are de-duplicated per send, so a person matched twice gets one email.
 
+### Custom wording
+
+A rule's `subject_template`, `text_template` and `html_template` replace the standard wording. Each is tried with
+sample values when it is saved, so a misspelt name is refused. Immediate and digest emails have different values:
+
+- both: `rule`, `rule_url`, `list_url`, `base_url`;
+- immediate: `count`, `summary_only`, `deviations`, `severity_summary`, `by_severity`, `by_kind`;
+- digest: `since`, `now`, `tz_name`, `total_open`, `groups`, `new`, `new_count`, `still_open`, `still_open_count`,
+  `closed`, `closed_count`, `reopened_count`, `raised_count`, `severity_rows`, `kind_rows`, `has_previous`,
+  `top_devices`, `top_sites`, `rotation_due`, `new_url`.
+
+`rule` holds the rule's own settings (`rule.name`, `rule.description`, `rule.min_severity`...), not its filters,
+recipients or any other object. `by_severity` and `by_kind` only have entries for what is in the email, so use
+`by_severity.get('Critical', 0)`.
+
+If a template still fails when an email is sent, that part uses the standard wording, and the reason is a *Failed* row
+to *nobody* in the notification log.
+
 ## Immediate mode
 
 After each snapshot an alert job is scheduled after the shortest throttle window. Events are batched over the rule's
 throttle window (default 5 minutes) and sent as one email per recipient listing every matching deviation. Above the
 item cap (default 50) the email becomes a summary with counts and a link. Acknowledged, suppressed and dismissed
 deviations do not re-alert; flapping deviations are held to the digest. The 5-minute scheduler job also dispatches as a
-safety net.
+safety net. A rule that is enabled, or switched from digest, starts from that moment: earlier changes are not sent.
 
 ## Digest mode
 
@@ -104,9 +122,9 @@ Every send is written to the **Notification log** with status and error (credent
 
 ![Notification log](images/notification-log.png)
 
- Failed sends retry
-with backoff (1, 5 and 15 minutes; 3 attempts). **Send test to me** on a rule previews it with current matching
-deviations. Emails contain links and summaries only, never credentials or full configs. The *Source health* dashboard
+Failed sends retry with backoff (1, 5 and 15 minutes; 3 attempts). An email cut off by a worker restart is sent about
+15 minutes later. A rule that fails is logged as a *Failed* row to *nobody*, and the other rules still run.
+**Send test to me** on a rule previews it with current matching deviations. Emails contain links and summaries only, never credentials or full configs. The *Source health* dashboard
 widget warns about failed sends.
 
 ## System alerts: credential reminders and data source errors
@@ -118,8 +136,8 @@ sets both, each with its own recipients (NetBox users, user groups and other add
 ![System alerts settings](images/settings-system-alerts.png)
 
 **Credential rotation reminders** use each credential's *Rotation due / expires* date. Once a day, at the first check
-after *Send at* (08:00 by default, in NetBox's time zone), one email lists the credentials that need a reminder
-today:
+after *Send at* (08:00 by default, in NetBox's time zone; just after midnight for a time like 23:59), one email lists
+the credentials that need a reminder today:
 
 - one reminder as each *Remind this many days before* threshold is reached (default 30, 14, 7 and 1 days). If several
   are passed at once (a date set close in), only one email goes out;
@@ -142,7 +160,8 @@ To stop these flooding inboxes but still not be one-off:
 - while anything is still failing, a reminder of everything open every *While still failing, remind every* hours
   (default 24);
 - one *Data sources recovered* email when everything that was emailed about has cleared (can be turned off);
-- *Never alert for* lists sources that should only show their problems in NetBox.
+- *Never alert for* lists sources that are never checked or emailed about. Adding a source to it, or disabling the
+  source, closes its issues without a recovered email.
 
 With alerts turned off, issues are still tracked; turning them back on sends everything open as new. The settings
 page warns when a recipient has no email address, and an email nobody could receive is logged as *Skipped*. **Send

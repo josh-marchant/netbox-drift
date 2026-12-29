@@ -10,7 +10,6 @@ from django.utils import timezone
 from utilities.testing import TestCase
 
 from ..alerts import delivery, dispatch, rendering, system
-from ..choices import DeviationEventChoices as E
 from ..models import (
     AlertRecipient, AlertRule, Credential, DataSource, DriftSettings, EmailSettings, NotificationLog,
     SystemAlertIssue,
@@ -57,6 +56,246 @@ class AlertCase(TestCase):
 
     def recipients(self):
         return sorted(m.to[0] for m in mail.outbox)
+
+
+@LOCMEM
+@drift_settings(public_url="https://netbox.example.invalid")
+class BrokenRuleTests(AlertCase):
+    def test_broken_template_falls_back_and_other_rules_still_send(self):
+        broken = self.rule("a-broken", "a@example.invalid", subject_template="{{ typo }}",
+                           text_template="{{ rule.name }} custom")
+        self.rule("b-fine", "b@example.invalid")
+        self.ready("d1")
+        with self.assertLogs("netbox_drift.alerts", "ERROR"):
+            self.dispatch()
+        self.assertEqual(self.recipients(), ["a@example.invalid", "b@example.invalid"])
+        message = next(m for m in mail.outbox if m.to == ["a@example.invalid"])
+        self.assertIn("[NetBox Drift] 1 new deviation", message.subject)  # the standard subject
+        self.assertEqual(message.body, "a-broken custom")  # the good template is still used
+        entry = NotificationLog.objects.get(rule=broken, status="failed")
+        self.assertEqual(entry.recipient, "nobody")
+        self.assertIn("subject_template: 'typo' is undefined", entry.error)
+        # The same error isn't logged again for every email.
+        deviation(self.fx, "d2")
+        with self.assertLogs("netbox_drift.alerts", "ERROR"):
+            self.dispatch(now=timezone.now() + minutes(2))
+        self.assertEqual(NotificationLog.objects.filter(rule=broken, status="failed").count(), 1)
+        # Retrying that row can't send anything.
+        self.assertFalse(delivery.send_message(entry))
+        entry.refresh_from_db()
+        self.assertEqual(entry.status, "failed")
+
+    def test_broken_digest_template_falls_back(self):
+        past = timezone.now() - minutes(1)
+        for name, template in (("a-broken", "{{ typo }}"), ("b-fine", "")):
+            rule = self.rule(name, f"{name}@example.invalid", mode="digest", html_template=template)
+            AlertRule.objects.filter(pk=rule.pk).update(next_digest_at=past)
+        deviation(self.fx, "d1")
+        with self.assertLogs("netbox_drift.alerts", "ERROR"):
+            dispatch.dispatch_due()
+        self.assertEqual(self.recipients(), ["a-broken@example.invalid", "b-fine@example.invalid"])
+
+    def test_one_rule_failing_leaves_the_others_running(self):
+        """An unexpected error in one rule, at each stage, is recorded and doesn't stop the next rule."""
+        past = timezone.now() - minutes(1)
+        for name in ("a-bad", "b-good"):
+            rule = self.rule(f"{name}-digest", f"{name}-d@example.invalid", mode="digest")
+            AlertRule.objects.filter(pk=rule.pk).update(next_digest_at=past)
+            self.rule(f"{name}-now", f"{name}-i@example.invalid", triggers=["new", "escalation"], escalation_hours=1)
+        self.ready("d1", created=timezone.now() - datetime.timedelta(hours=3))
+        real = dispatch.rule_queryset
+
+        def broken(rule, *args):
+            if rule.name.startswith("a-bad"):
+                raise RuntimeError("bug")
+            return real(rule, *args)
+
+        with mock.patch.object(dispatch, "rule_queryset", side_effect=broken), mock.patch(ENQUEUE), \
+                self.assertLogs("netbox_drift.alerts", "ERROR"):
+            summary = dispatch.dispatch_due()
+        self.assertEqual(summary["escalated"], 1)
+        self.assertEqual(self.recipients(), ["b-good-d@example.invalid", "b-good-i@example.invalid"])
+        errors = NotificationLog.objects.filter(status="failed")
+        self.assertEqual({e.rule.name for e in errors}, {"a-bad-digest", "a-bad-now"})
+        self.assertIn("RuntimeError: bug", errors[0].error)
+        # Nothing was used up: once fixed, both send.
+        mail.outbox.clear()
+        with mock.patch(ENQUEUE):
+            dispatch.dispatch_due()
+        self.assertEqual(self.recipients(), ["a-bad-d@example.invalid", "a-bad-i@example.invalid"])
+
+    def test_preview_of_a_broken_template_says_why(self):
+        rule = self.rule(subject_template="{{ typo }}")
+        self.user.email = "me@example.invalid"
+        self.user.save()
+        with self.assertRaisesMessage(ValueError, "'typo' is undefined"):
+            dispatch.send_rule_test(rule, self.user)
+        self.assertEqual(len(mail.outbox), 0)
+
+
+@LOCMEM
+@drift_settings(public_url="https://netbox.example.invalid")
+class TemplateTests(AlertCase):
+    def test_typos_are_refused_when_saved(self):
+        for field in ("subject_template", "text_template", "html_template"):
+            for source in ("{{ typo }}", "{{ rule.typo }}", "{% for d in deviations %}{{ d.typo }}{% endfor %}",
+                           "{% if %}", "{{ ''.__class__.__mro__ }}"):
+                with self.subTest(field=field, source=source), self.assertRaises(ValidationError) as ctx:
+                    AlertRule(name="x", mode="immediate", **{field: source}).full_clean()
+                self.assertIn(field, ctx.exception.message_dict)
+        # Names that only the other mode has.
+        with self.assertRaises(ValidationError):
+            AlertRule(name="x", mode="immediate", subject_template="{{ new_count }}").full_clean()
+        AlertRule(name="x", mode="digest", subject_template="{{ new_count }} new").full_clean()
+
+    def test_valid_templates_are_accepted(self):
+        folder = rendering.TEMPLATE_DIR
+        for mode in ("immediate", "digest"):
+            subject = (folder / f"{mode}_subject.txt").read_text(encoding="utf-8").strip()
+            text = (folder / f"{mode}.txt").read_text(encoding="utf-8")
+            AlertRule(name="x", mode=mode, subject_template=subject, text_template=text).full_clean()
+        AlertRule(name="x", mode="immediate", subject_template="{{ by_severity['High'] }} {{ by_kind['Missing'] }}",
+                  text_template="{{ deviations[0].name }} {{ deviations[0].first_seen.strftime('%d %b') }} "
+                                "{{ rule }} {{ rule.description }} {{ base_url }} {{ rule_url }}").full_clean()
+        AlertRule(name="x", mode="digest", text_template="{{ groups[0].rows[0].url }} {{ top_devices[0][0] }} "
+                                                         "{{ rotation_due[0].rotation_due.year }}").full_clean()
+
+    def test_sample_has_the_same_names_as_real_emails(self):
+        rule = self.rule()
+        dev = self.ready("d1", device=self.fx.sw1)
+        Credential.objects.create(name="due", type="ssh_password", rotation_due=timezone.localdate())
+        real = {"immediate": dispatch.immediate_context(rule, [dev]),
+                "digest": dispatch.digest_context(rule, [dev], timezone.now() - datetime.timedelta(days=1),
+                                                  timezone.now())}
+        real["digest"].pop("_counts")
+        row = set(real["immediate"]["deviations"][0])
+        for kind, context in real.items():
+            sample = rendering.sample_context(kind, rule)
+            self.assertEqual(set(sample), set(context), kind)
+            rows = sample["deviations"] if kind == "immediate" else sample["groups"][0]["rows"]
+            self.assertEqual(set(rows[0]), row)
+        for name in ("groups", "severity_rows", "kind_rows", "rotation_due"):
+            self.assertEqual(set(rendering.sample_context("digest", rule)[name][0]), set(real["digest"][name][0]))
+
+    def test_changing_mode_checks_the_stored_template(self):
+        rule = self.rule(mode="digest", subject_template="{{ new_count }} new")
+        rule.full_clean()
+        rule.mode = "immediate"
+        with self.assertRaises(ValidationError) as ctx:
+            rule.full_clean()
+        # The form has no template fields, so the error can't be tied to one.
+        self.assertEqual(list(ctx.exception.message_dict), ["__all__"])
+
+    def test_stored_broken_template_does_not_block_other_edits(self):
+        rule = self.rule(subject_template="{{ typo }}")
+        rule = AlertRule.objects.get(pk=rule.pk)
+        rule.enabled = False
+        rule.full_clean()
+
+    def test_templates_get_plain_values_only(self):
+        rule = self.rule()
+        dev = self.ready("d1")
+        since = timezone.now() - datetime.timedelta(days=1)
+        contexts = {"immediate": dispatch.immediate_context(rule, [dev]),
+                    "digest": dispatch.digest_context(rule, [dev], since, timezone.now())}
+        source = DataSource.objects.create(name="switches", type="devices", consecutive_failures=1)
+        system.check_sources(timezone.now())
+        contexts["source"] = system.source_context(list(SystemAlertIssue.objects.all()), [], [], timezone.now())
+        credential = Credential.objects.create(name="c", type="ssh_password", rotation_due=timezone.localdate())
+        contexts["credential"] = system.credential_context([credential], [], timezone.localdate())
+        _ = source
+
+        def check(value, path):
+            self.assertFalse(hasattr(value, "_meta") or hasattr(value, "model"), path)
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    check(item, f"{path}.{key}")
+            elif isinstance(value, (list, tuple)):
+                for item in value:
+                    check(item, f"{path}[]")
+            elif isinstance(value, rendering.RuleValues):
+                check(vars(value), path)
+            else:
+                self.assertIsInstance(value, (str, int, bool, type(None), datetime.date, datetime.time), path)
+
+        for name, context in contexts.items():
+            check(context, name)
+        for expression in ("rule.recipients.all()", "rule.data_sources.first()", "rule.delete()", "rule.save()",
+                           "rule.log.count()", "rule._meta", "rule.tags.all()"):
+            for kind in ("immediate", "digest"):
+                rule.subject_template = "{{ " + expression + " }}"
+                with self.subTest(expression=expression, kind=kind), self.assertRaises(Exception):
+                    rendering.render(kind, contexts[kind], rule)
+        rule.subject_template = "{{ rule }} {{ rule.name }} {{ rule.id }} {{ rule.min_severity }}"
+        self.assertEqual(rendering.render("immediate", contexts["immediate"], rule)[0],
+                         f"rule rule {rule.pk} info")
+
+
+@LOCMEM
+@drift_settings()
+class ImmediateTests(AlertCase):
+    def test_test_email_or_digest_does_not_hide_the_alert(self):
+        rule = self.rule()
+        self.ready("d1")
+        self.user.email = "me@example.invalid"
+        self.user.save()
+        self.assertEqual(dispatch.send_rule_test(rule, self.user).status, "sent")
+        dispatch.send_digest(rule, force=True)
+        mail.outbox.clear()
+        self.dispatch()
+        self.assertEqual(self.recipients(), ["noc@example.invalid"])
+
+    def test_quiet_hours_queue_one_job(self):
+        from core.models import Job
+
+        from ..jobs import ImmediateAlertJob
+
+        now = timezone.now()
+        local = timezone.localtime(now)
+        rule = self.rule(timezone=str(timezone.get_current_timezone()),
+                         quiet_hours_start=(local - datetime.timedelta(hours=1)).time(),
+                         quiet_hours_end=(local + datetime.timedelta(hours=2)).time())
+        self.ready("d1", severity="medium")
+        self.dispatch(now=now)
+        self.assertEqual(self.enqueued, [rule.quiet_hours_end_after(now)])
+
+        def waiting(when):
+            Job.objects.all().delete()
+            Job.objects.create(name=ImmediateAlertJob.name, status="scheduled", scheduled=when,
+                               job_id="00000000-0000-0000-0000-000000000001")
+
+        waiting(self.enqueued[0])
+        self.dispatch(now=now + minutes(5))
+        self.assertEqual(self.enqueued, [])
+        # A job that only runs later doesn't cover something due sooner.
+        waiting(now + datetime.timedelta(hours=8))
+        self.dispatch(now=now + minutes(5))
+        self.assertEqual(len(self.enqueued), 1)
+        with mock.patch(ENQUEUE) as enqueue:
+            dispatch.schedule_immediate()
+            self.assertTrue(enqueue.called)
+            waiting(now)
+            enqueue.reset_mock()
+            dispatch.schedule_immediate()
+            self.assertFalse(enqueue.called)
+
+    def test_rules_are_locked_while_their_mail_is_prepared_but_not_while_it_is_sent(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.rule()
+        self.ready("d1")
+        depth = len(connection.savepoint_ids)
+        during = []
+
+        def send(message, **kwargs):
+            during.append(len(connection.savepoint_ids))
+            return 1
+
+        with CaptureQueriesContext(connection) as queries, mock.patch(SEND, autospec=True, side_effect=send):
+            self.dispatch()
+        self.assertTrue(any("SKIP LOCKED" in q["sql"] for q in queries))
+        self.assertEqual(during, [depth])
 
 
 @LOCMEM

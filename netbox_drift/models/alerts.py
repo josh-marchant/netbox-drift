@@ -149,15 +149,28 @@ class AlertRule(NetBoxModel):
         if self.mode == AlertModeChoices.IMMEDIATE and bool(self.quiet_hours_start) != bool(self.quiet_hours_end):
             raise ValidationError({"quiet_hours_end" if self.quiet_hours_start else "quiet_hours_start":
                                    "Set both ends of the quiet hours window, or neither."})
-        for field in ("subject_template", "html_template", "text_template"):
-            value = getattr(self, field)
-            if value:
-                from ..alerts.rendering import validate_template
+        self._check_templates()
 
-                try:
-                    validate_template(value)
-                except Exception as exc:
+    def _check_templates(self):
+        """Try new templates, and stored ones when the mode changes: each mode's emails have their own values."""
+        from ..alerts.rendering import TEMPLATE_FIELDS, check_template
+
+        if self.mode not in AlertModeChoices.values() or not any(getattr(self, f) for f in TEMPLATE_FIELDS):
+            return
+        stored = AlertRule.objects.filter(pk=self.pk).values("mode", *TEMPLATE_FIELDS).first() if self.pk else None
+        for field in TEMPLATE_FIELDS:
+            value = getattr(self, field)
+            changed = stored is None or stored[field] != value
+            if not value or not (changed or stored["mode"] != self.mode):
+                continue
+            try:
+                check_template(self, field)
+            except Exception as exc:
+                if changed:
                     raise ValidationError({field: f"Template error: {exc}"})
+                # Not tied to the field: the edit form doesn't have it.
+                raise ValidationError(f"This rule's {field} (set through the API) doesn't work in "
+                                      f"{self.get_mode_display()} mode: {exc}")
 
     def get_kinds_display(self):
         labels = {c[0]: c[1] for c in DeviationKindChoices.CHOICES}

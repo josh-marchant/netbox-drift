@@ -3,6 +3,7 @@ import datetime
 import logging
 from collections import Counter
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -11,12 +12,51 @@ from ..choices import (
     DigestScheduleChoices, NotificationStatusChoices, SeverityChoices,
 )
 from ..models import AlertRule, Credential, Deviation, DeviationEvent, NotificationLog
+from ..secrets import sanitise
 from . import delivery, recipients
-from .rendering import deviation_row, list_url, render
+from .rendering import deviation_row, list_url, render, rule_values
 
 logger = logging.getLogger("netbox_drift.alerts")
 
 OPEN_STATES = (S.OPEN, S.ACKNOWLEDGED, S.STALE, S.APPLIED_PENDING)
+
+
+def _record_error(rule, mode, subject, error, log):
+    """
+    Show a rule's problem in the notification log, as a Failed row that was addressed to nobody. The same problem is
+    recorded once a day, not on every run.
+    """
+    error = sanitise(error)[:500]
+    since = timezone.now() - datetime.timedelta(days=1)
+    try:
+        with transaction.atomic():
+            if not NotificationLog.objects.filter(rule=rule, status=NotificationStatusChoices.FAILED,
+                                                  recipient=delivery.NOBODY, error=error, created__gte=since).exists():
+                NotificationLog.objects.create(rule=rule, mode=mode, status=NotificationStatusChoices.FAILED,
+                                               recipient=delivery.NOBODY, subject=subject, error=error)
+    except Exception:
+        log.exception("Alert rule %s: its error could not be recorded", rule)
+
+
+def _rule_failed(rule, exc, log):
+    """One rule hit an unexpected error: log it and let the caller carry on with the next rule."""
+    log.exception("Alert rule %s failed", rule)
+    _record_error(rule, rule.mode, "Alert rule failed", f"{type(exc).__name__}: {exc}", log)
+
+
+def _record_template_errors(rule, mode, errors, log):
+    for error in dict.fromkeys(errors):
+        log.error("Alert rule %s: %s. The standard wording was used.", rule, error)
+        _record_error(rule, mode, "Template error: the standard wording was used", error, log)
+
+
+def _locked(rule):
+    """
+    The rule, locked until the transaction ends. None when another worker has it, or it no longer applies. Mail is
+    queued under the lock and sent after it: nothing sent is ever rolled back, and two workers can't both queue it.
+    """
+    return AlertRule.objects.select_for_update(skip_locked=True).filter(
+        pk=rule.pk, enabled=True, mode=rule.mode).first()
 
 
 # Rule filters -----------------------------------------------------------------------------------------------------
@@ -71,19 +111,25 @@ def rule_queryset(rule, queryset=None):
 
 # Immediate --------------------------------------------------------------------------------------------------------
 
-def schedule_immediate():
-    """Queue an immediate-alert run after the shortest throttle window, unless one is already waiting."""
+def _queue_run(when):
+    """Queue an immediate-alert run, unless one is already waiting to run by then."""
     from core.models import Job
 
     from ..jobs import ImmediateAlertJob
 
+    waiting = Job.objects.filter(name=ImmediateAlertJob.name, status__in=("pending", "scheduled"))
+    if waiting.filter(Q(scheduled__isnull=True) | Q(scheduled__lte=when)).exists():
+        return None
+    return ImmediateAlertJob.enqueue(schedule_at=when)
+
+
+def schedule_immediate():
+    """Queue an immediate-alert run after the shortest throttle window, unless one is already waiting."""
     rules = AlertRule.objects.filter(enabled=True, mode=AlertModeChoices.IMMEDIATE)
     if not rules.exists():
         return None
     window = min(rules.values_list("throttle_minutes", flat=True))
-    if Job.objects.filter(name=ImmediateAlertJob.name, status__in=("pending", "scheduled")).exists():
-        return None
-    return ImmediateAlertJob.enqueue(schedule_at=timezone.now() + datetime.timedelta(minutes=window))
+    return _queue_run(timezone.now() + datetime.timedelta(minutes=window))
 
 
 def _trigger_events(rule):
@@ -104,7 +150,9 @@ def pending_events(rule, now):
             continue  # acknowledged, suppressed, dismissed or already handled: no repeat immediate alerts
         if deviation.flapping:
             continue  # flapping deviations are held to the digest
-        already = NotificationLog.objects.filter(rule=rule, deviations=deviation, created__gte=event.time).exclude(
+        # Only this rule's own immediate emails count, not a test or a digest sent by hand.
+        already = NotificationLog.objects.filter(rule=rule, mode=AlertModeChoices.IMMEDIATE, deviations=deviation,
+                                                 created__gte=event.time).exclude(
             status__in=(NotificationStatusChoices.FAILED, NotificationStatusChoices.SKIPPED)).exists()
         if not already:
             result.append(event)
@@ -121,7 +169,7 @@ def _record_unreached(rule, mode, deviations, routed, problems, log):
         return None
     reason = " ".join(problems) or "The rule has no recipients."
     entry = NotificationLog.objects.create(
-        rule=rule, mode=mode, status=NotificationStatusChoices.SKIPPED, recipient="nobody",
+        rule=rule, mode=mode, status=NotificationStatusChoices.SKIPPED, recipient=delivery.NOBODY,
         subject=f"Not delivered: {len(unreached)} deviation(s)",
         error=f"No recipient with an email address. {reason}"[:500])
     entry.deviations.set(unreached[:200])
@@ -141,7 +189,7 @@ def immediate_context(rule, deviations, markers=None):
     deviations = sorted(deviations, key=lambda d: -d.severity_rank)
     cap = rule.item_cap
     return {
-        "rule": rule,
+        "rule": rule_values(rule),
         "rule_url": absolute(rule.get_absolute_url()) if rule.pk else "",
         "count": len(deviations),
         "summary_only": len(deviations) > cap,
@@ -154,77 +202,102 @@ def immediate_context(rule, deviations, markers=None):
     }
 
 
-def _send_immediate(rule, events, log=None):
+def _queue_messages(rule, events, log):
     deviations = list(dict.fromkeys(e.deviation for e in events))
     markers = {e.deviation_id: e for e in events}  # the latest event per deviation (events are in time order)
-    problems = []
+    problems, errors = [], []
     routed = recipients.resolve(rule, deviations, problems)
-    _record_unreached(rule, AlertModeChoices.IMMEDIATE, deviations, routed, problems, log or logger)
+    _record_unreached(rule, AlertModeChoices.IMMEDIATE, deviations, routed, problems, log)
     logs = []
     for address, items in routed.items():
-        subject, text, html = render("immediate", immediate_context(rule, items, markers), rule)
-        logs.append(delivery.queue_and_send(rule, AlertModeChoices.IMMEDIATE, address, subject, text, html, items))
+        subject, text, html = render("immediate", immediate_context(rule, items, markers), rule, errors)
+        logs.append(delivery.queue(rule, AlertModeChoices.IMMEDIATE, address, subject, text, html, items))
+    _record_template_errors(rule, AlertModeChoices.IMMEDIATE, errors, log)
     return logs
+
+
+def _queue_immediate(rule, now, log):
+    """Queue one rule's due emails and move its cursor on. Returns (logs, events held, when to run again or None)."""
+    events = pending_events(rule, now)
+    if not events:
+        rule.last_immediate_at = now
+        rule.save(update_fields=["last_immediate_at"])
+        return [], 0, None
+    again = []
+    throttle = datetime.timedelta(minutes=rule.throttle_minutes)
+    ready = [e for e in events if e.time <= now - throttle]
+    young = [e for e in events if e.time > now - throttle]
+    if young:
+        again.append(min(e.time for e in young) + throttle)
+    if rule.in_quiet_hours(now):
+        to_send = [e for e in ready if e.deviation.severity == SeverityChoices.CRITICAL]
+        waiting = [e for e in ready if e.deviation.severity != SeverityChoices.CRITICAL]
+        if waiting:
+            again.append(rule.quiet_hours_end_after(now))
+    else:
+        to_send, waiting = ready, []
+    logs = _queue_messages(rule, to_send, log) if to_send else []
+    # Advance the cursor only past what is fully handled; held/young events stay pending.
+    remaining = waiting + young
+    rule.last_immediate_at = (min(e.time for e in remaining) - datetime.timedelta(microseconds=1)) if remaining \
+        else now
+    rule.save(update_fields=["last_immediate_at"])
+    return logs, len(waiting), min(again, default=None)
 
 
 def dispatch_immediate(now=None, log=None):
     now = now or timezone.now()
     log = log or logger
     sent = held = 0
-    reschedule = None
-    for rule in AlertRule.objects.filter(enabled=True, mode=AlertModeChoices.IMMEDIATE):
-        events = pending_events(rule, now)
-        if not events:
-            rule.last_immediate_at = now
-            rule.save(update_fields=["last_immediate_at"])
+    again = []
+    for listed in list(AlertRule.objects.filter(enabled=True, mode=AlertModeChoices.IMMEDIATE)):
+        try:
+            with transaction.atomic():
+                rule = _locked(listed)
+                if rule is None:
+                    continue
+                logs, waiting, when = _queue_immediate(rule, now, log)
+        except Exception as exc:
+            _rule_failed(listed, exc, log)
             continue
-        throttle = datetime.timedelta(minutes=rule.throttle_minutes)
-        ready = [e for e in events if e.time <= now - throttle]
-        young = [e for e in events if e.time > now - throttle]
-        if young:
-            soonest = min(e.time for e in young) + throttle
-            reschedule = min(reschedule, soonest) if reschedule else soonest
-        quiet = rule.in_quiet_hours(now)
-        if quiet:
-            to_send = [e for e in ready if e.deviation.severity == SeverityChoices.CRITICAL]
-            waiting = [e for e in ready if e.deviation.severity != SeverityChoices.CRITICAL]
-            if waiting:
-                end = rule.quiet_hours_end_after(now)
-                reschedule = min(reschedule, end) if reschedule else end
-        else:
-            to_send, waiting = ready, []
-        if to_send:
-            sent += len(_send_immediate(rule, to_send, log))
-        held += len(waiting)
-        # Advance the cursor only past what is fully handled; held/young events stay pending.
-        remaining = waiting + young
-        rule.last_immediate_at = (min(e.time for e in remaining) - datetime.timedelta(microseconds=1)) if remaining \
-            else now
-        rule.save(update_fields=["last_immediate_at"])
-    if reschedule:
-        from ..jobs import ImmediateAlertJob
-
-        ImmediateAlertJob.enqueue(schedule_at=max(reschedule, now + datetime.timedelta(minutes=1)))
+        delivery.send_queued(logs)
+        sent += len(logs)
+        held += waiting
+        if when:
+            again.append(when)
+    if again:
+        _queue_run(max(min(again), now + datetime.timedelta(minutes=1)))
     log.info("Immediate alerts: %d message(s) sent, %d held", sent, held)
     return {"sent": sent, "held": held}
 
 
 # Escalation -------------------------------------------------------------------------------------------------------
 
-def escalate(now=None):
+def escalate(now=None, log=None):
     now = now or timezone.now()
     created = 0
     # Digests ignore trigger events, so only immediate rules escalate.
     for rule in AlertRule.objects.filter(enabled=True, mode=AlertModeChoices.IMMEDIATE):
         if AlertTriggerChoices.ESCALATION not in (rule.triggers or []):
             continue
-        cutoff = now - datetime.timedelta(hours=rule.escalation_hours)
-        qs = rule_queryset(rule).filter(status__in=(S.OPEN, S.STALE), first_seen__lte=cutoff)
-        for deviation in qs:
-            if not deviation.events.filter(event=E.ESCALATED, data__rule=rule.pk).exists():
-                deviation.log_event(E.ESCALATED, note=f"Open for more than {rule.escalation_hours} hours "
-                                                      f"(rule '{rule}').", data={"rule": rule.pk})
-                created += 1
+        try:
+            with transaction.atomic():
+                count = _escalate_rule(rule, now)
+        except Exception as exc:
+            _rule_failed(rule, exc, log or logger)
+        else:
+            created += count
+    return created
+
+
+def _escalate_rule(rule, now):
+    created = 0
+    cutoff = now - datetime.timedelta(hours=rule.escalation_hours)
+    for deviation in rule_queryset(rule).filter(status__in=(S.OPEN, S.STALE), first_seen__lte=cutoff):
+        if not deviation.events.filter(event=E.ESCALATED, data__rule=rule.pk).exists():
+            deviation.log_event(E.ESCALATED, note=f"Open for more than {rule.escalation_hours} hours "
+                                                  f"(rule '{rule}').", data={"rule": rule.pk})
+            created += 1
     return created
 
 
@@ -332,7 +405,7 @@ def digest_context(rule, deviations, since, now):
     from .rendering import absolute
 
     return {
-        "rule": rule,
+        "rule": rule_values(rule),
         "rule_url": absolute(rule.get_absolute_url()) if rule.pk else "",
         "since": since.astimezone(rule.tz),
         "now": now.astimezone(rule.tz),
@@ -361,12 +434,18 @@ def digest_context(rule, deviations, since, now):
 
 
 def send_digest(rule, now=None, force=False, log=None):
-    now = now or timezone.now()
+    with transaction.atomic():
+        logs = _queue_digest(rule, now or timezone.now(), force, log or logger)
+    delivery.send_queued(logs)
+    return logs
+
+
+def _queue_digest(rule, now, force, log):
     since = rule.last_digest_at or (now - datetime.timedelta(days=1))
     base = rule_queryset(rule).filter(
         Q(status__in=OPEN_STATES) | Q(status__in=(S.RESOLVED, S.APPLIED), status_changed__gt=since))
     deviations = list(base)
-    problems = []
+    problems, errors = [], []
     routed = recipients.resolve(rule, deviations, problems)
     logs = []
     overall = digest_context(rule, deviations, since, now) if deviations else None
@@ -378,13 +457,13 @@ def send_digest(rule, now=None, force=False, log=None):
             error=f"Nothing new or closed since {since.astimezone(rule.tz):%Y-%m-%d %H:%M %Z}.")
         routed = {}
     else:
-        _record_unreached(rule, AlertModeChoices.DIGEST, deviations, routed, problems, log or logger)
+        _record_unreached(rule, AlertModeChoices.DIGEST, deviations, routed, problems, log)
     for address, items in routed.items():
         context = digest_context(rule, items, since, now)
         context.pop("_counts")
-        subject, text, html = render("digest", context, rule)
-        logs.append(delivery.queue_and_send(rule, AlertModeChoices.DIGEST, address, subject, text, html,
-                                            [d for d in items]))
+        subject, text, html = render("digest", context, rule, errors)
+        logs.append(delivery.queue(rule, AlertModeChoices.DIGEST, address, subject, text, html, items))
+    _record_template_errors(rule, AlertModeChoices.DIGEST, errors, log)
     if force:
         # "Send digest now" is extra: the scheduled digest still covers the same window and compares with the same
         # counts, so nothing new is used up.
@@ -403,15 +482,25 @@ def dispatch_due(now=None, log=None):
     """Called by the 5-minute scheduler job."""
     now = now or timezone.now()
     log = log or logger
-    escalated = escalate(now)
+    escalated = escalate(now, log)
     digests = 0
-    for rule in AlertRule.objects.filter(enabled=True, mode=AlertModeChoices.DIGEST):
-        if rule.next_digest_at is None:
-            rule.next_digest_at = next_digest_time(rule, now)
-            rule.save(update_fields=["next_digest_at"])
+    for listed in list(AlertRule.objects.filter(enabled=True, mode=AlertModeChoices.DIGEST)):
+        try:
+            with transaction.atomic():
+                rule = _locked(listed)
+                if rule is None:
+                    continue
+                logs = []
+                if rule.next_digest_at is None:
+                    rule.next_digest_at = next_digest_time(rule, now)
+                    rule.save(update_fields=["next_digest_at"])
+                elif rule.next_digest_at <= now:
+                    logs = _queue_digest(rule, now, False, log)
+        except Exception as exc:
+            _rule_failed(listed, exc, log)
             continue
-        if rule.next_digest_at <= now:
-            digests += len(send_digest(rule, now, log=log))
+        delivery.send_queued(logs)
+        digests += len(logs)
     immediate = dispatch_immediate(now, log)
     retried = delivery.retry_failed(now)
     summary = {"escalated": escalated, "digest_messages": digests, "retried": retried, **immediate}
@@ -433,5 +522,8 @@ def send_rule_test(rule, user):
         deviations = list(rule_queryset(rule).filter(status__in=(S.OPEN, S.STALE)).order_by("-last_seen")[:10])
         context = immediate_context(rule, deviations)
         kind = "immediate"
-    subject, text, html = render(kind, context, rule)
+    errors = []
+    subject, text, html = render(kind, context, rule, errors)
+    if errors:
+        raise ValueError(f"This rule's wording has an error. {' '.join(errors)}")
     return delivery.queue_and_send(rule, "test", user.email, f"[TEST] {subject}", text, html, deviations[:200])
