@@ -2,17 +2,21 @@
 import datetime
 import logging
 
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 
 from netbox.jobs import JobRunner, system_job
+from rq.timeouts import JobTimeoutException
 
 from .branching import on_main
 from .choices import DataSourceTypeChoices, ScheduleTypeChoices, SnapshotPurposeChoices, SnapshotStatusChoices
-from .constants import COLLECT_QUEUE, plugin_setting
+from .constants import (
+    COLLECT_QUEUE, JOB_LOST_MARGIN_MINUTES, OPEN_SNAPSHOT_HOURS, QUEUED_SNAPSHOT_HOURS, plugin_setting,
+)
 from .secrets.masking import SecretMaskingFilter, install_log_filter
 
 logger = logging.getLogger("netbox_drift.jobs")
+ACTIVE_JOB = ("pending", "scheduled", "running")
 
 
 class FormatMessageFilter(logging.Filter):
@@ -53,18 +57,20 @@ class ProcessSnapshotJob(DriftJob):
         name = "Drift: process snapshot"
 
     def run(self, snapshot_id=None, *args, **kwargs):
-        from .engine.processing import fail_snapshot, process_snapshot
+        from .engine.processing import fail_snapshot, process_snapshot, source_lock
         from .models import Snapshot
 
-        snapshot = Snapshot.objects.select_related("data_source").get(pk=snapshot_id or self.job.object_id)
-        if snapshot.status not in (SnapshotStatusChoices.QUEUED, SnapshotStatusChoices.PROCESSING):
-            self.logger.warning("Snapshot %s is %s; nothing to do.", snapshot.pk, snapshot.status)
-            return
-        try:
-            counts = process_snapshot(snapshot, self.logger)
-        except Exception as exc:
-            fail_snapshot(snapshot, f"Processing failed: {type(exc).__name__}: {exc}")
-            raise
+        snapshots = Snapshot.objects.select_related("data_source").filter(pk=snapshot_id or self.job.object_id)
+        with source_lock(snapshots.get().data_source_id):
+            snapshot = snapshots.get()  # as it is now: another job may have processed it while this one waited
+            if snapshot.status not in (SnapshotStatusChoices.QUEUED, SnapshotStatusChoices.PROCESSING):
+                self.logger.warning("Snapshot %s is %s; nothing to do.", snapshot.pk, snapshot.status)
+                return
+            try:
+                counts = process_snapshot(snapshot, self.logger)
+            except Exception as exc:
+                fail_snapshot(snapshot, f"Processing failed: {type(exc).__name__}: {exc}")
+                raise
         self.job.data = counts
 
 
@@ -193,36 +199,168 @@ def next_run_after(source, now):
     return None
 
 
+def _rq_job(job):
+    import django_rq
+
+    return django_rq.get_queue(job.queue_name or "default").fetch_job(str(job.job_id))
+
+
+def lost_reason(job, now):
+    """
+    Why a job that NetBox lists as pending, scheduled or running will never finish, or "". NetBox only updates that
+    status from the worker, so it stays for ever when the worker is killed or Redis loses the job. A job waiting its turn is
+    never lost.
+    """
+    from django.conf import settings
+
+    margin = datetime.timedelta(minutes=JOB_LOST_MARGIN_MINUTES)
+    rq_job = _rq_job(job)
+    if rq_job is None:
+        latest = max(filter(None, (job.created, job.scheduled, job.started)))
+        return "it is no longer in the job queue" if now - latest > margin else ""
+    status = str(getattr(rq_job.get_status(), "value", ""))
+    if status in ("queued", "deferred", "scheduled"):
+        return ""
+    if status in ("failed", "stopped", "canceled", "finished"):
+        return "its worker stopped before it finished"
+    limit = int(rq_job.timeout or getattr(settings, "RQ_DEFAULT_TIMEOUT", 300))
+    if job.started and limit > 0 and now - job.started > datetime.timedelta(seconds=limit) + margin:
+        return f"it is still marked as running well after its time limit of {round(limit / 60)} minutes"
+    return ""
+
+
+def collection_running(source, now, log=logger):
+    """
+    Whether a full collection of this source is queued or running. Lost ones are closed, with the reason as the
+    source's last error, so they don't stop it being collected again.
+    """
+    from core.models import Job
+
+    from .models import DataSource
+
+    running = False
+    for job in Job.objects.filter(name=CollectJob.name, object_id=source.pk, status__in=ACTIVE_JOB):
+        reason = lost_reason(job, now)
+        if reason:
+            job.refresh_from_db()  # it may have finished in between
+        if not reason or job.status not in ACTIVE_JOB:
+            running = running or job.status in ACTIVE_JOB
+            continue
+        message = f"Collection job {job.pk} was lost: {reason}. The next collection starts as usual."
+        job.terminate(status="errored", error=message)
+        DataSource.objects.filter(pk=source.pk).update(last_error=message,
+                                                       consecutive_failures=F("consecutive_failures") + 1)
+        log.error("%s: %s", source, message)
+    return running
+
+
+def recover_snapshots(now, log=logger):
+    """Close or queue again the snapshots nothing will finish: abandoned uploads and those whose worker stopped."""
+    from core.models import Job
+
+    from .engine.processing import fail_snapshot, source_lock
+    from .ingestion.loader import IngestError, abort_snapshot, queue_processing
+    from .models import Snapshot
+
+    summary = {"aborted": 0, "requeued": 0, "failed": 0}
+
+    def fail(snapshot, message):
+        fail_snapshot(snapshot, message)
+        summary["failed"] += 1
+        log.error("Snapshot %s of %s: %s", snapshot.pk, snapshot.data_source, message)
+
+    idle = now - datetime.timedelta(hours=OPEN_SNAPSHOT_HOURS)
+    for snapshot in Snapshot.objects.filter(status=SnapshotStatusChoices.OPEN, last_updated__lt=idle):
+        try:
+            abort_snapshot(snapshot, f"Aborted: nothing was uploaded for {OPEN_SNAPSHOT_HOURS} hours and it was never "
+                                     f"committed.")
+        except IngestError:
+            continue  # committed or aborted in between
+        summary["aborted"] += 1
+        log.warning("Snapshot %s of %s: upload abandoned, aborted.", snapshot.pk, snapshot.data_source)
+
+    for snapshot in Snapshot.objects.filter(status=SnapshotStatusChoices.PROCESSING).select_related("data_source"):
+        # Its worker holds the source's lock until it is done, or gone.
+        with source_lock(snapshot.data_source_id, wait=False) as free:
+            if free and Snapshot.objects.filter(pk=snapshot.pk, status=SnapshotStatusChoices.PROCESSING).exists():
+                fail(snapshot, "Processing stopped part-way: its worker was stopped or ran out of memory. Use "
+                               "Reprocess to try again.")
+
+    margin = now - datetime.timedelta(minutes=JOB_LOST_MARGIN_MINUTES)
+    for snapshot in Snapshot.objects.filter(status=SnapshotStatusChoices.QUEUED, last_updated__lt=margin) \
+            .select_related("data_source"):
+        old = now - snapshot.last_updated > datetime.timedelta(hours=QUEUED_SNAPSHOT_HOURS)
+        if snapshot.purpose == SnapshotPurposeChoices.ONBOARDING and snapshot.job_id is None:
+            if old:  # Collect now processes what it collected itself, without a job for it
+                fail(snapshot, "Not processed: the job that collected it stopped. Collect it again.")
+            continue
+        job = Job.objects.filter(pk=snapshot.job_id).first()
+        if job is not None and job.status in ACTIVE_JOB and not lost_reason(job, now):
+            continue
+        if not Snapshot.objects.filter(pk=snapshot.pk, status=SnapshotStatusChoices.QUEUED).exists():
+            continue
+        if job is not None and job.status in ACTIVE_JOB:
+            job.terminate(status="errored", error="The job was lost; its snapshot was queued again or closed.")
+        if old:
+            fail(snapshot, f"Not processed within {QUEUED_SNAPSHOT_HOURS} hours: its job was lost. Use Reprocess to "
+                           f"try again.")
+        else:
+            queue_processing(snapshot)
+            summary["requeued"] += 1
+            log.warning("Snapshot %s of %s: its job was lost, queued again.", snapshot.pk, snapshot.data_source)
+    return summary
+
+
 @system_job(interval=5)
 class SchedulerJob(DriftJob):
-    """Every 5 minutes: start due collectors, dispatch immediate alerts and due digests, retry failed sends."""
+    """
+    Every 5 minutes: start due collectors, recover lost snapshots, dispatch immediate alerts and due digests, retry
+    failed sends. Each part runs whatever happens to the others; the job ends as errored when one failed.
+    """
 
     class Meta:
         name = "Drift: scheduler"
 
     def run(self, *args, **kwargs):
-        from core.models import Job
-
         from .alerts.dispatch import dispatch_due
+        from .alerts.system import dispatch_system
         from .engine import lifecycle
         from .models import DataSource
 
         now = timezone.now()
-        for source in DataSource.objects.filter(enabled=True).exclude(schedule_type=ScheduleTypeChoices.MANUAL):
-            if not collector_due(source, now):
-                continue
-            running = Job.objects.filter(name=CollectJob.name, object_id=source.pk,
-                                         status__in=("pending", "scheduled", "running")).exists()
-            if not running:
-                CollectJob.enqueue_for(source)
-                self.logger.info("Queued collection for %s", source)
-            DataSource.objects.filter(pk=source.pk).update(next_run=next_run_after(source, now))
-        lifecycle.refresh_suppressions()
-        summary = dispatch_due(now, self.logger)
-        from .alerts.system import dispatch_system
+        failed = []
 
-        summary["system"] = dispatch_system(now, self.logger)  # credential reminders and data source errors
+        def step(name, func, *args):
+            try:
+                return func(*args)
+            except JobTimeoutException:
+                raise
+            except Exception as exc:
+                self.logger.exception("%s failed", name)
+                failed.append(f"{name} ({type(exc).__name__})")  # details are in the log
+                return None
+
+        for source in DataSource.objects.filter(enabled=True).exclude(schedule_type=ScheduleTypeChoices.MANUAL):
+            step(f"Scheduling {source}", self.start_if_due, source, now)
+        snapshots = step("Recovering snapshots", recover_snapshots, now, self.logger)
+        step("Refreshing suppressions", lifecycle.refresh_suppressions)
+        summary = step("Sending alerts", dispatch_due, now, self.logger) or {}
+        # Credential reminders and data source errors
+        summary["system"] = step("Sending system alerts", dispatch_system, now, self.logger)
+        summary["snapshots"] = snapshots
         self.job.data = summary
+        if failed:
+            raise RuntimeError(f"{len(failed)} part(s) failed, the rest ran: {'; '.join(failed)}"[:1000])
+
+    def start_if_due(self, source, now):
+        from .models import DataSource
+
+        if not collector_due(source, now):
+            return
+        if not collection_running(source, now, self.logger):
+            CollectJob.enqueue_for(source)
+            self.logger.info("Queued collection for %s", source)
+        DataSource.objects.filter(pk=source.pk).update(next_run=next_run_after(source, now))
 
 
 @system_job(interval=24 * 60)

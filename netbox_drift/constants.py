@@ -55,6 +55,12 @@ UI_SETTINGS = (
 )
 # A fallback source of truth takes over for an object when the primary hasn't reported it for this long.
 OWNERSHIP_STALE_DAYS = 7
+# A background job still unfinished this long after its time limit is taken as lost: its worker stopped.
+JOB_LOST_MARGIN_MINUTES = 10
+# A chunked upload that has received nothing for this long is aborted.
+OPEN_SNAPSHOT_HOURS = 24
+# A queued snapshot whose job was lost is queued again, unless it is older than this: then it is marked failed.
+QUEUED_SNAPSHOT_HOURS = 24
 # Longest command response kept in the SSH session log; longer output is cut and marked truncated.
 SSH_LOG_OUTPUT_LIMIT = 1024 * 1024
 _SETTINGS_TTL = 30  # seconds; other worker processes pick up a saved change within this time
