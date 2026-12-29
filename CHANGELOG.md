@@ -99,6 +99,7 @@ Ingestion and background jobs:
 - Fixed: overlapping chunked uploads lost counts or added to a committed snapshot.
 - Collections, uploads and snapshots whose worker stopped are closed or queued again, instead of blocking their source.
   Jobs now end at their time limit, and one failing part of the scheduler doesn't stop the others.
+- vCenter collections and snapshot processing may run for 30 minutes instead of 5.
 
 Alerts and forms:
 

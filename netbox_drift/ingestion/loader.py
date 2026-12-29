@@ -2,11 +2,13 @@
 import datetime
 import ipaddress
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from ..choices import SnapshotPurposeChoices, SnapshotStatusChoices
+from ..constants import LONG_JOB_SECONDS
 from ..engine import normalise
 from ..models import Observation, Snapshot, key_string
 from .schema import unknown_field_warnings, validate_batch, validate_envelope
@@ -244,6 +246,7 @@ def abort_snapshot(snapshot, note=""):
 def queue_processing(snapshot, user=None):
     from ..jobs import ProcessSnapshotJob
 
-    job = ProcessSnapshotJob.enqueue(instance=snapshot, user=user, snapshot_id=snapshot.pk)
+    job = ProcessSnapshotJob.enqueue(instance=snapshot, user=user, snapshot_id=snapshot.pk,
+                                     job_timeout=max(settings.RQ_DEFAULT_TIMEOUT, LONG_JOB_SECONDS))
     Snapshot.objects.filter(pk=snapshot.pk).update(job_id=job.pk)
     return job

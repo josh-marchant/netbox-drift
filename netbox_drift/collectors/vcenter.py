@@ -18,6 +18,7 @@ import ssl
 from rq.timeouts import BaseTimeoutException
 
 from ..choices import CredentialTypeChoices as C
+from ..constants import LONG_JOB_SECONDS
 from ..engine import normalise
 from ..engine.normalise import permitted
 from ..secrets import resolve_secrets, sanitise, secret_scope
@@ -233,6 +234,13 @@ class VCenterCollector(Collector):
         self.clusters = []
         self.excluded_vms = []
         self.partial_types = set()  # object types not read in full: deviations about them aren't closed
+
+    @staticmethod
+    def time_limit(source):
+        """Seconds the collect job may run. How many hosts and VMs there are isn't known beforehand."""
+        from django.conf import settings
+
+        return max(settings.RQ_DEFAULT_TIMEOUT, LONG_JOB_SECONDS)
 
     @property
     def host_nics(self):

@@ -424,7 +424,7 @@ class CollectorTests(TestCase):
         vcenter = DataSource.objects.create(name="vc-limit", type="vcenter", parameters={"host": "h"})
         with mock.patch.object(CollectJob, "enqueue") as enqueue:
             CollectJob.enqueue_for(vcenter)
-        self.assertNotIn("job_timeout", enqueue.call_args.kwargs)
+        self.assertEqual(enqueue.call_args.kwargs["job_timeout"], 30 * 60)  # its size isn't known beforehand
 
 
 class KeyOnlySSHServer:
@@ -549,7 +549,7 @@ class SSHKeyLoginTests(TestCase):
     def test_napalm_logs_in_with_the_stored_key(self):
         for encoding in (serialization.PrivateFormat.OpenSSH, serialization.PrivateFormat.PKCS8):
             for passphrase in (None, "pass phrase"):
-                with self.subTest(encoding=encoding.name, passphrase=bool(passphrase)):
+                with self.subTest(encoding=str(encoding), passphrase=bool(passphrase)):
                     secrets = {"private_key": self.pem(self.key, encoding, passphrase), "key_passphrase": passphrase}
                     for driver in ("napalm:ios", "napalm:junos"):
                         with self.subTest(driver=driver):
