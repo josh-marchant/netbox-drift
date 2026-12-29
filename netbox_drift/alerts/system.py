@@ -10,6 +10,7 @@ import datetime
 import logging
 
 from django.utils import timezone
+from rq.timeouts import JobTimeoutException
 
 from ..choices import (
     DataSourceTypeChoices, NotificationModeChoices as M, NotificationStatusChoices, ScheduleTypeChoices,
@@ -362,6 +363,8 @@ def dispatch_system(now=None, log=None):
                        ("credential_messages", lambda: check_credentials(now, config))):
         try:
             summary[name] = step()
+        except JobTimeoutException:
+            raise
         except Exception:
             log.exception("System alerts: %s failed", name)
             summary[name] = "error"

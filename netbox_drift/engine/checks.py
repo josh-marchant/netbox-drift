@@ -11,6 +11,7 @@ from decimal import Decimal
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
+from rq.timeouts import JobTimeoutException
 
 from .. import domains
 from ..choices import DataSourceTypeChoices, DeviationKindChoices, SeverityChoices
@@ -810,6 +811,8 @@ class Evaluator:
                 # A savepoint keeps a failed query from aborting the surrounding transaction.
                 with transaction.atomic():
                     handler(obs, match.obj, parent)
+        except JobTimeoutException:
+            raise
         except Exception as exc:  # keep one bad observation from failing the whole snapshot
             logger.exception("Check evaluation failed for observation %s", obs.pk)
             obs._failed = True  # not checked: processing.Unchecked keeps its deviations

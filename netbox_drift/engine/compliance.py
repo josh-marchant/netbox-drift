@@ -8,6 +8,7 @@ import re
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils.module_loading import import_string
+from rq.timeouts import JobTimeoutException
 
 from ..choices import ComplianceConditionChoices, DeviationKindChoices
 from . import messages as msg
@@ -156,6 +157,8 @@ def evaluate_all(rule_ids=None, logger=None):
                 (logger or log).warning("%s: not evaluated, its filter is invalid (%s). Its open deviations are kept.",
                                         rule, exc)
                 continue
+            except JobTimeoutException:
+                raise
             except Exception as exc:
                 log.exception("Compliance rule %s failed", rule)
                 if logger:

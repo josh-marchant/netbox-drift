@@ -9,6 +9,7 @@ there's never a round to repeat: the check after applying only confirms.
 import logging
 
 from django.contrib.contenttypes.models import ContentType
+from rq.timeouts import JobTimeoutException
 
 from ..choices import SnapshotStatusChoices
 from ..constants import plugin_setting
@@ -206,6 +207,8 @@ def run_collection(obj, extra_source_ids=(), log=None, after_run=None, user=None
                 process_snapshot(snapshot, log)
             except Exception as exc:  # recorded on the snapshot; carry on with the other sources
                 fail_snapshot(snapshot, f"Processing failed: {type(exc).__name__}: {exc}")
+                if isinstance(exc, JobTimeoutException):  # the job is out of time: no other source gets a turn
+                    raise
             snapshot.refresh_from_db()
         data["results"].append(source_result(source, snapshot))
     if not any(r["ok"] for r in data["results"]):

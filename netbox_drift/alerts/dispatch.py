@@ -6,6 +6,7 @@ from collections import Counter
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
+from rq.timeouts import JobTimeoutException
 
 from ..choices import (
     AlertModeChoices, AlertTriggerChoices, DeviationEventChoices as E, DeviationStatusChoices as S,
@@ -257,6 +258,8 @@ def dispatch_immediate(now=None, log=None):
                 if rule is None:
                     continue
                 logs, waiting, when = _queue_immediate(rule, now, log)
+        except JobTimeoutException:
+            raise
         except Exception as exc:
             _rule_failed(listed, exc, log)
             continue
@@ -283,6 +286,8 @@ def escalate(now=None, log=None):
         try:
             with transaction.atomic():
                 count = _escalate_rule(rule, now)
+        except JobTimeoutException:
+            raise
         except Exception as exc:
             _rule_failed(rule, exc, log or logger)
         else:
@@ -496,6 +501,8 @@ def dispatch_due(now=None, log=None):
                     rule.save(update_fields=["next_digest_at"])
                 elif rule.next_digest_at <= now:
                     logs = _queue_digest(rule, now, False, log)
+        except JobTimeoutException:
+            raise
         except Exception as exc:
             _rule_failed(listed, exc, log)
             continue
