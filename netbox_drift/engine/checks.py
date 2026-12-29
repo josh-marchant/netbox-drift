@@ -33,6 +33,64 @@ INTERFACE_MODES = {
 }
 
 
+# Fields a source can report as empty (no description, routed port, not in a LAG); for every other one an empty value,
+# like null for all of them, means the source couldn't read it.
+MAY_BE_EMPTY = {"description", "mode", "lag", "untagged_vlan", "tagged_vlans", "vlan", "vrf", "auth_type", "auth_cipher"}
+
+
+def reported(name, value):
+    """Whether an observed field value says anything: null, or empty where that makes no sense, isn't a report."""
+    if value is None:
+        return False
+    return name in MAY_BE_EMPTY or not isinstance(value, str) or bool(value.strip())
+
+
+def reported_enabled(data):
+    """An interface's admin state for the fix creating it: on unless the source says otherwise."""
+    value = data.get("enabled")
+    if isinstance(value, str):
+        return value.strip().lower() in ("", "true", "up", "enabled", "1", "yes")
+    return True if value is None else bool(value)
+
+
+def only(queryset):
+    """The one object a name stands for; None when there's none, or several to choose between."""
+    hits = list(queryset[:2])
+    return hits[0] if len(hits) == 1 else None
+
+
+class InvalidFilter(Exception):
+    """A stored filter NetBox no longer accepts (the site it names was deleted): it would match everything."""
+
+
+def strict_filter(filterset, params, queryset):
+    """Filter a queryset by stored filter parameters, raising InvalidFilter where NetBox would ignore a bad one."""
+    from django.http import QueryDict
+    from extras.models import SavedFilter
+
+    data = QueryDict(mutable=True)
+    for key, value in (params or {}).items():
+        if key not in PAGE_PARAMS:
+            data.setlist(key, [str(v) for v in (value if isinstance(value, (list, tuple)) else [value])
+                               if v is not None])
+    saved = {("slug", v) for v in data.getlist("filter")} | {("pk", v) for v in data.getlist("filter_id")}
+    for field_name, value in saved:
+        if (field_name == "pk" and not value.isdigit()) or not SavedFilter.objects.filter(**{field_name: value}).exists():
+            raise InvalidFilter(f"saved filter {value} doesn't exist")
+    result = filterset(data, queryset)
+    unknown = sorted(k for k in result.data if k not in result.filters)
+    if unknown:
+        raise InvalidFilter(f"unknown filter {', '.join(unknown)}")
+    if not result.is_valid():
+        raise InvalidFilter("; ".join(f"{name}: {' '.join(str(e) for e in errors)}"
+                                      for name, errors in result.errors.items()))
+    return result.qs
+
+
+# List page parameters that come along when a filter is copied from the address bar or an API URL.
+PAGE_PARAMS = {"page", "per_page", "sort", "export", "limit", "offset", "ordering", "format", "brief", "fields", "omit"}
+
+
 def _is_adapter_record(interface):
     """An interface recording an OS-named physical adapter (vmnicN), as opposed to vmk/vusb/virtual ones."""
     return (str(getattr(interface, "type", "")) not in ("virtual", "lag", "bridge")

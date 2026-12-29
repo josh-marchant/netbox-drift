@@ -2,14 +2,18 @@
 Compliance rules evaluated against NetBox alone. Conditions are either a filter set (matching objects violate the
 rule) or a function from this vetted library; user-supplied Python is never executed.
 """
+import logging
 import re
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.utils.module_loading import import_string
 
 from ..choices import ComplianceConditionChoices, DeviationKindChoices
 from . import messages as msg
-from .checks import Detection, context_for, nb_key
+from .checks import Detection, InvalidFilter, context_for, nb_key, strict_filter
+
+log = logging.getLogger("netbox_drift.engine")
 
 
 def _no_primary_ip(qs, params):
@@ -81,10 +85,32 @@ def _filterset_class(model):
         return None
 
 
+# The words replaced in a rule's message, and nothing else: a template never reaches into the object.
+PLACEHOLDERS = ("object", "detail", "rule")
+_PLACEHOLDER = re.compile(r"\{(" + "|".join(PLACEHOLDERS) + r")\}")
+
+
+def render_message(template, **values):
+    """Replace {object}, {detail} and {rule} in one pass (a value's own braces stay). Anything else is left as is."""
+    return _PLACEHOLDER.sub(lambda m: str(values.get(m.group(1), "")), template)
+
+
+def _is_public(model):
+    from core.models import ObjectType
+
+    return ObjectType.objects.public().filter(app_label=model._meta.app_label, model=model._meta.model_name).exists()
+
+
 def validate_rule(rule):
+    unknown = re.findall(r"\{[^{}]*\}", _PLACEHOLDER.sub("", rule.message_template or ""))
+    if unknown:
+        allowed = ", ".join(f"{{{name}}}" for name in PLACEHOLDERS)
+        raise ValidationError({"message_template": f"Unknown placeholder {unknown[0]}: only {allowed} are replaced."})
     model = rule.object_type.model_class() if rule.object_type_id else None
     if model is None:
         return
+    if not _is_public(model):
+        raise ValidationError({"object_type": "Rules can't look at this object type."})
     label = f"{model._meta.app_label}.{model._meta.model_name}"
     if rule.condition_type == ComplianceConditionChoices.LIBRARY and rule.rule in RULE_LIBRARY:
         applicable = RULE_LIBRARY[rule.rule][1]
@@ -99,13 +125,17 @@ def validate_rule(rule):
         filterset = _filterset_class(model)
         if filterset is None:
             raise ValidationError({"filter": f"{label} has no filter set."})
-        fs = filterset(rule.filter, model.objects.none())
-        if not fs.is_valid():
-            raise ValidationError({"filter": f"Invalid filter: {fs.errors.as_text()}"})
+        try:
+            strict_filter(filterset, rule.filter, model.objects.none())
+        except InvalidFilter as exc:
+            raise ValidationError({"filter": f"Invalid filter: {exc}"})
 
 
 def evaluate_all(rule_ids=None, logger=None):
-    """Evaluate enabled rules, record violations and resolve deviations whose violation has gone."""
+    """
+    Evaluate enabled rules, record violations and resolve deviations whose violation has gone. A rule that can't be
+    evaluated is logged and skipped: its deviations stay open and the other rules still run.
+    """
     from .. import events as drift_events
     from ..choices import DeviationStatusChoices as S
     from ..models import ComplianceRule, Deviation
@@ -119,7 +149,18 @@ def evaluate_all(rule_ids=None, logger=None):
         for rule in rules:
             if rule.object_type.model_class() is None:
                 continue
-            detections = list(evaluate_rule(rule))
+            try:
+                with transaction.atomic():  # a failed query doesn't take the other rules with it
+                    detections = list(evaluate_rule(rule))
+            except InvalidFilter as exc:
+                (logger or log).warning("%s: not evaluated, its filter is invalid (%s). Its open deviations are kept.",
+                                        rule, exc)
+                continue
+            except Exception as exc:
+                log.exception("Compliance rule %s failed", rule)
+                if logger:
+                    logger.warning("%s: not evaluated (%s). Its open deviations are kept.", rule, type(exc).__name__)
+                continue
             result, produced = lifecycle.record_all(detections)
             for deviation in Deviation.objects.filter(compliance_rule=rule, status__in=S.ACTIVE).exclude(
                     fingerprint__in=produced):
@@ -149,7 +190,7 @@ def evaluate_rule(rule):
     qs = model.objects.all()
     if rule.filter:
         filterset = _filterset_class(model)
-        qs = filterset(rule.filter, qs).qs if filterset else qs.none()
+        qs = strict_filter(filterset, rule.filter, qs) if filterset else qs.none()
     if rule.condition_type == ComplianceConditionChoices.FILTER:
         violations = ((obj, "") for obj in qs)
     else:
@@ -157,10 +198,7 @@ def evaluate_rule(rule):
     template = rule.message_template or "{object} violates {rule}."
     short = _builtin_wording(rule)
     for obj, detail in violations:
-        try:
-            message = template.format(object=obj, detail=detail, rule=rule.name)
-        except (KeyError, IndexError, ValueError):
-            message = f"{obj} violates {rule.name}."
+        message = render_message(template, object=obj, detail=detail, rule=rule.name)
         parts = msg.parts(message)
         if short is not None:
             values = {"detail": detail, **(rule.parameters or {})}
