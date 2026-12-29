@@ -78,8 +78,10 @@ class DriftConfig(PluginConfig):
     def ready(self):
         super().ready()
         from . import branching, events, jobs, signals, widgets  # noqa: F401
+        from .secrets.masking import install_record_masking
         from .views import tabs  # noqa: F401
 
+        install_record_masking()
         branching.register()
         events.register()
 
