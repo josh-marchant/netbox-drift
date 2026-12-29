@@ -464,6 +464,42 @@ class RedrawTests(CredentialTestCase):
         self.assertFalse(redrawn["enabled"].value())
 
 
+class GenericObjectTests(CredentialTestCase):
+    user_permissions = ("netbox_drift.view_credentialassignment", "netbox_drift.view_observation")
+
+    def test_deleted_and_hidden_targets(self):
+        credential = make_credential("c")
+        shown, hidden, gone = (Site.objects.create(name=n, slug=n) for n in ("shown", "hidden", "gone"))
+        ids = {s.name: CredentialAssignment.objects.create(credential=credential, scope=s).pk
+               for s in (shown, hidden, gone)}
+        gone_id = gone.pk
+        gone.delete()
+        self.allow("view", Site, name="shown")
+        response = self.api().get(reverse(f"{API}:credentialassignment-list"))
+        self.assertEqual(response.status_code, 200)
+        scopes = {row["id"]: row["scope"] for row in response.json()["results"]}
+        self.assertEqual(scopes[ids["shown"]]["display"], "shown")
+        self.assertTrue(scopes[ids["shown"]]["url"])
+        if ids["gone"] in scopes:
+            self.assertEqual(scopes[ids["gone"]], {"id": gone_id, "object_type": "dcim.site", "display": None})
+        self.assertEqual(scopes[ids["hidden"]], {"id": hidden.pk, "object_type": "dcim.site", "display": None})
+
+    def test_same_target_is_read_once(self):
+        fx = Fixtures()
+        self.allow("view", Device)
+        ingest_and_process(make_source(), device_envelope(fx, key="k"))
+        from ..api.serializers import GenericObjectField
+        from ..models import Observation
+
+        observation = Observation.objects.filter(obs_type="device", matched_id__isnull=False).first()
+        field = GenericObjectField("matched_type", "matched_id")
+        field._context = {"request": mock.Mock(user=self.user, build_absolute_uri=lambda url: url)}
+        first = field.to_representation(observation)
+        self.assertIsNotNone(first["display"])
+        with self.assertNumQueries(0):
+            self.assertEqual(field.to_representation(observation), first)
+
+
 class KeyringTests(CredentialTestCase):
     def test_latest_version_is_the_highest_number(self):
         ring = {"9": TEST_KEK, "10": TEST_KEK_2}
@@ -493,3 +529,18 @@ class KeyringTests(CredentialTestCase):
             self.assertEqual(backend.get(Credential(type="snmp_v2c", **where)), {"community": "abc"})
             backend.get(Credential(type="snmp_v2c", **where))
             self.assertEqual(client.return_value.get_secret.call_count, 2)
+
+
+class ComplianceRuleTests(CredentialTestCase):
+    user_permissions = ("netbox_drift.add_compliancerule", "netbox_drift.view_compliancerule")
+
+    def test_only_public_object_types(self):
+        body = {"name": "r", "condition_type": "filter", "filter": {"name": ["x"]}}
+        url = reverse(f"{API}:compliancerule-list")
+        private = ObjectType.objects.exclude(pk__in=ObjectType.objects.public()).get(app_label="auth",
+                                                                                    model="permission")
+        refused = self.api().post(url, {**body, "object_type": f"{private.app_label}.{private.model}"}, format="json")
+        self.assertEqual(refused.status_code, 400, refused.content)
+        self.assertIn("object_type", refused.json())
+        self.assertEqual(self.api().post(url, {**body, "object_type": "dcim.site"}, format="json").status_code, 201)
+        self.assertEqual(ComplianceRule.objects.filter(name="r").count(), 1)

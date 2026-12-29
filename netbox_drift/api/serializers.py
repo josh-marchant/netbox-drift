@@ -7,6 +7,7 @@ from rest_framework import serializers
 from core.models import ObjectType
 from netbox.api.fields import ContentTypeField
 from netbox.api.serializers import NetBoxModelSerializer
+from utilities.permissions import get_permission_for_model
 
 from ..choices import CredentialTypeChoices
 from ..models import (
@@ -37,14 +38,33 @@ class GenericObjectField(serializers.Field):
         ct_id, obj_id = getattr(instance, f"{self.ct_field}_id"), getattr(instance, self.id_field)
         if not ct_id or not obj_id:
             return None
-        ct = ContentType.objects.get_for_id(ct_id)
-        obj = ct.get_object_for_this_type(pk=obj_id) if ct.model_class() else None
-        if obj is None:
-            return {"id": obj_id, "object_type": f"{ct.app_label}.{ct.model}", "display": None}
+        # Lists often name the same object on many rows: read each once per response.
+        cache = self.context.setdefault("_drift_generic_objects", {})
+        if (ct_id, obj_id) not in cache:
+            cache[ct_id, obj_id] = self._describe(ContentType.objects.get_for_id(ct_id), obj_id)
+        return cache[ct_id, obj_id]
+
+    def _describe(self, ct, obj_id):
         request = self.context.get("request")
+        obj = self._visible(ct.model_class(), obj_id, getattr(request, "user", None))
+        if obj is None:  # deleted, or not something this user may see
+            return {"id": obj_id, "object_type": f"{ct.app_label}.{ct.model}", "display": None}
         url = obj.get_absolute_url() if hasattr(obj, "get_absolute_url") else None
         return {"id": obj.pk, "object_type": f"{ct.app_label}.{ct.model}", "display": str(obj),
                 "url": request.build_absolute_uri(url) if request and url else url}
+
+
+    @staticmethod
+    def _visible(model, obj_id, user):
+        if model is None:
+            return None
+        queryset = model._default_manager.all()
+        if user is not None:  # without a request (event rules) there is no user to restrict to
+            if hasattr(queryset, "restrict"):
+                queryset = queryset.restrict(user, "view")
+            elif not user.has_perm(get_permission_for_model(model, "view")):
+                return None
+        return queryset.filter(pk=obj_id).first()
 
 
 class CredentialTargetMixin:
@@ -323,7 +343,7 @@ class CheckDefinitionSerializer(NetBoxModelSerializer):
 
 class ComplianceRuleSerializer(NetBoxModelSerializer):
     url = _url("compliancerule")
-    object_type = ContentTypeField(queryset=ObjectType.objects.all())
+    object_type = ContentTypeField(queryset=ObjectType.objects.public())
 
     class Meta:
         model = ComplianceRule
@@ -332,6 +352,12 @@ class ComplianceRuleSerializer(NetBoxModelSerializer):
                   "created", "last_updated")
         read_only_fields = ("builtin",)
         brief_fields = ("id", "url", "display", "name")
+
+    def validate_object_type(self, value):
+        """As the form offers. NetBox's ContentTypeField accepts any type, whatever its queryset."""
+        if not ObjectType.objects.public().filter(pk=value.pk).exists():
+            raise serializers.ValidationError("Rules can't check this object type.")
+        return value
 
 
 class DeviationSerializer(NetBoxModelSerializer):
