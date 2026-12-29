@@ -1,4 +1,4 @@
-"""Deviation actions outside a run: return links, which statuses an action accepts, assignees."""
+"""Deviation actions outside a run: return links, which statuses an action accepts, assignees, suppression limits."""
 from django.urls import reverse
 from rest_framework.test import APIClient
 
@@ -6,7 +6,7 @@ from users.models import User
 from utilities.testing import TestCase
 
 from ..choices import DeviationStatusChoices as S
-from ..models import Deviation
+from ..models import Deviation, Suppression
 from .test_remediation import grant
 from .utils import Fixtures, device_envelope, drift_settings, find, ingest_and_process, make_source
 
@@ -128,3 +128,29 @@ class DeviationActionTests(TestCase):
         self.api.force_authenticate(self.user)
         self.assertEqual(assign(colleague), (colleague, colleague, 200))
         self.assertEqual(assign(left), (None, None, 400))
+
+    # Suppressions
+
+    def suppress(self, url_name, args=(), **data):
+        return self.client.post(reverse(f"plugins:netbox_drift:{url_name}", args=args),
+                                {"name": "MTU", "match": "object", "reason": "known", **data}, follow=True)
+
+    def test_suppressions_respect_object_permission_constraints(self):
+        grant(self.user, ["add"], Suppression, constraints={"name__startswith": "Lab"})
+        response = self.suppress("deviation_suppress", [self.mtu.pk])
+        self.assertContains(response, "Object permission constraints")
+        response = self.suppress("deviation_bulk_suppress", pk=[self.mtu.pk, self.vlan.pk], _confirm="1")
+        self.assertContains(response, "Object permission constraints")
+        self.assertFalse(Suppression.objects.exists())
+        self.assertEqual((self.status(self.mtu), self.status(self.vlan)), (S.OPEN, S.OPEN))
+        self.suppress("deviation_suppress", [self.mtu.pk], name="Lab MTU")
+        self.assertEqual(Suppression.objects.get().name, "Lab MTU")
+        self.assertEqual(self.status(self.mtu), S.SUPPRESSED)
+
+    def test_changing_a_suppression_respects_constraints(self):
+        suppression = Suppression.objects.create(name="Lab", kind="mismatch", field="mtu", reason="known")
+        grant(self.user, ["view", "change"], Suppression, constraints={"enabled": True})
+        url = reverse("plugins:netbox_drift:suppression_change", args=[suppression.pk, "disable"])
+        self.assertContains(self.client.post(url, follow=True), "Object permission constraints")
+        suppression.refresh_from_db()
+        self.assertTrue(suppression.enabled)

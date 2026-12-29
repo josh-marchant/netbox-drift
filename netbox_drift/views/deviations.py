@@ -5,6 +5,7 @@ from urllib.parse import urlencode
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.db.models import Count, Q
 from django.http import Http404, HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
@@ -12,8 +13,10 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views import View
 
+from core.signals import clear_events
 from netbox.object_actions import BulkExport, ObjectAction
 from netbox.views import generic
+from utilities.exceptions import PermissionsViolation
 from utilities.htmx import htmx_partial
 from utilities.request import safe_for_redirect
 from utilities.views import ConditionalLoginRequiredMixin, register_model_view
@@ -454,7 +457,11 @@ class DeviationSuppressView(ConditionalLoginRequiredMixin, View):
         form = SuppressForm(request.POST, match_choices=options.choices)
         if not form.is_valid():
             return self._render(request, deviation, form, options)
-        suppression = create_suppression(deviation, request.user, **form.cleaned_data)
+        try:
+            suppression = create_suppression(deviation, request.user, **form.cleaned_data)
+        except PermissionsViolation as exc:
+            messages.error(request, exc.message)
+            return self._render(request, deviation, form, options)
         messages.success(request, created_message(suppression))
         return redirect(_return_url(request, deviation))
 
@@ -526,14 +533,27 @@ class SuppressOptions:
         return options
 
 
+def _check_suppression(suppression, user, action):
+    """After saving, inside the caller's transaction: it must be one the user may add or change, as NetBox checks."""
+    if not Suppression.objects.restrict(user, action).filter(pk=suppression.pk).exists():
+        clear_events.send(sender=None)
+        violation = PermissionsViolation()
+        violation.message = f"Object permission constraints do not allow you to {action} suppression '{suppression}'."
+        raise violation
+
+
 def create_suppression(deviation, user, name, match, reason, expires_at=None):
+    """Raises PermissionsViolation, creating nothing, when the user's permission doesn't cover it."""
     from ..engine.lifecycle import refresh_suppressions
 
-    suppression = Suppression(name=name, reason=reason, expires_at=expires_at, created_by=user)
-    suppression_scope(suppression, deviation, match)
-    suppression.full_clean()
-    suppression.save()
-    refresh_suppressions()
+    with transaction.atomic():
+        suppression = Suppression(name=name, reason=reason, expires_at=expires_at, created_by=user)
+        suppression_scope(suppression, deviation, match)
+        suppression.full_clean()
+        suppression.save()
+        if user is not None:
+            _check_suppression(suppression, user, "add")
+        refresh_suppressions()
     return suppression
 
 
@@ -664,7 +684,13 @@ class SuppressionChangeView(ConditionalLoginRequiredMixin, View):
             suppression.expires_at = start + timezone.timedelta(days=self.EXTEND_DAYS)
         else:
             raise PermissionDenied("Unknown action.")
-        suppression.save()
+        try:
+            with transaction.atomic():
+                suppression.save()
+                _check_suppression(suppression, request.user, "change")
+        except PermissionsViolation as exc:
+            messages.error(request, exc.message)
+            return redirect(url)
         if action == "disable":
             messages.success(request, f"Turned off '{suppression}'. {before} deviation{'s' if before != 1 else ''} "
                                       "return to open unless another suppression covers them.")
@@ -1147,13 +1173,18 @@ class DeviationBulkSuppressView(ConditionalLoginRequiredMixin, View):
         if not form.is_valid():
             return render(request, "netbox_drift/deviation_bulk_action.html", {**context, "form": form})
         data = dict(form.cleaned_data)
-        if data["match"] != "object":
-            suppression = create_suppression(selected[0], request.user, **data)
-            messages.success(request, created_message(suppression))
-            return redirect(return_url)
-        for index, deviation in enumerate(selected):
-            name = f"{data['name']} ({index + 1})" if len(selected) > 1 else data["name"]
-            create_suppression(deviation, request.user, **{**data, "name": name[:100]})
+        try:
+            if data["match"] != "object":
+                suppression = create_suppression(selected[0], request.user, **data)
+                messages.success(request, created_message(suppression))
+                return redirect(return_url)
+            with transaction.atomic():
+                for index, deviation in enumerate(selected):
+                    name = f"{data['name']} ({index + 1})" if len(selected) > 1 else data["name"]
+                    create_suppression(deviation, request.user, **{**data, "name": name[:100]})
+        except PermissionsViolation as exc:
+            messages.error(request, exc.message)
+            return render(request, "netbox_drift/deviation_bulk_action.html", {**context, "form": form})
         messages.success(request, f"Created {len(selected)} suppression{'s' if len(selected) != 1 else ''}.")
         return redirect(return_url)
 
