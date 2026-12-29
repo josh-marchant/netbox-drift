@@ -193,6 +193,7 @@ def resolve_unseen(snapshot, evaluated_keys, produced, observed_keys, deferred=N
     result = LifecycleResult()
     source = snapshot.data_source
     site_ids = set()
+    partial = set((snapshot.scope or {}).get("partial_types") or [])  # types the source couldn't read in full
     if snapshot.complete:
         from dcim.models import Site
 
@@ -204,6 +205,9 @@ def resolve_unseen(snapshot, evaluated_keys, produced, observed_keys, deferred=N
     for deviation in candidates.iterator():
         if not snapshot.covers_type(deviation.object_type):
             continue
+        if deviation.object_type in partial and (deviation.object_type == "neighbor"  # keyed by its port, seen anyway
+                                                 or deviation.key_str not in evaluated_keys):
+            continue  # unread, not gone
         if deviation.fingerprint in covered:
             with transaction.atomic():
                 locked = Deviation.objects.select_for_update().get(pk=deviation.pk)

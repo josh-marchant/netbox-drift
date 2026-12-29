@@ -6,8 +6,14 @@ through the plugin's SiteMapping table: unmapped networks are listed and raise a
 Per device it reports the serial, model, status (offline only once past the source's offline period), role (from the
 source's role per product type), switch ports, uplinks and a Management interface carrying the LAN IP (to be primary)
 and MAC. Per network it reports the MX VLANs and their subnets, and the enabled SSIDs as Wireless LANs at the site.
+
+A failed API call is never an empty answer: without the networks or devices the run fails, a switch whose ports weren't
+read is marked interfaces_complete False, and any other type that wasn't read in full goes in the scope's partial_types.
 """
 import re
+from urllib.parse import urlsplit
+
+from rq.timeouts import BaseTimeoutException
 
 from ..choices import CredentialTypeChoices as C
 from ..engine import normalise
@@ -16,6 +22,8 @@ from .base import AuthenticationFailed, Collector, CollectorError
 
 OBJECT_TYPES = ["device", "interface", "vlan", "prefix", "ip_address", "neighbor", "wireless_lan"]
 DEFAULT_BASE_URL = "https://api.meraki.com/api/v1"
+MAX_RETRIES = 10  # per request; the SDK sends nothing at all with fewer than one
+NOT_APPLICABLE = (400, 404)  # what a per-device endpoint answers for a product that doesn't have it
 CALLER = "NetBoxDrift/1.0 NetBoxCommunity"  # Meraki user-agent format
 OFFLINE_STATUSES = ("offline", "dormant")  # dormant: not heard from for a week or more
 ONLINE_STATUSES = ("online", "alerting")  # alerting: up, with a problem the dashboard flags
@@ -68,6 +76,19 @@ def ssid_security(ssid):
     return auth_type, cipher
 
 
+def api_base_url(value):
+    """The API base URL to use (Meraki's own when empty). Anything but https would send the API key in the clear."""
+    value = str(value or DEFAULT_BASE_URL).strip().rstrip("/")
+    try:
+        parts = urlsplit(value)
+        secure = parts.scheme == "https" and bool(parts.hostname)
+    except ValueError:
+        secure = False
+    if not secure:
+        raise CollectorError("The Meraki API base URL must be a valid address starting with https://.")
+    return value
+
+
 def list_organisations(credential, base_url=None, timeout=10):
     """
     [(id, name)] of the organisations a Meraki API key can see, for the data source form. Cached for five minutes
@@ -77,7 +98,7 @@ def list_organisations(credential, base_url=None, timeout=10):
     from django.conf import settings
     from django.core.cache import cache
 
-    base_url = (base_url or DEFAULT_BASE_URL).rstrip("/")
+    base_url = api_base_url(base_url)
     version = credential.last_updated.timestamp() if credential.last_updated else ""
     cache_key = f"netbox_drift:meraki-orgs:{credential.pk}:{version}:{base_url}"
     cached = cache.get(cache_key)
@@ -97,8 +118,8 @@ def list_organisations(credential, base_url=None, timeout=10):
                                     proxies=getattr(settings, "HTTP_PROXIES", None),
                                     headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json",
                                              "User-Agent": CALLER})
-        except requests.RequestException as exc:
-            raise CollectorError(sanitise(f"Could not reach the Meraki API: {type(exc).__name__}")) from None
+        except Exception as exc:  # also what requests lets through for a malformed address
+            raise CollectorError(f"Could not reach the Meraki API: {type(exc).__name__}") from None
         if response.status_code in (401, 403):
             raise CollectorError(f"Meraki rejected the API key (HTTP {response.status_code}).")
         if not response.ok:
@@ -123,7 +144,32 @@ class MerakiCollector(Collector):
         self.dashboard = None
         self.networks = {}
         self.site_slugs = []
-        self.partial_types = set()  # object types some network couldn't be read for: nothing of them is 'not seen'
+        self.partial_types = set()  # object types not read in full: nothing of them is 'not seen' or closed
+
+    @staticmethod
+    def time_limit(source):
+        """
+        Seconds the collect job may run: the organisation-wide calls, then a few per mapped network and device. One
+        call can use all its retries.
+        """
+        from django.conf import settings
+
+        from ..engine.coverage import device_candidates
+
+        params = source.parameters or {}
+        sites = sorted({m.site.slug for m in source.site_mappings.select_related("site") if m.site_id})
+        devices = device_candidates(source, {"sites": sites, "manufacturers": params.get("manufacturers")}) or []
+        calls = 2 * source.site_mappings.count() + 3 * len(devices)
+        return int(max(getattr(settings, "RQ_DEFAULT_TIMEOUT", 300),
+                       900 + MerakiCollector(source).maximum_retries * source.timeout + 3 * calls))
+
+    @property
+    def maximum_retries(self):
+        try:
+            retries = int((self.source.parameters or {}).get("maximum_retries", 5))
+        except (TypeError, ValueError):
+            retries = 5
+        return min(max(retries, 1), MAX_RETRIES)
 
     @property
     def org_id(self):
@@ -135,40 +181,67 @@ class MerakiCollector(Collector):
         if credential is None or credential.type not in (C.MERAKI, C.API_TOKEN):
             raise CollectorError("Assign a Meraki API key credential to this data source.")
         params = self.source.parameters or {}
-        with secret_scope():
-            secrets = resolve_secrets(credential)
-            self.dashboard = meraki.DashboardAPI(
-                api_key=secrets.get("api_key", ""), base_url=params.get("base_url", DEFAULT_BASE_URL),
-                suppress_logging=True, output_log=False, print_console=False, wait_on_rate_limit=True,
-                maximum_retries=int(params.get("maximum_retries", 5)), single_request_timeout=self.source.timeout,
-                caller=params.get("caller", CALLER))
-            try:
-                self.dashboard.organizations.getOrganization(self.org_id)
-            except Exception as exc:
-                message = sanitise(f"{type(exc).__name__}: {exc}")[:300]
-                status = getattr(exc, "status", None)
-                if status in (401, 403):
-                    self.note_credential(credential, False, message)
-                    raise AuthenticationFailed(f"Meraki API key rejected (HTTP {status}).") from None
-                raise CollectorError(f"Meraki API error: {message}") from None
+        base_url = api_base_url(params.get("base_url"))
+        secrets = resolve_secrets(credential)  # registered for masking: run() and test_connection() hold the scope
+        self.dashboard = meraki.DashboardAPI(
+            api_key=secrets.get("api_key", ""), base_url=base_url,
+            suppress_logging=True, output_log=False, print_console=False, wait_on_rate_limit=True,
+            maximum_retries=self.maximum_retries, single_request_timeout=self.source.timeout,
+            caller=params.get("caller", CALLER))
+        try:
+            self.dashboard.organizations.getOrganization(self.org_id)
+        except BaseTimeoutException:
+            raise
+        except Exception as exc:
+            message = sanitise(f"{type(exc).__name__}: {exc}")[:300]
+            status = getattr(exc, "status", None)
+            if status in (401, 403):
+                self.note_credential(credential, False, message)
+                raise AuthenticationFailed(f"Meraki API key rejected (HTTP {status}).") from None
+            raise CollectorError(f"Meraki API error: {message}") from None
         self.note_credential(credential, True)
 
-    def _call(self, func, *args, **kwargs):
+    def _call(self, func, *args, not_applicable=None, **kwargs):
+        """
+        The API's answer, or None when it couldn't be read (noted in the warnings), which is never the same as an
+        empty answer. `not_applicable` is returned instead when the device or network doesn't have that endpoint.
+        """
         try:
             return func(*args, **kwargs)
+        except BaseTimeoutException:
+            raise  # the job's time limit
         except Exception as exc:
             message = sanitise(f"{type(exc).__name__}: {exc}")[:200]
             name = getattr(func, "__name__", None) or getattr(func, "_mock_name", None) or "Meraki call"
             self.warnings.append({"pointer": "", "message": f"{name}: {message}"})
             self.logger.warning("Meraki call %s failed: %s", name, message)
-            return None
+            return not_applicable if getattr(exc, "status", None) in NOT_APPLICABLE else None
+
+    def _list(self, func, *args, **kwargs):
+        """As _call, for endpoints that answer with a list: None for any other answer."""
+        result = self._call(func, *args, **kwargs)
+        return result if isinstance(result, list) else None
+
+    def _required(self, what, func):
+        """An organisation-wide list the run can't do without: it fails rather than report everything missing."""
+        try:
+            result = func(self.org_id, total_pages="all")
+        except BaseTimeoutException:
+            raise
+        except Exception as exc:
+            raise CollectorError(sanitise(f"Could not read the Meraki {what}: {type(exc).__name__}: {exc}")[:300]) \
+                from None
+        if not isinstance(result, list):
+            raise CollectorError(f"Could not read the Meraki {what}: unexpected answer.")
+        return result
 
     def collect(self):
         from ..models import SiteMapping
 
         api = self.dashboard
         params = self.source.parameters or {}
-        networks = self._call(api.organizations.getOrganizationNetworks, self.org_id, total_pages="all") or []
+        networks = self._required("networks", api.organizations.getOrganizationNetworks)
+        devices = self._required("devices", api.organizations.getOrganizationDevices)
         self.networks = {n["id"]: n for n in networks}
         # Keep the mapping table up to date (plugin data only); unmapped networks are reported, never guessed.
         mappings = {m.external_id: m for m in SiteMapping.objects.filter(data_source=self.source)}
@@ -183,46 +256,62 @@ class MerakiCollector(Collector):
         self.site_map = {k: m.site for k, m in mappings.items() if m.site_id}
         self.site_slugs = sorted({s.slug for s in self.site_map.values()})
 
-        devices = self._call(api.organizations.getOrganizationDevices, self.org_id, total_pages="all") or []
         # Availabilities replaced the deprecated devices/statuses call; the LAN IP comes from the device list.
-        statuses = {s["serial"]: s for s in (self._call(api.organizations.getOrganizationDevicesAvailabilities,
+        # A device without a status isn't compared, so nothing is offline because this couldn't be read.
+        statuses = {s["serial"]: s for s in (self._list(api.organizations.getOrganizationDevicesAvailabilities,
                                                         self.org_id, total_pages="all") or []) if s.get("serial")}
         recently_changed = self.recently_changed(devices, statuses)
-        switch_ports = {}
-        for entry in self._call(api.switch.getOrganizationSwitchPortsBySwitch, self.org_id, total_pages="all") or []:
-            switch_ports[entry.get("serial")] = entry.get("ports") or []
-        vlans = {}
+        # A switch always has ports: one with none here wasn't read (to_observations says so on the device).
+        switch_ports = {entry.get("serial"): entry["ports"]
+                        for entry in self._list(api.switch.getOrganizationSwitchPortsBySwitch, self.org_id,
+                                                total_pages="all") or [] if entry.get("ports")}
+        vlans, unread_vlans = {}, set()
         for network in networks:
             if "appliance" in (network.get("productTypes") or []):
                 try:
                     result = api.appliance.getNetworkApplianceVlans(network["id"])
+                    reason = "unexpected answer"
+                except BaseTimeoutException:
+                    raise
                 except Exception as exc:
-                    if "not enabled" not in str(exc).lower():  # single-LAN appliances simply have no VLANs
-                        self.warnings.append({"pointer": "", "message": sanitise(
-                            f"VLANs for network {network.get('name', '')}: {type(exc).__name__}")})
-                        if network["id"] in self.site_map:
-                            self.partial_types.update(("vlan", "prefix"))  # its VLANs aren't gone, just unread
-                    result = None
-                if result:
+                    # Single-LAN appliances simply have no VLANs.
+                    result = [] if "not enabled" in str(exc).lower() else None
+                    reason = type(exc).__name__
+                if isinstance(result, list):
                     vlans[network["id"]] = result
-        uplinks = {u["serial"]: u for u in (self._call(api.appliance.getOrganizationApplianceUplinkStatuses,
-                                                       self.org_id, total_pages="all") or [])}
+                    continue
+                self.warnings.append({"pointer": "", "message": sanitise(
+                    f"VLANs for network {network.get('name', '')}: {reason}")})
+                unread_vlans.add(network["id"])
+                if network["id"] in self.site_map:
+                    self.partial_types.update(("vlan", "prefix"))  # its VLANs aren't gone, just unread
+        uplinks = self._list(api.appliance.getOrganizationApplianceUplinkStatuses, self.org_id, total_pages="all")
+        if uplinks is None:
+            self.partial_types.add("interface")
+        uplinks = {u["serial"]: u for u in uplinks or []}
         neighbors = {}
         if params.get("collect_neighbors", True):
             for device in devices:
                 if device.get("productType") in ("switch", "appliance") and device.get("networkId") in self.site_map:
-                    result = self._call(api.devices.getDeviceLldpCdp, device["serial"])
-                    if result:
+                    result = self._call(api.devices.getDeviceLldpCdp, device["serial"], not_applicable={})
+                    if result is None:
+                        self.partial_types.add("neighbor")
+                    elif result:
                         neighbors[device["serial"]] = result
         management = {}
         for device in devices:
             if device.get("networkId") in self.site_map and device.get("lanIp") and device.get("serial"):
-                management[device["serial"]] = self.management_address(device, vlans.get(device["networkId"]) or [])
+                address = self.management_address(device, vlans.get(device["networkId"]) or [],
+                                                  vlans_read=device["networkId"] not in unread_vlans)
+                if address is None:
+                    self.partial_types.add("ip_address")
+                else:
+                    management[device["serial"]] = address
         ssids = {}
         for network in networks:
             if network["id"] in self.site_map and "wireless" in (network.get("productTypes") or []):
-                result = self._call(api.wireless.getNetworkWirelessSsids, network["id"])
-                if isinstance(result, list):
+                result = self._list(api.wireless.getNetworkWirelessSsids, network["id"])
+                if result is not None:
                     ssids[network["id"]] = [self.ssid_detail(network["id"], s) for s in result if s.get("enabled")]
                 else:
                     self.partial_types.add("wireless_lan")
@@ -256,19 +345,19 @@ class MerakiCollector(Collector):
         offline = {s for s, v in statuses.items() if s in mapped and v.get("status") in OFFLINE_STATUSES}
         if not offline or not self.offline_after_minutes:
             return set()
-        history = self._call(self.dashboard.organizations.getOrganizationDevicesAvailabilitiesChangeHistory,
+        history = self._list(self.dashboard.organizations.getOrganizationDevicesAvailabilitiesChangeHistory,
                              self.org_id, total_pages="all", timespan=self.offline_after_minutes * 60)
         if history is None:
             return None
         return {(entry.get("device") or {}).get("serial") for entry in history} & offline
 
-    def management_address(self, device, network_vlans):
+    def management_address(self, device, network_vlans, vlans_read=True):
         """
         The device's LAN IP with its mask ("10.1.10.5/24"). The mask comes from, in order:
         1. the appliance VLAN subnet in its network that contains it (no extra call);
         2. a cellular gateway's own LAN settings;
         3. the static wan1/wan2 settings of its management interface.
-        Otherwise it is a /32.
+        Otherwise it is a /32, or None when one of those couldn't be read: a guessed mask would look like drift.
         """
         import ipaddress
 
@@ -285,13 +374,16 @@ class MerakiCollector(Collector):
             if host in subnet:
                 return f"{host}/{subnet.prefixlen}"
         serial = device["serial"]
-        candidates = []
+        candidates, complete = [], vlans_read
         if device.get("productType") == "cellularGateway":
-            lan = self._call(self.dashboard.cellularGateway.getDeviceCellularGatewayLan, serial) or {}
+            lan = self._call(self.dashboard.cellularGateway.getDeviceCellularGatewayLan, serial,
+                             not_applicable={})
+            complete, lan = complete and lan is not None, lan or {}
             if str(lan.get("deviceLanIp") or "") == lan_ip:
                 candidates.append(lan.get("deviceSubnet"))
         if not candidates:
-            settings = self._call(self.dashboard.devices.getDeviceManagementInterface, serial) or {}
+            settings = self._call(self.dashboard.devices.getDeviceManagementInterface, serial, not_applicable={})
+            complete, settings = complete and settings is not None, settings or {}
             for uplink in ("wan1", "wan2"):
                 entry = settings.get(uplink) or {}
                 if str(entry.get("staticIp") or "") == lan_ip:
@@ -307,7 +399,7 @@ class MerakiCollector(Collector):
                 continue
             if host in network:
                 return f"{host}/{network.prefixlen}"
-        return f"{host}/{host.max_prefixlen}"
+        return f"{host}/{host.max_prefixlen}" if complete else None
 
     def scope(self):
         # Only mapped networks are in scope; missing devices are judged per mapped site.
@@ -355,9 +447,12 @@ class MerakiCollector(Collector):
                 data["availability"] = "offline"  # offline for longer than the source's offline period
             observations.append({"type": "device", "ref": ref, "key": {"serial": serial},
                                  "data": {k: v for k, v in data.items() if v not in (None, "")}})
-            if product_type != "switch":
-                # Only switches list every port; an appliance reports just its uplinks, an AP or camera nothing.
+            if product_type != "switch" or serial not in raw["switch_ports"]:
+                # Only switches list every port; an appliance reports just its uplinks, an AP or camera nothing. A
+                # switch whose ports couldn't be read isn't missing them.
                 observations[-1]["data"]["interfaces_complete"] = False
+                if product_type == "switch":
+                    self.partial_types.add("interface")
             address = raw.get("management", {}).get(serial)
             if address or data["mac"]:
                 # Where netbox-meraki records it: a management-only interface with the MAC and the LAN IP, which is
@@ -395,7 +490,8 @@ class MerakiCollector(Collector):
                 if ip and name:
                     iref = f"{ref}u{name}"
                     observations.append({"type": "interface", "ref": iref, "parent": ref, "key": {"name": name},
-                                         "data": {"oper_status": "up" if item.get("status") == "active" else "down"}})
+                                         "data": {"oper_status": "up" if item["status"] == "active" else "down"}
+                                         if item.get("status") else {}})
             for port_id, entry in (raw["neighbors"].get(serial, {}).get("ports") or {}).items():
                 lldp, cdp = entry.get("lldp") or {}, entry.get("cdp") or {}
                 remote = lldp or cdp
@@ -439,7 +535,13 @@ class MerakiCollector(Collector):
         return observations
 
     def run(self):
-        envelope = super().run()
+        with secret_scope():
+            try:
+                envelope = super().run()
+            except (CollectorError, BaseTimeoutException):
+                raise
+            except Exception as exc:  # masked here, while the API key is still registered
+                raise CollectorError(sanitise(f"{type(exc).__name__}: {exc}")[:500]) from None
         if self.only is None:  # an onboarding run sees one device: it says nothing about unmapped networks
             self.report_unmapped()
         return envelope
@@ -472,18 +574,19 @@ class MerakiCollector(Collector):
                     lifecycle.resolve(deviation, note="Network mapped to a site (or removed).")
 
     def test_connection(self):
-        try:
-            self.connect()
-            networks = self.dashboard.organizations.getOrganizationNetworks(self.org_id, total_pages="all")
-            return True, f"Connected to organisation {self.org_id}; {len(networks)} network(s) visible."
-        except CollectorError as exc:
-            return False, str(exc)
-        except Exception as exc:
-            return False, sanitise(f"{type(exc).__name__}")
-        finally:
-            from .base import record_credential_health
+        with secret_scope():
+            try:
+                self.connect()
+                networks = self.dashboard.organizations.getOrganizationNetworks(self.org_id, total_pages="all")
+                return True, f"Connected to organisation {self.org_id}; {len(networks)} network(s) visible."
+            except CollectorError as exc:
+                return False, str(exc)
+            except Exception as exc:
+                return False, sanitise(f"{type(exc).__name__}")
+            finally:
+                from .base import record_credential_health
 
-            record_credential_health(self)
+                record_credential_health(self)
 
 
 _MERAKI_SYSTEM = re.compile(r"^Meraki\s+\S+\s+-\s+(.+)$", re.I)

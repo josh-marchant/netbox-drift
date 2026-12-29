@@ -21,12 +21,19 @@ status, switch ports, MX VLANs and subnets, SSIDs and LLDP/CDP neighbours, and c
 
 Settings on the data source (shown when the type is Meraki): organisation ID, collect LLDP/CDP neighbours, Meraki
 hardware manufacturer names (default `meraki`), the offline period (default 60 minutes), a device role per product
-type (switch, appliance, wireless, camera, sensor, cellular gateway) and, for regional dashboards, the API base URL.
+type (switch, appliance, wireless, camera, sensor, cellular gateway) and, for regional dashboards, the API base URL
+(`https://` only).
 Set the *Meraki API key* credential on the data source itself (credential assignments are for network devices).
 
 It reads organisation-wide endpoints (networks, devices, availabilities and their change history, switch ports by switch,
 appliance uplinks), plus appliance VLANs per appliance network, SSIDs per wireless network and LLDP/CDP per
-switch/appliance. The SDK honours HTTP 429 and `Retry-After`.
+switch/appliance. The SDK honours HTTP 429 and `Retry-After`. The job's time limit grows with the mapped networks and
+devices.
+
+**When a call fails**, what it would have read is unknown, not gone. If the networks or devices can't be read, the run
+fails and nothing is compared. If anything else can't be read (after the SDK's retries), the snapshot has a warning, the
+values are left out of the comparison, nothing of that kind is reported as not seen, and open deviations about it stay
+open until the next run that reads it.
 
 ## Site mappings
 
@@ -45,6 +52,7 @@ Besides each device's serial, model and ports:
   `mgmt`), and the LAN IP should be the device's primary IPv4. If the interface is missing, the fix creates a mgmt-only
   `Management` interface with the MAC and IP and makes the IP primary. The mask comes from the MX VLAN containing the
   address, then the cellular gateway LAN settings (MG only), then the static `wan1`/`wan2` settings, otherwise `/32`.
+  If one of those couldn't be read, the address isn't reported in that run.
 - **Status:** a device offline or dormant in the dashboard for at least the offline period is reported when NetBox
   says active, and one back online when NetBox says offline. Planned, staged and inventory devices are left alone.
   The period can't be longer than 31 days, the length of Meraki's change history.
