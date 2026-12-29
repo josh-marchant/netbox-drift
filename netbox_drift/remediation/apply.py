@@ -182,6 +182,13 @@ def proposal_digest(deviation):
         "object": [deviation.netbox_object_type_id, deviation.netbox_object_id]}).encode()).hexdigest()
 
 
+def _check_saved(user, obj, action):
+    """After a write, as NetBox's own views do: the object must (still) be one the user may add or change."""
+    if not type(obj).objects.restrict(user, action).filter(pk=obj.pk).exists():
+        raise ApplyError(f"Object permission constraints do not allow you to {'create' if action == 'add' else action} "
+                         f"{obj} with these values.")
+
+
 def check_apply_permission(user, deviation):
     if not user.has_perm("netbox_drift.apply_deviation"):
         raise PermissionDenied("You do not have permission to apply deviation fixes.")
@@ -348,8 +355,7 @@ def apply_proposal(proposal, user, inputs=None):
         for name, values in (proposal.get("m2m") or {}).items():
             getattr(obj, name).set(values)
         _run_post(obj, proposal.get("post") or {}, user)
-        if not model.objects.restrict(user, "change").filter(pk=obj.pk).exists():
-            raise ApplyError(f"The change would leave {obj} outside your permitted objects.")
+        _check_saved(user, obj, "change")
         return {"action": action, "object": str(obj), "model": model_label(obj), "pk": obj.pk, "before": before,
                 "after": _diff(obj, list(fields) + list(proposal.get("m2m") or {}))}
 
@@ -390,8 +396,7 @@ def apply_proposal(proposal, user, inputs=None):
             from extras.models import Tag
 
             obj.tags.add(Tag.objects.get(pk=int(extras["tag"])))
-        if not model.objects.restrict(user, "add").filter(pk=obj.pk).exists():
-            raise ApplyError(f"Object permission constraints do not allow you to create {obj}.")
+        _check_saved(user, obj, "add")
         if parent is not None and extras.get("make_primary") in (True, "yes", "true", "on"):
             after_primary = _make_primary(parent, obj, user)
         else:
@@ -407,6 +412,7 @@ def apply_proposal(proposal, user, inputs=None):
             after["primary IP of"] = after_primary
         if post.get("children") and extras.get("create_children", "yes") != "no":
             after.update(_create_children(obj, post["children"], post.get("primary_ip"), user))
+        _check_saved(user, obj, "add")  # again: the steps above may have changed it
         return {"action": "create", "object": str(obj), "model": model_label(obj), "pk": obj.pk, "after": after}
 
     if action == "connect":
@@ -495,6 +501,7 @@ def _fill_created(proposal, user, inputs):
     for name, values in m2m.items():
         getattr(obj, name).set(values)
     _run_post(obj, post, user)
+    _check_saved(user, obj, "change")
     return {"action": "update", "object": str(obj), "model": model_label(obj), "pk": obj.pk,
             "after": _diff(obj, list(blank) + list(m2m)),
             "note": "Created earlier in this run: filled in what it left blank."}
@@ -528,8 +535,7 @@ def _place_module(proposal, fields, user):
         bay = ModuleBay(device_id=device_id, name=name, position=str(new_bay.get("position") or "").strip()[:30])
         bay.full_clean()
         bay.save()
-        if not ModuleBay.objects.restrict(user, "add").filter(pk=bay.pk).exists():
-            raise ApplyError(f"Object permission constraints do not allow you to create {bay}.")
+        _check_saved(user, bay, "add")
         fields["module_bay"] = bay.pk
         return None
     bay = ModuleBay.objects.filter(pk=picked, device_id=device_id).first()
@@ -551,6 +557,7 @@ def _place_module(proposal, fields, user):
         bay.name, bay.position = spec["name"][:64], str(spec.get("position") or "")[:30]
         bay.full_clean()
         bay.save()
+        _check_saved(user, bay, "change")
     if installed is None:
         fields["module_bay"] = bay.pk
         return None
@@ -561,6 +568,7 @@ def _place_module(proposal, fields, user):
         installed.serial = serial
         installed.full_clean()
         installed.save()
+        _check_saved(user, installed, "change")
     post = proposal.get("post") or {}
     _run_post(installed, {k: post[k] for k in ("remember_type", "delete_inventory_item") if post.get(k)}, user)
     after = {**_diff(installed, ["serial"]), "module_bay": bay.name}
@@ -591,8 +599,7 @@ def _new_module_type(spec, user):
         module_type.profile = ModuleTypeProfile.objects.filter(pk=spec["profile"]).first()
     module_type.full_clean()
     module_type.save()
-    if not ModuleType.objects.restrict(user, "add").filter(pk=module_type.pk).exists():
-        raise ApplyError(f"Object permission constraints do not allow you to create {module_type}.")
+    _check_saved(user, module_type, "add")
     return module_type
 
 
@@ -616,6 +623,7 @@ def _apply_identify_port(proposal, user, inputs):
                          type=proposal.get("new_port_type") or "other", enabled=True)
         port.full_clean()
         port.save()
+        _check_saved(user, port, "add")
         created = True
     else:
         port = _identify_target(proposal, inputs)
@@ -637,6 +645,7 @@ def _apply_identify_port(proposal, user, inputs):
             mac_obj = MACAddress(mac_address=mac, assigned_object=port)
             mac_obj.full_clean()
             mac_obj.save()
+            _check_saved(user, mac_obj, "add")
         elif mac_obj.assigned_object_id != port.pk or mac_obj.assigned_object_type.model != "interface":
             _check_perm(user, MACAddress, "change", mac_obj)
             if duplicate is not None and duplicate.primary_mac_address_id == mac_obj.pk:
@@ -647,13 +656,15 @@ def _apply_identify_port(proposal, user, inputs):
             mac_obj.assigned_object = port
             mac_obj.full_clean()
             mac_obj.save()
+            _check_saved(user, mac_obj, "change")
         port.primary_mac_address = mac_obj
     if proposal.get("set_label", True):
         port.label = str(proposal.get("alias") or "")[:64]
     port.full_clean()
     port.save()
-    if not Interface.objects.restrict(user, "change").filter(pk=port.pk).exists():
-        raise ApplyError(f"Object permission constraints do not allow you to change {port}.")
+    _check_saved(user, port, "change")
+    if created:
+        _check_saved(user, port, "add")  # again, with its label and MAC
     deleted = ""
     if duplicate is not None:
         deleted = str(duplicate)
@@ -744,6 +755,7 @@ def _make_primary(parent, ip, user):
     setattr(parent, "primary_ip6" if ip.address.version == 6 else "primary_ip4", ip)
     parent.full_clean()
     parent.save()
+    _check_saved(user, parent, "change")
     return str(parent)
 
 
@@ -763,13 +775,12 @@ def _create_children(vm, children, primary, user):
         _assign(child, spec.get("fields") or {})
         child.full_clean()
         child.save()
-        if not model.objects.restrict(user, "add").filter(pk=child.pk).exists():
-            raise ApplyError(f"Object permission constraints do not allow you to create {child}.")
         made.append(f"{model._meta.verbose_name} {child}")
         _run_post(child, spec.get("post") or {}, user)
         if spec.get("vlan"):
             done, note = _set_vm_vlan(child, spec["vlan"])
             (made if done else skipped).append(note)
+        _check_saved(user, child, "add")
         for ip_spec in spec.get("children") or []:
             fields = dict(ip_spec.get("fields") or {})
             address = fields.pop("address")
@@ -793,6 +804,7 @@ def _create_children(vm, children, primary, user):
             ip.assigned_object = child
             ip.full_clean()
             ip.save()
+            _check_saved(user, ip, "change" if existing else "add")
             made.append(f"IP address {ip}" + ("" if not existing else " (existing)"))
             addresses[str(ip.address)] = ip
     result = {"created": made}
@@ -805,6 +817,7 @@ def _create_children(vm, children, primary, user):
         setattr(vm, "primary_ip6" if ip.address.version == 6 else "primary_ip4", ip)
         vm.full_clean()
         vm.save()
+        _check_saved(user, vm, "change")
         result["primary_ip"] = str(ip)
     return result
 
@@ -855,6 +868,7 @@ def _run_post(obj, post, user):
         interface.primary_mac_address = obj if isinstance(obj, MACAddress) else None
         interface.full_clean()
         interface.save()
+        _check_saved(user, interface, "change")
     mac = post.get("create_mac")
     if mac:
         if hasattr(obj, "_original_device"):
@@ -865,6 +879,7 @@ def _run_post(obj, post, user):
         mac_obj = MACAddress(mac_address=mac, assigned_object=obj)
         mac_obj.full_clean()
         mac_obj.save()
+        _check_saved(user, mac_obj, "add")
         obj.snapshot()
         obj.primary_mac_address = mac_obj
         obj.full_clean()
@@ -905,6 +920,7 @@ def _create_ip_on(interface, address, user):
     ip.assigned_object = interface
     ip.full_clean()
     ip.save()
+    _check_saved(user, ip, "change" if existing else "add")
     return ip
 
 
