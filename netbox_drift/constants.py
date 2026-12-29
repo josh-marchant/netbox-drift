@@ -55,6 +55,8 @@ UI_SETTINGS = (
 )
 # A fallback source of truth takes over for an object when the primary hasn't reported it for this long.
 OWNERSHIP_STALE_DAYS = 7
+# Ingestion limits (ingest_max_bytes and the rest) are set in configuration.py only. ingest_max_bytes is enforced while
+# the body is read, so Django's DATA_UPLOAD_MAX_MEMORY_SIZE doesn't apply to ingestion; a reverse proxy's limit does.
 # A background job still unfinished this long after its time limit is taken as lost: its worker stopped.
 JOB_LOST_MARGIN_MINUTES = 10
 # A chunked upload that has received nothing for this long is aborted.

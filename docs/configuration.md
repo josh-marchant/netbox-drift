@@ -60,10 +60,19 @@ Saved UI settings reach every NetBox and worker process within 30 seconds.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `ingest_max_bytes` | 10 MiB | Single-shot limit, applied to the decompressed body as well. |
+| `ingest_max_bytes` | 10 MiB | Largest request body, applied to the decompressed body as well (HTTP 413 beyond). It replaces Django's `DATA_UPLOAD_MAX_MEMORY_SIZE` for ingestion, so that needs no change. The reverse proxy has its own limit: see below. |
 | `ingest_batch_max` | `5000` | Observations per chunked batch. |
 | `ingest_rate_per_minute` | `60` | Requests per source per minute (HTTP 429 beyond). |
 | `ingest_require_https` | `True` | Reject plain-HTTP ingestion. Only disable for local development. |
+
+**Behind a reverse proxy:**
+
+- *Request size.* The proxy must allow bodies of at least `ingest_max_bytes`, or it answers with its own 413 before
+  NetBox sees the request. With nginx: `client_max_body_size 10m;` or more (nginx's own default is 1 MB).
+- *Allowed source networks.* A token's address check uses the client address the way NetBox's own API tokens do: the
+  `X-Real-IP` header, then the first address in `X-Forwarded-For`, then the connection's address. NetBox can't tell
+  who set those headers, so the proxy must set them itself, replacing whatever the client sent, and NetBox must not be
+  reachable except through the proxy. With nginx: `proxy_set_header X-Real-IP $remote_addr;`.
 
 ## Collectors
 

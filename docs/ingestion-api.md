@@ -34,7 +34,8 @@ Authorization: Bearer drift_<token>
 ```
 
 - A token can only ingest for its own source, and only while the source is enabled.
-- Optionally restrict tokens to source networks (*Allowed source networks*).
+- Optionally restrict tokens to source networks (*Allowed source networks*). Behind a reverse proxy this relies on the
+  proxy setting the client address: see [Configuration](configuration.md#ingestion).
 - HTTPS is required (`ingest_require_https`).
 - Rate limit per source: `ingest_rate_per_minute` (HTTP 429 with `Retry-After` beyond).
 - Rotate with **Rotate token** in the UI or `POST /api/plugins/drift/data-sources/{id}/rotate-token/`.
@@ -51,7 +52,11 @@ Authorization: Bearer drift_<token>
 | `GET /api/plugins/drift/ingest/snapshots/{id}/` | Status, counts, warnings and errors |
 | `GET /api/plugins/drift/ingest/schema/` | The JSON Schema for `schema_version` 1.0 (public) |
 
-In chunked uploads, an observation's `parent` may refer to a `ref` sent in an earlier batch.
+In chunked uploads, an observation's `parent` may refer to a `ref` sent in an earlier batch. An upload that receives
+nothing for 24 hours without being committed is aborted; start again with a new `idempotency_key`.
+
+Snapshots of one source are processed one at a time. If an older one is processed after a newer one, the observations
+the newer one also reported are stored and matched but not compared, and a warning on the snapshot says so.
 
 ## Envelope
 
@@ -87,7 +92,9 @@ In chunked uploads, an observation's `parent` may refer to a `ref` sent in an ea
 Any observation may include `area` (e.g. `"server_ports"`) to place it in a data area other than its type's default. Only areas that suit the type are accepted (an interface: `network_ports` or `server_ports`); any other is ignored, with a warning on the snapshot. See [sources of truth](checks.md#sources-of-truth).
 
 Unknown fields inside `data` are kept and reported as warnings rather than rejected, so collectors built for a newer
-schema still work. Unknown observation types are rejected. Diode-format data is not supported.
+schema still work. A value of the wrong kind that Drift can't use (an invalid prefix, say) becomes a warning on that
+observation; the rest of the snapshot is processed, and existing deviations it might have confirmed stay open. Key
+fields must be text or numbers, not lists or objects. Unknown observation types are rejected. Diode-format data is not supported.
 
 ## Examples
 
@@ -200,7 +207,7 @@ gzip -c snapshot.json | curl -sS https://netbox.example.com/api/plugins/drift/in
 | --- | --- | --- |
 | 202 Accepted | Snapshot stored and queued | `{"snapshot_id": 4821, "status": "queued", "status_url": "/api/plugins/drift/ingest/snapshots/4821/", "counts": {...}, "warnings": [...], "errors": []}` |
 | 200 OK | Same `idempotency_key` sent again | The original snapshot's status |
-| 400 Bad Request | Schema validation failed | `{"errors": [{"pointer": "/observations/3/key", "message": "..."}]}` |
+| 400 Bad Request | Schema validation failed, or a value can't be stored (NaN, Infinity, a NUL character, nesting over 100 levels) | `{"errors": [{"pointer": "/observations/3/key", "message": "..."}]}` |
 | 401 / 403 | Missing, invalid or out-of-scope token; source disabled; address not allowed; plain HTTP | Error message only |
 | 409 Conflict | Appending to or committing a snapshot that is not open | Error |
 | 413 Payload Too Large | Over the single-shot (or decompressed) limit, or a batch over 5,000 | Error pointing to the chunked endpoints |
