@@ -128,3 +128,46 @@ class DeliveryTests(AlertCase):
                 self.assertRaises(RuntimeError) as ctx:
             delivery.send_test(config, "noc@example.invalid")
         self.assertNotIn("smtp-pw-example", str(ctx.exception))
+
+
+@LOCMEM
+@drift_settings()
+class SystemTests(TestCase):
+    def setUp(self):
+        super().setUp()
+        self.config = DriftSettings.load()
+        self.config.credential_alert_emails = ["keys@example.invalid"]
+        self.config.source_alert_emails = ["ops@example.invalid"]
+        self.config.save()
+
+    def tick(self, now):
+        system.check_sources(now)
+        return system.send_source_alerts(now)
+
+    def test_unwatched_source_is_closed_without_a_recovered_email(self):
+        t0 = timezone.now()
+        off = DataSource.objects.create(name="off", type="devices", consecutive_failures=1)
+        ignored = DataSource.objects.create(name="ignored", type="devices", consecutive_failures=1)
+        fixed = DataSource.objects.create(name="fixed", type="devices", consecutive_failures=1)
+        self.assertEqual(self.tick(t0), 1)
+        DataSource.objects.filter(pk=off.pk).update(enabled=False)
+        self.config.source_alert_ignore.add(ignored)
+        later = t0 + datetime.timedelta(hours=2)
+        self.assertEqual(self.tick(later), 0)
+        self.assertEqual(SystemAlertIssue.objects.filter(resolved_at=None).get().data_source, fixed)
+        DataSource.objects.filter(pk=fixed.pk).update(consecutive_failures=0)
+        self.assertEqual(self.tick(later + minutes(5)), 1)
+        body = mail.outbox[-1].body
+        self.assertIn("fixed", body)
+        self.assertNotIn("ignored", body)
+
+    def test_reminders_with_a_send_time_after_the_last_run_of_the_day(self):
+        self.config.credential_alert_time = datetime.time(23, 59)
+        self.config.save()
+        Credential.objects.create(name="switch-admin", type="ssh_password", rotation_due=at(5).date())
+        self.assertEqual(system.check_credentials(at(0, 10)), 0)
+        self.assertEqual(system.check_credentials(at(0, 23, 57)), 0)
+        self.assertEqual(system.check_credentials(at(1, 0, 2)), 1)
+        self.assertEqual(system.check_credentials(at(1, 0, 7)), 0)
+        self.assertEqual(system.check_credentials(at(1, 23, 57)), 0)
+        self.assertEqual(len(mail.outbox), 1)

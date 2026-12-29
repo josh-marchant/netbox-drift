@@ -157,7 +157,9 @@ def check_sources(now, config=None):
     config = config or _settings()
     ignored = set(config.source_alert_ignore.values_list("pk", flat=True))
     current = {}
+    watched = set()
     for source in DataSource.objects.filter(enabled=True).exclude(pk__in=ignored):
+        watched.add(source.pk)
         for category, target, detail in source_problems(source, config, now):
             current[(category, source.pk, target)] = (source, detail)
     opened = 0
@@ -167,7 +169,10 @@ def check_sources(now, config=None):
         opened += int(issue.first_seen == now)
         still_open.add(issue.pk)
     stale = _issues().filter(category__in=C.SOURCE, resolved_at=None).exclude(pk__in=still_open)
+    # Disabling or ignoring a source closes its issues, but it hasn't recovered: no email says so.
+    unwatched = list(stale.exclude(data_source__in=watched))
     resolved = stale.update(resolved_at=now)
+    _mark_recovery_sent(unwatched)
     return opened, resolved
 
 
@@ -271,6 +276,14 @@ def credential_context(remind, coming_up, today):
     }
 
 
+def _last_due(at, now):
+    """The latest moment, up to now, that the daily time `at` came round."""
+    today = timezone.localdate(now)
+    due = timezone.make_aware(datetime.datetime.combine(today, at))
+    return due if due <= now else timezone.make_aware(
+        datetime.datetime.combine(today - datetime.timedelta(days=1), at))
+
+
 def check_credentials(now, config=None):
     """
     Once a day after the configured time: update credential issues and email the reminders due today. Returns the
@@ -279,15 +292,18 @@ def check_credentials(now, config=None):
     from ..models import Credential, DriftSettings
 
     config = config or _settings()
-    local = timezone.localtime(now)
-    today = local.date()
-    if not config.credential_alerts_enabled or local.time() < config.credential_alert_time:
+    today = timezone.localdate(now)
+    if not config.credential_alerts_enabled:
         return 0
-    last = config.last_credential_check
-    if last is not None and timezone.localtime(last).date() == today:
+    # Compared with the last time it was due, not today's date: a time after the day's last run (23:59) is picked up
+    # by the first run of the next day.
+    last, due = config.last_credential_check, _last_due(config.credential_alert_time, now)
+    if last is not None and last >= due:
         return 0
     DriftSettings.objects.filter(pk=config.pk).update(last_credential_check=now)
     config.last_credential_check = now
+    if last is None and timezone.localdate(due) != today:
+        return 0  # never run before: start at the next send time
 
     days = reminder_days(config)
     window = today + datetime.timedelta(days=days[0])
