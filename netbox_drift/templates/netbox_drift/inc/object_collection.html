@@ -24,6 +24,7 @@
   </table>
   <div class="card-body">
     {% if no_source %}<p class="text-muted small mb-2">{{ no_source }}</p>{% endif %}
+    {% if can_collect and left_out %}<p class="text-muted small mb-2">{{ left_out }}</p>{% endif %}
     {% if running %}
       <p class="mb-0">
         <span class="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></span>
@@ -49,7 +50,7 @@
         {% if can_collect %}
           <form method="post" action="{% url 'plugins:netbox_drift:collect_now' kind=kind pk=subject.pk %}">
             {% csrf_token %}
-            <button type="submit" class="btn btn-sm btn-primary"{% if no_source %} disabled title="{{ no_source }}"{% endif %}>
+            <button type="submit" class="btn btn-sm btn-primary"{% if no_source or none_runnable %} disabled title="{{ no_source|default:left_out }}"{% endif %}>
               <i class="mdi mdi-refresh"></i> Collect now
             </button>
           </form>

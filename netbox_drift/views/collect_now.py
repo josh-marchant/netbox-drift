@@ -90,6 +90,7 @@ def card_context(request, obj):
         data = {**data, "results": [r for r in data.get("results") or [] if r.get("source") in visible],
                 "error": "It couldn't be collected." if data.get("error") else ""}
     url = obj.get_absolute_url()
+    runnable, left_out = engine.split_by_permission(user, sources)
     deviations_url = reverse("plugins:netbox_drift:deviation_list") + "?" + urlencode(
         {"device_id" if obj._meta.model_name == "device" else "virtual_machine_id": obj.pk, "view": "rows",
          "state": "open"})
@@ -103,6 +104,7 @@ def card_context(request, obj):
         "review_url": review_url(fixes, url, after_apply_url=url) if fixes else "",
         "type_warning": device_type_warning(obj, fixes),
         "can_collect": user.has_perm("netbox_drift.run_datasource"),
+        "none_runnable": bool(sources) and not runnable, "left_out": left_out,
         "can_apply": user.has_perm("netbox_drift.apply_deviation"),
     }
 

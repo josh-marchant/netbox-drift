@@ -121,7 +121,8 @@ class CollectObjectJob(DriftJob):
             self.logger.warning("%s %s no longer exists; nothing to collect.", object_type, object_id)
             self.job.data = {"error": "It no longer exists.", "results": [], "after_run": after_run}
             return
-        self.job.data = run_collection(obj, extra_source_ids or (), self.logger, after_run=after_run)
+        self.job.data = run_collection(obj, extra_source_ids or (), self.logger, after_run=after_run,
+                                       user=self.job.user)
 
 
 class ProbeJob(DriftJob):
@@ -137,16 +138,17 @@ class ProbeJob(DriftJob):
         from dcim.models import Platform
 
         from .engine.by_address import ProbeError, probe
-        from .models import Credential, DataSource
+        from .engine.collect_now import runnable_sources
+        from .models import Credential
 
         inputs = {"source_id": source_id, "credential_id": credential_id, "address": address,
                   "platform_id": platform_id}
-        source = DataSource.objects.filter(pk=source_id).first()
+        source = runnable_sources(self.job.user).filter(pk=source_id).first()  # permissions may have changed
         credential = Credential.objects.filter(pk=credential_id).first()
         platform = Platform.objects.filter(pk=platform_id).first() if platform_id else None
         try:
             if source is None or credential is None:
-                raise ProbeError("The data source or credential no longer exists.")
+                raise ProbeError("The data source or credential no longer exists, or you can't run the data source.")
             self.logger.info("Logging in to %s with %s (%s).", address, credential, source)
             result = probe(source, address, credential, platform)
         except ProbeError as exc:

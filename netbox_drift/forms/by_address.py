@@ -41,7 +41,7 @@ class AddressProbeForm(forms.Form):
     def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
         if user is not None:
-            self.fields["source"].queryset = DataSource.objects.restrict(user, "view").filter(
+            self.fields["source"].queryset = DataSource.objects.restrict(user, "view").restrict(user, "run").filter(
                 type__in=DataSourceTypeChoices.TARGETED, enabled=True)
             # Aiming a credential at an address of your choosing is a use of it, like testing it: needs change.
             self.fields["credential"].queryset = Credential.objects.restrict(user, "change").filter(

@@ -472,3 +472,119 @@ class DataAreaTests(TestCase):
         self.assertEqual(areas_for_type("neighbor"), {"network_cabling", "server_cabling"})
         self.assertEqual(areas_for_type("virtual_machine"), {"virtual_machines"})
         self.assertEqual(areas_for_type("config"), set())
+
+
+@drift_settings()
+class RunPermissionTests(TestCase):
+    """Collect now and Add by address only use the sources the person may view and run."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.fx = Fixtures()
+
+    def setUp(self):
+        super().setUp()
+        self.allowed, self.view_only, self.hidden = (
+            make_source(name, type="devices") for name in ("Allowed", "View only", "Hidden"))
+        self.sources = [self.allowed, self.view_only, self.hidden]
+        self.add_permissions("dcim.view_device")
+        self.allow("view", name__in=["Allowed", "View only"])
+
+    def allow(self, *actions, **constraints):
+        from users.models import ObjectPermission
+
+        from ..models import DataSource
+
+        permission = ObjectPermission.objects.create(name=f"sources {actions} {constraints}", actions=list(actions),
+                                                     constraints=constraints)
+        permission.object_types.add(ObjectType.objects.get_for_model(DataSource))
+        permission.users.add(self.user)
+        self.user = type(self.user).objects.get(pk=self.user.pk)  # without cached permissions
+
+    def run_now(self, user, sources=None, extra=()):
+        """(names of the sources run, job data)"""
+        from ..engine import collect_now
+
+        found = [coverage.SourceCoverage(source=s, covers=True) for s in (sources or self.sources)]
+        with mock.patch("netbox_drift.engine.coverage.sources_for", return_value=found), \
+                mock.patch("netbox_drift.collectors.run_collector",
+                           return_value=SimpleNamespace(status="failed", scope={}, errors=[], warnings=[], pk=1,
+                                                        counts={})) as run:
+            data = collect_now.run_collection(self.fx.sw1, extra, user=user)
+        return [c.args[0].name for c in run.call_args_list], data
+
+    def test_job_runs_only_permitted_sources(self):
+        self.allow("run", name__in=["Allowed", "Hidden"])  # run without view isn't enough
+        names, data = self.run_now(self.user, extra=[self.view_only.pk, self.hidden.pk])
+        self.assertEqual(names, ["Allowed"])
+        self.assertIn("View only", data["skipped"])
+        self.assertNotIn("Hidden", str(data))
+
+    def test_job_with_nothing_permitted_says_why(self):
+        names, data = self.run_now(self.user, [self.view_only, self.hidden])
+        self.assertEqual(names, [])
+        self.assertIn("View only", data["error"])
+        self.assertIn("1 ", data["error"])
+        self.assertNotIn("Hidden", str(data))
+
+    def test_job_without_an_active_user_runs_nothing(self):
+        self.assertEqual(self.run_now(None)[0], [])
+        self.user.is_superuser = True
+        self.assertEqual(self.run_now(self.user)[0], ["Allowed", "View only", "Hidden"])
+        self.user.is_active = False
+        self.assertEqual(self.run_now(self.user)[0], [])
+
+    def test_no_source_reason_names_only_visible_ones(self):
+        from ..engine import collect_now
+
+        found = [coverage.SourceCoverage(source=s, covers=False, reason="outside its sites") for s in self.sources]
+        with mock.patch("netbox_drift.engine.coverage.sources_for", return_value=found):
+            data = collect_now.run_collection(self.fx.sw1, user=self.user)
+        self.assertIn("View only: outside its sites", data["error"])
+        self.assertNotIn("Hidden", data["error"])
+
+    def test_job_uses_the_person_who_started_it(self):
+        from ..jobs import CollectObjectJob
+
+        job = mock.Mock(user=self.user, data=None)
+        with mock.patch("netbox_drift.engine.collect_now.run_collection", return_value={}) as run:
+            CollectObjectJob(job).run(object_type="dcim.device", object_id=self.fx.sw1.pk)
+        self.assertEqual(run.call_args.kwargs["user"], self.user)
+
+    def test_applying_fixes_does_not_collect_without_permission(self):
+        from ..engine import collect_now
+
+        run = mock.Mock(status="completed", dry_run=False, target="live", pk=7, results={})
+        run.deviations.select_related.return_value = [SimpleNamespace(device=self.fx.sw1, virtual_machine=None)]
+        with mock.patch("netbox_drift.jobs.CollectObjectJob.enqueue") as enqueue:
+            self.assertEqual(collect_now.after_apply(run, self.user), [])
+            self.assertEqual(collect_now.after_apply(run, None), [])
+        enqueue.assert_not_called()
+
+    def test_card_says_what_is_left_out(self):
+        self.allow("run", name="Allowed")
+        self.client.force_login(self.user)
+        found = [coverage.SourceCoverage(source=s, covers=True) for s in self.sources]
+        with mock.patch("netbox_drift.engine.coverage.sources_for", return_value=found):
+            page = self.client.get(self.fx.sw1.get_absolute_url())
+            self.assertContains(page, "no permission to run them: View only, and 1 more not shown")
+            self.assertNotContains(page, "<button type=\"submit\" class=\"btn btn-sm btn-primary\" disabled")
+        with mock.patch("netbox_drift.engine.coverage.sources_for", return_value=found[1:]):
+            page = self.client.get(self.fx.sw1.get_absolute_url())
+            self.assertContains(page, "<button type=\"submit\" class=\"btn btn-sm btn-primary\" disabled")
+
+    def test_add_by_address_needs_a_source_the_person_may_run(self):
+        from ..forms.by_address import AddressProbeForm
+        from ..jobs import ProbeJob
+
+        self.allow("run", name="Allowed")
+        self.assertEqual([s.name for s in AddressProbeForm(user=self.user).fields["source"].queryset], ["Allowed"])
+        credential = SimpleNamespace(pk=1)
+        for source, probed in ((self.allowed, 1), (self.view_only, 0), (self.hidden, 0)):
+            job = mock.Mock(user=self.user, data=None)
+            with mock.patch("netbox_drift.engine.by_address.probe",
+                            return_value={"vendor": "", "model": "", "serial": ""}) as probe, \
+                    mock.patch("netbox_drift.models.Credential.objects.filter") as credentials:
+                credentials.return_value.first.return_value = credential
+                ProbeJob(job).run(source_id=source.pk, credential_id=1, address="192.0.2.9")
+            self.assertEqual(probe.call_count, probed, source.name)

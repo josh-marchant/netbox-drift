@@ -262,9 +262,9 @@ class AddByAddressProbeView(ConditionalLoginRequiredMixin, View):
         from django.core.exceptions import ValidationError
 
         from ..engine import by_address
-        from ..engine.collect_now import collect
+        from ..engine.collect_now import collect, runnable_sources
         from ..forms.by_address import DeviceFromProbeForm
-        from ..models import Credential, DataSource
+        from ..models import Credential
 
         _require_by_address(request)
         job = self._job(request, pk)
@@ -276,7 +276,7 @@ class AddByAddressProbeView(ConditionalLoginRequiredMixin, View):
             return render(request, self.template_name, context)
         source, credential, platform = context["source"], context["credential"], context["platform"]
         # The credential and source are checked again: permissions may have changed since the probe.
-        if source is None or not DataSource.objects.restrict(request.user, "view").filter(pk=source.pk).exists() \
+        if source is None or not runnable_sources(request.user).filter(pk=source.pk).exists() \
                 or credential is None \
                 or not Credential.objects.restrict(request.user, "change").filter(pk=credential.pk).exists():
             raise PermissionDenied

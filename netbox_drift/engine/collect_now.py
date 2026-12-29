@@ -24,6 +24,31 @@ class CollectError(Exception):
     pass
 
 
+def runnable_sources(user):
+    """Data sources this person may both see and run. None for a job whose user is gone or inactive."""
+    from ..models import DataSource
+
+    if user is None or not user.is_active:
+        return DataSource.objects.none()
+    return DataSource.objects.restrict(user, "view").restrict(user, "run")
+
+
+def split_by_permission(user, sources):
+    """(the sources this person may run, why the others are left out or ""). Sources they can't see aren't named."""
+    from ..models import DataSource
+
+    allowed = set(runnable_sources(user).filter(pk__in=[s.pk for s in sources]).values_list("pk", flat=True))
+    left_out = [s for s in sources if s.pk not in allowed]
+    if not left_out:
+        return list(sources), ""
+    visible = set(DataSource.objects.restrict(user, "view").values_list("pk", flat=True))
+    names = [s.name for s in left_out if s.pk in visible]
+    hidden = len(left_out) - len(names)
+    if hidden:
+        names.append(f"{'and ' if names else ''}{hidden} {'more ' if names else ''}not shown")
+    return [s for s in sources if s.pk in allowed], f"Left out, no permission to run them: {', '.join(names)}."
+
+
 def quiet_hours():
     value = plugin_setting("new_object_quiet_hours")
     return int(value) if value not in (None, "") else 24
@@ -67,6 +92,8 @@ def collect(obj, user=None, extra_sources=(), after_run=None):
     if obj._meta.label_lower not in ("dcim.device", "virtualization.virtualmachine"):
         raise CollectError(f"Only devices and virtual machines can be collected on their own, not "
                            f"{obj._meta.verbose_name}.")
+    if user is None or not user.has_perm("netbox_drift.run_datasource"):
+        raise CollectError("You do not have permission to run data sources.")
     job = running_job(obj)
     if job is not None:
         return job
@@ -138,8 +165,11 @@ def fixes_for(obj):
     return fixes, [d for d in deviations if not d.can_apply]
 
 
-def run_collection(obj, extra_source_ids=(), log=None, after_run=None):
-    """Collect the object from each source now and process the snapshots. Runs in CollectObjectJob."""
+def run_collection(obj, extra_source_ids=(), log=None, after_run=None, user=None):
+    """
+    Collect the object from each source `user` may run, now, and process the snapshots. Runs in CollectObjectJob, for
+    the person who started it: permissions are read again here, as they may have changed since.
+    """
     from ..collectors import CollectorError, run_collector
     from .coverage import sources_for
     from .processing import fail_snapshot, process_snapshot
@@ -152,8 +182,17 @@ def run_collection(obj, extra_source_ids=(), log=None, after_run=None):
     sources = collecting_sources(obj, coverage, extra_source_ids)
     data = {"extra_source_ids": list(extra_source_ids), "after_run": after_run, "results": []}
     if not sources:
-        data["error"] = why_no_source(coverage)
+        visible = set(DataSource.objects.restrict(user, "view").values_list("pk", flat=True))
+        shown = [c for c in coverage if c.source.pk in visible]
+        data["error"] = why_no_source(shown) if shown or not coverage else "No data source can collect it."
         return data
+    sources, left_out = split_by_permission(user, sources)
+    if left_out:
+        log.warning(left_out)
+        data["skipped"] = left_out
+        if not sources:
+            data["error"] = left_out
+            return data
     for source in sources:
         log.info("Collecting %s from %s", obj, source)
         try:

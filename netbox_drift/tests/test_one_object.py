@@ -258,13 +258,15 @@ class CollectionTests(TestCase):
                                                 targets_filter={"site": [self.fx.site.slug]}, timeout=10)
         CredentialAssignment.objects.create(credential=credential("site"), scope=self.fx.site)
         self.sw1 = Device.objects.get(pk=self.fx.sw1.pk)
+        self.user.is_superuser = True  # collections only use sources their user may run
+        self.user.save()
 
     def collect(self, extra_source_ids=()):
         from ..engine.collect_now import run_collection
 
         with mock.patch("netmiko.ConnectHandler", return_value=FakeConnection(os10_outputs())), \
                 mock.patch("netbox_drift.alerts.dispatch.schedule_immediate"):
-            return run_collection(self.sw1, extra_source_ids)
+            return run_collection(self.sw1, extra_source_ids, user=self.user)
 
     def test_collects_from_each_covering_source(self):
         from ..models import Snapshot

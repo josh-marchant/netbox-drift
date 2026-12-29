@@ -105,7 +105,9 @@ Device and VM pages have a **Drift** card in the right-hand column:
 - **Device type warning:** when the device reports many interfaces its type doesn't define, correct the type first.
   NetBox creates a device's interfaces from its type, which saves adding them one by one.
 - **Collect now** (`run_datasource`): collects just this object from each source that can, and processes the result
-  straight away. It's disabled, with the reason, when no source covers the object.
+  straight away. It only uses sources you may both view and run
+  (object permissions with constraints count) and says which it leaves out. It's disabled, with the reason, when no
+  source covers the object or you can't run any that do.
 - **Review and apply N fixes** (`apply_deviation`): the review page with every fix for the object, which returns to
   the device page afterwards.
 
