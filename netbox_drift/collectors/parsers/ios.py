@@ -100,12 +100,13 @@ def from_napalm(facts, interfaces, interfaces_ip, vlans, lldp, arp, config, cdp=
             mode = (row.get("admin_mode") or row.get("mode") or "").lower()
             if "trunk" in mode:
                 target["mode"] = "tagged"
-                target["untagged_vlan"] = _int(row.get("native_vlan"))
+                native = str(row.get("native_vlan") or "").strip()
+                target["untagged_vlan"] = "" if native.lower() == "none" else _int(native)
                 trunking = row.get("trunking_vlans") or []
                 text = ",".join(trunking) if isinstance(trunking, list) else str(trunking)
                 if text.strip().upper() in ("ALL", "1-4094", "1-4095"):
                     target["mode"], target["tagged_vlans"] = "tagged-all", []
-                else:
+                elif text.strip():  # "NONE" when none are allowed; blank when the output didn't say
                     target["tagged_vlans"] = [v for v in expand_vlan_list(text) if v != target["untagged_vlan"]]
             elif "access" in mode or "static access" in mode:
                 target["mode"] = "access"

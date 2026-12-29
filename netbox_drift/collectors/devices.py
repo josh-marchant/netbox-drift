@@ -716,6 +716,8 @@ def device_observations(ref, data, target=None):
         payload = {k: v for k, v in info.items() if k in ("enabled", "oper_status", "description", "speed_kbps", "mtu",
                                                           "mac", "mode", "untagged_vlan", "tagged_vlans", "lag",
                                                           "type", "present", "media") and v not in (None, "")}
+        if info.get("untagged_vlan") == "":
+            payload["untagged_vlan"] = ""  # known to have none, unlike a value that couldn't be read
         if "tagged_vlans" in info and info.get("mode") == "tagged":
             payload["tagged_vlans"] = info["tagged_vlans"]
         observations.append({"type": "interface", "ref": iref, "parent": ref, "key": {"name": name},

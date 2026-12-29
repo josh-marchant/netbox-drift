@@ -323,7 +323,7 @@ def parse_os10(outputs):
         if mode in ("A", "T") and "mode" not in entry:
             vlan = row.get("vlan") or ""
             entry["mode"] = "access" if mode == "A" else "tagged"
-            entry["untagged_vlan"] = int(vlan) if vlan.isdigit() else None
+            entry["untagged_vlan"] = int(vlan) if vlan.isdigit() else "" if mode == "T" and vlan == "-" else None
             entry["tagged_vlans"] = expand_vlan_list(row.get("tagged_vlans")) if mode == "T" else []
 
     # Operational detail fills anything the configuration did not provide (all of it without running-config).
@@ -347,7 +347,8 @@ def parse_os10(outputs):
         for name, record in membership.items():
             entry = data["interfaces"].setdefault(name, {})
             if record["tagged"]:
-                entry.update(mode="tagged", untagged_vlan=record["untagged"], tagged_vlans=sorted(record["tagged"]))
+                untagged = "" if record["untagged"] is None else record["untagged"]
+                entry.update(mode="tagged", untagged_vlan=untagged, tagged_vlans=sorted(record["tagged"]))
             elif record["untagged"] is not None:
                 entry.update(mode="access", untagged_vlan=record["untagged"], tagged_vlans=[])
     data["vlans"].pop(OS10_RESERVED_VLAN, None)

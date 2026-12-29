@@ -243,7 +243,7 @@ class OS10Tests(SimpleTestCase):
         self.assertEqual((self.ifs["ethernet1/1/2"]["mode"], self.ifs["ethernet1/1/2"]["untagged_vlan"]),
                          ("access", 1))
         trunk = self.ifs["port-channel1"]
-        self.assertEqual((trunk["mode"], trunk["untagged_vlan"], trunk["tagged_vlans"]), ("tagged", None, [10]))
+        self.assertEqual((trunk["mode"], trunk["untagged_vlan"], trunk["tagged_vlans"]), ("tagged", "", [10]))
         self.assertNotIn("mode", self.ifs["port-channel1000"])  # the VLT interconnect carries every VLAN implicitly
 
     def test_vlans_and_ips(self):

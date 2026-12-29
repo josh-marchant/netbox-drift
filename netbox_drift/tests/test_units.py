@@ -294,7 +294,7 @@ class DellParserTests(SimpleTestCase):
         _, interfaces, _, _ = common.parse_ios_style_config(os10, trunk_untagged_from_access=True)
         # OS10: the untagged VLAN is "switchport access vlan"; a trunk without one has none (not VLAN 1).
         self.assertEqual((interfaces["ethernet1/1/41"]["untagged_vlan"], interfaces["ethernet1/1/41"]["tagged_vlans"]),
-                         (None, [52, 251]))
+                         ("", [52, 251]))
         self.assertEqual(interfaces["port-channel1"]["untagged_vlan"], 5)
 
     def test_os10(self):

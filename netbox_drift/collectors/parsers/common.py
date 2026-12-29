@@ -13,6 +13,9 @@ The normalised device structure produced by every driver:
      "arp": [{"address", "mac", "interface"}],
      "inventory": [{"name", "serial", "part_id", "description"}],
      "config": "<running config text>"}
+
+A value the device wasn't asked for or that couldn't be read is None or absent: nothing is concluded from it. A port
+known to have no untagged VLAN has untagged_vlan "" (a trunk with no native VLAN), and one with no tagged VLANs [].
 """
 import ipaddress
 import re
@@ -277,7 +280,8 @@ def _finalise_switchport(data, trunk_untagged_from_access=False):
         if native is not None:
             data["untagged_vlan"] = native
         elif trunk_untagged_from_access:
-            data["untagged_vlan"] = access  # OS10: "switchport access vlan" on a trunk; None without one
+            # OS10: "switchport access vlan" on a trunk; without one it has no untagged VLAN.
+            data["untagged_vlan"] = "" if access is None else access
         else:
             # A leftover "switchport access vlan" on an IOS/OS6 trunk is ignored by the switch (verified on OS6).
             data["untagged_vlan"] = general_untagged[0] if general_untagged else 1

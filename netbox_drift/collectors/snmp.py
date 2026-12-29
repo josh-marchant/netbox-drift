@@ -547,8 +547,8 @@ MEMBERSHIP = ("dot1dBasePortIfIndex", "dot1qVlanStaticEgressPorts", "dot1qVlanSt
 def _bridge_membership(raw, platform):
     """
     Q-BRIDGE static membership: per VLAN, bitmaps of the bridge ports that carry it and of those that send it
-    untagged. Returns {ifIndex: (mode, untagged VLAN, tagged VLANs)}; nothing when a column failed (without the
-    untagged one, access ports would look like trunks).
+    untagged. Returns {ifIndex: (mode, untagged VLAN or "" for none, tagged VLANs)}; nothing when a column failed
+    (without the untagged one, access ports would look like trunks).
     """
     if _failed(raw, *MEMBERSHIP):
         return {}
@@ -575,7 +575,8 @@ def _bridge_membership(raw, platform):
     for index, record in membership.items():
         if platform == DELL_OS10_PLATFORM and OS10_RESERVED_VLAN in record["tagged"]:
             continue  # the VLT interconnect carries every VLAN implicitly: not a configured trunk
-        result[index] = ("tagged" if record["tagged"] else "access", record["untagged"], record["tagged"])
+        untagged = "" if record["untagged"] is None else record["untagged"]
+        result[index] = ("tagged" if record["tagged"] else "access", untagged, record["tagged"])
     return result
 
 
