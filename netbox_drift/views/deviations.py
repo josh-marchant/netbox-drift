@@ -771,8 +771,7 @@ class DeviationReviewView(ConditionalLoginRequiredMixin, View):
             "skipped": [(d, not_applicable_reason(d)) for d in skipped[:self.SKIPPED_SHOWN]],
             "skipped_count": len(skipped), "skipped_more": max(0, len(skipped) - self.SKIPPED_SHOWN),
             "branching": branching.enabled(), "run": run,
-            "return_url": request.POST.get("return_url") or request.GET.get("return_url") or
-            reverse("plugins:netbox_drift:deviation_list"),
+            "return_url": _bulk_return_url(request),
             "after_apply_url": request.POST.get("after_apply_url") or request.GET.get("after_apply_url") or "",
         })
 
