@@ -7,8 +7,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from ..choices import DeviationEventChoices as E
-from ..choices import DeviationKindChoices, DeviationStatusChoices as S, SeverityChoices
-from ..constants import plugin_setting
+from ..choices import DeviationKindChoices, DeviationStatusChoices as S, SeverityChoices, SnapshotStatusChoices
+from ..constants import OWNERSHIP_STALE_DAYS, plugin_setting
 from .. import events as drift_events
 from ..models import Deviation, DeviationEvent, Suppression
 
@@ -181,14 +181,37 @@ def resolve(deviation, result=None, note=""):
     drift_events.queue(deviation, drift_events.RESOLVED)
 
 
-def resolve_unseen(snapshot, evaluated_keys, produced, observed_keys, deferred=None, covered=None,
-                   keep=None):
+def _still_reported(deviation, source):
     """
-    Close deviations from this source that the snapshot evaluated and no longer detects. `deferred` maps
-    fingerprints this source no longer reports because another source is the source of truth: the source is
-    dropped from the deviation, which is resolved only if no other source still reports it. `covered` maps
-    fingerprints whose change another deviation's fix now includes: resolved with that note. `keep(deviation)` says
-    which ones this snapshot couldn't judge (Evaluator.keeps): they're left as they are.
+    Whether another source still reports this deviation: an enabled one listed on it that has completed a run in the
+    last OWNERSHIP_STALE_DAYS (one that stopped running can't hold a deviation open for ever). A fix already applied
+    only needs one source to confirm it.
+    """
+    if deviation.status == S.APPLIED:
+        return False
+    cutoff = timezone.now() - datetime.timedelta(days=OWNERSHIP_STALE_DAYS)
+    return deviation.data_sources.exclude(pk=source.pk).filter(
+        enabled=True, snapshots__status=SnapshotStatusChoices.COMPLETED, snapshots__started__gte=cutoff).exists()
+
+
+def _let_go(pk, source, result, note, whatever_others_say=False):
+    """This source no longer reports the deviation: drop the source from it, or resolve it when no other one does."""
+    with transaction.atomic():
+        locked = Deviation.objects.select_for_update().get(pk=pk)
+        if locked.status not in S.ACTIVE or locked.status == S.APPLIED_PENDING:
+            return
+        if not whatever_others_say and _still_reported(locked, source):
+            locked.data_sources.remove(source)
+        else:
+            resolve(locked, result, note=note)
+
+
+def resolve_unseen(snapshot, evaluated_keys, produced, observed_keys, deferred=None, covered=None, keep=None):
+    """
+    Deviations from this source that the snapshot evaluated and no longer detects: the source is dropped from each,
+    and one no other source still reports is resolved. `deferred` maps fingerprints this source no longer reports
+    because another source is the source of truth. `covered` maps fingerprints whose change another deviation's fix
+    now includes; the value is the note for the history. `keep(deviation)` is true for one this run couldn't check.
     """
     deferred = deferred or {}
     covered = covered or {}
@@ -211,23 +234,15 @@ def resolve_unseen(snapshot, evaluated_keys, produced, observed_keys, deferred=N
                                                  or deviation.key_str not in evaluated_keys):
             continue  # unread, not gone
         if deviation.fingerprint in covered:
-            with transaction.atomic():
-                locked = Deviation.objects.select_for_update().get(pk=deviation.pk)
-                if locked.status in S.ACTIVE and locked.status != S.APPLIED_PENDING:
-                    resolve(locked, result, note=covered[deviation.fingerprint])
+            _let_go(deviation.pk, source, result, covered[deviation.fingerprint])
             continue
         if deviation.fingerprint in deferred:
-            if deviation.data_sources.exclude(pk=source.pk).exists():
-                deviation.data_sources.remove(source)  # another source still reports it
-                continue
-            with transaction.atomic():
-                locked = Deviation.objects.select_for_update().get(pk=deviation.pk)
-                if locked.status in S.ACTIVE and locked.status != S.APPLIED_PENDING:
-                    resolve(locked, result, note=f"Not reported by {source} any more: {deferred[deviation.fingerprint]}")
+            _let_go(deviation.pk, source, result,
+                    f"Not reported by {source} any more: {deferred[deviation.fingerprint]}")
             continue
         if keep is not None and keep(deviation):
             continue
-        reason = None
+        reason, gone = None, False
         ct = deviation.netbox_object_type
         object_key = f"nb|{ct.app_label}.{ct.model}|{deviation.netbox_object_id}" \
             if ct is not None and deviation.netbox_object_id else None
@@ -240,7 +255,7 @@ def resolve_unseen(snapshot, evaluated_keys, produced, observed_keys, deferred=N
             reason = f"No longer in the scope of {source}."
         elif object_key and ct.model_class() is not None and \
                 not ct.model_class().objects.filter(pk=deviation.netbox_object_id).exists():
-            reason = "The NetBox object no longer exists."
+            reason, gone = "The NetBox object no longer exists.", True
         elif (object_key is None and snapshot.complete and not snapshot.errors
               and deviation.key_str not in observed_keys
               and (not site_ids or deviation.site_id is None or deviation.site_id in site_ids)):
@@ -248,10 +263,7 @@ def resolve_unseen(snapshot, evaluated_keys, produced, observed_keys, deferred=N
             # snapshot covering them no longer reports the condition.
             reason = f"No longer observed by complete snapshot #{snapshot.pk}."
         if reason:
-            with transaction.atomic():
-                locked = Deviation.objects.select_for_update().get(pk=deviation.pk)
-                if locked.status in S.ACTIVE and locked.status != S.APPLIED_PENDING:
-                    resolve(locked, result, note=reason)
+            _let_go(deviation.pk, source, result, reason, whatever_others_say=gone)
     return result
 
 
