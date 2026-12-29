@@ -11,6 +11,7 @@ Proxies from the environment are never used: iDRACs sit on the out-of-band netwo
 import ipaddress
 import re
 import warnings
+from urllib.parse import unquote, urljoin, urlsplit
 
 from ...engine import normalise
 from ...secrets import sanitise
@@ -21,6 +22,11 @@ SYSTEM = "/redfish/v1/Systems/System.Embedded.1"
 CHASSIS = "/redfish/v1/Chassis/System.Embedded.1"
 MANAGER = "/redfish/v1/Managers/iDRAC.Embedded.1"
 EXPAND = "$expand=*($levels=1)"
+
+# Limits on what one iDRAC can make the collector read; a real server needs a small fraction of each.
+MAX_BODY = 16 * 1024 * 1024  # bytes in one response, decompressed
+MAX_PAGES = 100  # pages of one collection
+MAX_REQUESTS = 2000  # requests per server
 
 # DellSwitchConnections placeholders for ports with nothing to report.
 _NO_SWITCH = {"", "no link", "not supported", "not available", "unknown", "n/a"}
@@ -36,7 +42,8 @@ class RedfishClient:
 
         self.requests = requests
         port = int((credential.options or {}).get("port", 443))
-        self.base = f"https://{host}" + ("" if port == 443 else f":{port}")
+        name = f"[{host}]" if ":" in host else host  # IPv6
+        self.base = f"https://{name}" + ("" if port == 443 else f":{port}")
         self.host = host
         self.credential = credential
         self.session = requests.Session()
@@ -49,14 +56,50 @@ class RedfishClient:
         self.requests_made = 0
 
     # Transport ----------------------------------------------------------------------------------------------------
+    def _url(self, path):
+        """
+        The URL of a path or a link from a response. Only Redfish paths on this iDRAC are accepted: every request
+        carries the credential, so a link must not be able to send it anywhere else.
+        """
+        try:
+            url = urlsplit(urljoin(f"{self.base}/", path))
+            base = urlsplit(self.base)
+            same_origin = (url.scheme, url.hostname, url.port or 443) == (base.scheme, base.hostname, base.port or 443) \
+                and url.username is None and url.password is None
+            allowed = same_origin and url.path.startswith("/redfish/") and "\\" not in url.path and \
+                not {".", ".."} & set(unquote(url.path).split("/"))
+        except (TypeError, ValueError, AttributeError):  # not text, or not a URL
+            allowed = False
+        if not allowed:
+            raise CollectorError(f"Redfish: {self.host} returned a link that isn't one of its own Redfish paths, so it "
+                                 f"wasn't followed.")
+        return self.base + url.path + (f"?{url.query}" if url.query else "")
+
+    def _read_body(self, response, path):
+        """Load the response's body, up to MAX_BODY."""
+        body = bytearray()
+        for chunk in response.iter_content(64 * 1024):
+            body += chunk
+            if len(body) > MAX_BODY:
+                response.close()
+                raise CollectorError(f"Redfish: the answer to {path} is larger than {MAX_BODY // 1024 // 1024} MB.")
+        response._content, response._content_consumed = bytes(body), True  # what .text and .json() read
+        response.encoding = response.encoding or "utf-8"  # JSON; guessing the encoding of a large body is slow
+
     def _send(self, method, path, **kwargs):
-        url = path if path.startswith("http") else self.base + path
+        url = self._url(path)
+        if self.requests_made >= MAX_REQUESTS:
+            raise CollectorError(f"Redfish: stopped after {MAX_REQUESTS} requests to {self.host}.")
         with warnings.catch_warnings():
             if not self.session.verify:
                 warnings.simplefilter("ignore")  # InsecureRequestWarning: verification was turned off on purpose
             try:
                 self.requests_made += 1
-                return self.session.request(method, url, timeout=self.timeout, allow_redirects=False, **kwargs)
+                # Redirects are never followed: a redirect is reported as an error, like any other status.
+                response = self.session.request(method, url, timeout=self.timeout, allow_redirects=False, stream=True,
+                                                **kwargs)
+                self._read_body(response, path)
+                return response
             except self.requests.exceptions.SSLError:
                 raise CollectorError(
                     f"Redfish: the TLS certificate of {self.host} isn't trusted. Untick 'Verify TLS certificate' on the "
@@ -120,8 +163,12 @@ class RedfishClient:
         if body is None:
             return None
         items = list(body.get("Members") or [])
-        next_link = body.get("Members@odata.nextLink")
+        next_link, followed = body.get("Members@odata.nextLink"), set()
         while next_link:
+            url = self._url(next_link)
+            if url in followed or len(followed) >= MAX_PAGES:
+                raise CollectorError(f"Redfish: {path} never stops listing further pages.")
+            followed.add(url)
             page = self.get(next_link)
             items += page.get("Members") or []
             next_link = page.get("Members@odata.nextLink")

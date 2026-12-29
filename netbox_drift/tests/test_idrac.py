@@ -54,9 +54,17 @@ def snmp_fixture():
 
 
 class FakeResponse:
+    encoding = None
+
     def __init__(self, status, body):
         self.status_code, self._body = status, body
         self.text = body if isinstance(body, str) else json.dumps(body)
+
+    def close(self):
+        pass
+
+    def iter_content(self, size):
+        yield self.text.encode()
 
     def json(self):
         if isinstance(self._body, str):
@@ -251,16 +259,16 @@ class RedfishClientTests(SimpleTestCase):
 
     def test_members_without_expand_and_paging(self):
         responses = {
-            "/c": {"status": 200, "body": {"Members": [{"@odata.id": "/c/1"}],
-                                           "Members@odata.nextLink": "/c?$skip=1"}},
-            "/c?$skip=1": {"status": 200, "body": {"Members": [{"@odata.id": "/c/2"}]}},
-            "/c/1": {"status": 200, "body": {"Id": "1"}},
-            "/c/2": {"status": 200, "body": {"Id": "2"}},
+            "/redfish/v1/c": {"status": 200, "body": {"Members": [{"@odata.id": "/redfish/v1/c/1"}],
+                                           "Members@odata.nextLink": "/redfish/v1/c?$skip=1"}},
+            "/redfish/v1/c?$skip=1": {"status": 200, "body": {"Members": [{"@odata.id": "/redfish/v1/c/2"}]}},
+            "/redfish/v1/c/1": {"status": 200, "body": {"Id": "1"}},
+            "/redfish/v1/c/2": {"status": 200, "body": {"Id": "2"}},
         }
         client = fake_client(responses)
-        self.assertEqual([m["Id"] for m in client.members("/c")], ["1", "2"])
-        self.assertEqual(client.calls, ["/c", "/c?$skip=1", "/c/1", "/c/2"])
-        self.assertIsNone(client.members("/missing", optional=True))
+        self.assertEqual([m["Id"] for m in client.members("/redfish/v1/c")], ["1", "2"])
+        self.assertEqual(client.calls, ["/redfish/v1/c", "/redfish/v1/c?$skip=1", "/redfish/v1/c/1", "/redfish/v1/c/2"])
+        self.assertIsNone(client.members("/redfish/v1/missing", optional=True))
 
     def test_errors(self):
         def failing(status, body):

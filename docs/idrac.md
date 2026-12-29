@@ -51,6 +51,9 @@ filters* with role *Server*, manufacturer *Dell* and other filter `has_oob_ip=tr
   encrypted, but the iDRAC's identity isn't checked. Tick *Verify TLS certificate* once they have certificates the
   NetBox server trusts. Environment proxy settings are ignored, since iDRACs sit on the out-of-band network.
 
+- **Links and limits.** Drift only requests Redfish paths on the iDRAC's own address: links to anywhere else and
+  redirects aren't followed. Very large answers and endless lists are refused too; the snapshot's warnings say so.
+
 ## What is read
 
 | | Redfish | SNMP (IDRAC-MIB) |
