@@ -2701,7 +2701,7 @@ class Evaluator:
         check = self.check("device-missing")
         if check is None:
             return
-        candidates = device_candidates(self.source, self.snapshot.scope, excluded)
+        candidates = device_candidates(self.source, self.snapshot.scope, excluded, self.snapshot)
         if candidates is None:
             return  # nothing bounds what the source answers for, so absence can't be proven
         seen = self.matched.get("dcim.device", set())
@@ -2868,7 +2868,7 @@ class Evaluator:
         check = self.check("vm-missing")
         if check is None:
             return
-        candidates = vm_candidates(self.source, self.snapshot.scope, excluded)
+        candidates = vm_candidates(self.source, self.snapshot.scope, excluded, self.snapshot)
         if candidates is None:
             return
         seen = self.matched.get("virtualization.virtualmachine", set())

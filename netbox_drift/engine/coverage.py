@@ -4,7 +4,8 @@ What a data source answers for: the NetBox devices and VMs a complete snapshot f
 Built-in sources answer for exactly what they collect, so nobody configures it separately:
 
 - network devices and iDRACs: the devices the collector tried to collect (the snapshot's "devices");
-- vCenter: the collected clusters' VMs, and the ESXi hosts, which are the NetBox devices assigned to those clusters;
+- vCenter: the collected clusters' VMs, and the ESXi hosts, which are the NetBox devices assigned to those clusters,
+  less those another vCenter source reports;
 - Meraki: devices of the Meraki manufacturers at the sites its networks are mapped to.
 
 External (pushed) sources answer for their Coverage: the source's sites, regions, device tags and prefixes, narrowed by
@@ -15,13 +16,18 @@ The checks (Evaluator._missing_devices / _missing_vms) and the preview on the da
 functions, so the preview shows what the checks would raise.
 """
 
+import datetime
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
+from django.contrib.contenttypes.models import ContentType
+from django.db.models import Q
 from django.urls import reverse
 from django.utils.html import escape
+from django.utils import timezone
 
 from ..choices import DataSourceTypeChoices, SnapshotStatusChoices
+from ..constants import OWNERSHIP_STALE_DAYS
 from . import identity, normalise
 
 __all__ = ("SourceCoverage", "device_candidates", "preview", "preview_scope", "sources_for", "vm_candidates")
@@ -37,15 +43,77 @@ def _of_manufacturers(devices, manufacturers):
     return [d for d in devices if any(m in d.device_type.manufacturer.name.lower() for m in wanted)]
 
 
-def _by_name(queryset, names):
-    wanted = {normalise.hostname(n) for n in names or []}
-    return [d for d in queryset.exclude(name=None) if normalise.hostname(d.name) in wanted]
+def devices_named(queryset, names):
+    """
+    The devices a scope names: by full name, else by name without the domain when only one side has one (sw1 and
+    sw1.example.com, but never sw1.london and sw1.paris).
+    """
+    full, short = {normalise.full_hostname(n) for n in names or []}, {}
+    for name in full:
+        short.setdefault(normalise.hostname(name), set()).add(name)
+    devices = list(queryset.exclude(name=None)) if full else []
+    exact = {normalise.full_hostname(d.name) for d in devices} & full
+    result = []
+    for device in devices:
+        known = normalise.full_hostname(device.name)
+        if known in full or any(("." in known) != ("." in name) for name in
+                                short.get(normalise.hostname(known), set()) - exact):
+            result.append(device)
+    return result
 
 
-def device_candidates(source, scope, excluded_statuses=()):
+def scope_clusters(source, scope, snapshot=None):
+    """
+    Primary keys of the NetBox clusters a scope's cluster names stand for, or None when it names none: those the
+    snapshot's own cluster observations were matched to, since NetBox (and another vCenter) can have a cluster of the
+    same name. A name nothing was matched to counts when just one NetBox cluster has it; an ambiguous one never does.
+    """
+    from virtualization.models import Cluster
+
+    from ..models import Observation
+
+    names = {str(n).strip().lower() for n in (scope or {}).get("clusters") or []} - {""}
+    if not names:
+        return None
+    found, settled = set(), set()
+    if snapshot is not None:
+        for key, data, pk, method in Observation.objects.filter(in_snapshot=snapshot, obs_type="cluster").values_list(
+                "natural_key", "data", "matched_id", "match_method"):
+            name = str((key or {}).get("name") or (data or {}).get("name") or "").strip().lower()
+            if name in names and (pk or method == "ambiguous"):
+                settled.add(name)
+                found.update({pk} if pk else ())
+    by_name = {}
+    for pk, name in Cluster.objects.values_list("pk", "name"):
+        by_name.setdefault(name.strip().lower(), []).append(pk)
+    for name in names - settled:
+        if len(by_name.get(name, [])) == 1:
+            found.update(by_name[name])
+    return found
+
+
+def _seen_by_another_vcenter(source, model):
+    """
+    Primary keys of the devices or VMs another vCenter source reported in its latest run (of the last few days). Two
+    vCenters can share one NetBox cluster: neither can say the other's hosts and VMs are gone.
+    """
+    from ..models import DataSource, Observation, Snapshot
+
+    cutoff = timezone.now() - datetime.timedelta(days=OWNERSHIP_STALE_DAYS)
+    others = DataSource.objects.filter(type=DataSourceTypeChoices.VCENTER, enabled=True).exclude(pk=source.pk)
+    latest = [Snapshot.objects.filter(data_source=other, status=SnapshotStatusChoices.COMPLETED, purpose="full",
+                                      started__gte=cutoff).order_by("-started").values_list("pk", flat=True).first()
+              for other in others]
+    return set(Observation.objects.filter(in_snapshot__in=[pk for pk in latest if pk], matched_id__isnull=False,
+                                          matched_type=ContentType.objects.get_for_model(model))
+               .values_list("matched_id", flat=True))
+
+
+def device_candidates(source, scope, excluded_statuses=(), snapshot=None):
     """
     The devices a complete snapshot with this scope answers for, or None when nothing bounds it (then absence can't be
-    proven and no device is reported missing).
+    proven and no device is reported missing). `snapshot` is the one the scope is from: its clusters say which NetBox
+    clusters are meant.
     """
     from dcim.models import Device, Site
 
@@ -53,10 +121,13 @@ def device_candidates(source, scope, excluded_statuses=()):
     qs = Device.objects.exclude(status__in=list(excluded_statuses)).select_related("device_type__manufacturer")
     kind = source.type
     if kind in DataSourceTypeChoices.TARGETED:
-        return _by_name(qs, scope.get("devices"))
+        return devices_named(qs, scope.get("devices"))
     if kind == DataSourceTypeChoices.VCENTER:
-        clusters = scope.get("clusters") or []
-        return list(qs.filter(cluster__name__in=clusters)) if clusters else None
+        clusters = scope_clusters(source, scope, snapshot)
+        if clusters is None:
+            return None
+        elsewhere = _seen_by_another_vcenter(source, Device)
+        return [d for d in qs.filter(cluster__in=clusters) if d.pk not in elsewhere]
     if kind == DataSourceTypeChoices.MERAKI:
         sites = scope.get("sites") or []
         if not sites:
@@ -65,7 +136,7 @@ def device_candidates(source, scope, excluded_statuses=()):
                                  scope.get("manufacturers") or MERAKI_DEFAULT_MANUFACTURERS)
     # External: the source's coverage, narrowed by what the snapshot declares.
     if scope.get("devices"):
-        qs = Device.objects.filter(pk__in=[d.pk for d in _by_name(qs, scope["devices"])]) \
+        qs = Device.objects.filter(pk__in=[d.pk for d in devices_named(qs, scope["devices"])]) \
             .select_related("device_type__manufacturer")
     declared = set(Site.objects.filter(slug__in=scope.get("sites") or []).values_list("pk", flat=True))
     covered = source.scope_site_ids()
@@ -79,19 +150,48 @@ def device_candidates(source, scope, excluded_statuses=()):
     return _of_manufacturers(source.limit_devices(qs, site_ids, tag_ids, prefixes), scope.get("manufacturers"))
 
 
-def vm_candidates(source, scope, excluded_statuses=()):
-    """The VMs a complete snapshot with this scope answers for (VMs in its clusters), or None without clusters."""
+def _covered_vms(source, vms):
+    """The VMs inside an external source's Coverage, as limit_devices does for devices. No coverage: all of them."""
+    sites, tags = source.scope_site_ids(), list(source.scope_tags.values_list("pk", flat=True))
+    if sites:
+        vms = vms.filter(Q(site__in=sites) | Q(site__isnull=True, cluster___site__in=sites))
+    if tags:
+        vms = vms.filter(tags__in=tags).distinct()
+    if source.scope_prefixes:
+        inside = Q()
+        for prefix in source.scope_prefixes:
+            for name in ("primary_ip4", "primary_ip6"):
+                inside |= Q(**{f"{name}__address__net_host_contained": str(prefix)})
+        vms = vms.filter(inside)
+    return vms
+
+
+def vm_candidates(source, scope, excluded_statuses=(), snapshot=None):
+    """
+    The VMs a complete snapshot with this scope answers for (VMs in its clusters), or None without clusters. For an
+    external source, only those inside its Coverage when it has one: the clusters are whatever the sender declares.
+    """
     from virtualization.models import VirtualMachine
 
     scope = scope or {}
-    clusters = scope.get("clusters") or []
-    if not clusters:
+    clusters = scope_clusters(source, scope, snapshot)
+    if clusters is None:
         return None
+    vms = VirtualMachine.objects.filter(cluster__in=clusters)
+    elsewhere = set()
+    if source.type == DataSourceTypeChoices.VCENTER:
+        elsewhere = _seen_by_another_vcenter(source, VirtualMachine)
+    elif source.type == DataSourceTypeChoices.EXTERNAL:
+        vms = _covered_vms(source, vms)
     excluded = set(excluded_statuses) | set((source.parameters or {}).get("status_preserve") or [])
     filtered = {str(n).lower() for n in scope.get("excluded_vms") or []}
     identities = identity.external_ids(VirtualMachine, source) if filtered else {}
-    return [vm for vm in VirtualMachine.objects.filter(cluster__name__in=clusters).exclude(status__in=excluded)
-            if not (vm.name.lower() in filtered or identities.get(vm.pk, set()) & filtered)]
+    return [vm for vm in vms.exclude(status__in=excluded)
+            if vm.pk not in elsewhere and not (vm.name.lower() in filtered or identities.get(vm.pk, set()) & filtered)]
+
+
+def _last_complete(source):
+    return source.snapshots.filter(status=SnapshotStatusChoices.COMPLETED, complete=True).order_by("-started").first()
 
 
 def preview_scope(source):
@@ -114,8 +214,7 @@ def preview_scope(source):
         return {"sites": sites, "manufacturers": (source.parameters or {}).get(
             "manufacturers", MERAKI_DEFAULT_MANUFACTURERS)}, ""
     if kind == DataSourceTypeChoices.VCENTER:
-        last = source.snapshots.filter(status=SnapshotStatusChoices.COMPLETED, complete=True) \
-            .order_by("-started").first()
+        last = _last_complete(source)
         if last is None:
             return None, "Known after its first complete collection, which finds the clusters."
         return last.scope or {}, ""
@@ -137,8 +236,9 @@ def preview(source):
     scope, pending = preview_scope(source) if source.pk else (None, "Known once the source is saved.")
     devices = vms = None
     if scope is not None:
-        devices = device_candidates(source, scope, excluded)
-        vms = vm_candidates(source, scope, excluded)
+        last = _last_complete(source) if source.type == DataSourceTypeChoices.VCENTER else None
+        devices = device_candidates(source, scope, excluded, last)
+        vms = vm_candidates(source, scope, excluded, last)
     result = {"reports": source.authoritative, "devices": devices, "vms": vms, "pending": pending}
     result["text"] = _describe(source, result)
     return result
