@@ -45,15 +45,27 @@ class DnsIndex:
         self.ptr = {}  # ip str -> set(names)
         self.reverse_zones = []  # ip_network covered by a transferred reverse zone
         self.forward_zones = []  # names of transferred forward zones
+        self.gaps = {}  # reverse zone -> networks inside it whose PTR records are held elsewhere (see transfer())
 
     def covers_reverse(self, ip):
+        """Whether the transferred zones hold every PTR record of the address, so finding none means there is none."""
         ip = ipaddress.ip_address(ip)
-        return any(ip.version == n.version and ip in n for n in self.reverse_zones)
+        zones = [n for n in self.reverse_zones if ip.version == n.version and ip in n]
+        if not zones:
+            return False
+        closest = max(zones, key=lambda n: n.prefixlen)  # a delegated zone that was transferred too answers for itself
+        return not any(ip in gap for gap in self.gaps.get(closest, ()))
 
 
 def reverse_zone_network(zone):
     """'20.10.in-addr.arpa' -> 10.20.0.0/16; None for forward zones or classless delegations."""
-    zone = clean_name(zone)
+    try:
+        return _zone_network(clean_name(zone))
+    except ValueError:  # e.g. '300.10.in-addr.arpa'
+        return None
+
+
+def _zone_network(zone):
     if zone.endswith(".in-addr.arpa"):
         labels = zone[: -len(".in-addr.arpa")].split(".")[::-1]
         if not all(label.isdigit() for label in labels) or not 1 <= len(labels) <= 4:
@@ -148,7 +160,11 @@ class Resolver:
         return [r.to_text() for r in answer] if answer.rrset is not None else []
 
     def transfer(self, zone):
-        """Every A/AAAA and PTR record of a zone: [(name, type, value)]. Raises LookupFailed when refused."""
+        """
+        Every A/AAAA and PTR record of a zone: [(name, type, value)], plus the names whose records are held elsewhere:
+        NS records below the zone's own name (a delegated child zone) and CNAMEs (how parts of a /24 are delegated).
+        Raises LookupFailed when the transfer is refused or can't be read.
+        """
         import dns.exception
         import dns.query
         import dns.rdatatype
@@ -160,14 +176,18 @@ class Resolver:
         last = None
         for server in self.servers:
             try:
-                transferred = dns.zone.from_xfr(dns.query.xfr(server, zone, lifetime=max(self.timeout * 6, 30)),
+                transferred = dns.zone.from_xfr(dns.query.xfr(server, zone, relativize=False,
+                                                              lifetime=max(self.timeout * 6, 30)),
                                                 relativize=False)
-            except (dns.exception.DNSException, OSError, EOFError, ConnectionError) as exc:
+            except (dns.exception.DNSException, OSError, EOFError, ValueError, LookupError) as exc:
                 last = f"{type(exc).__name__}: {exc}".rstrip(": ")
                 continue
             records = []
-            for rdtype in (dns.rdatatype.A, dns.rdatatype.AAAA, dns.rdatatype.PTR):
+            for rdtype in (dns.rdatatype.A, dns.rdatatype.AAAA, dns.rdatatype.PTR, dns.rdatatype.NS,
+                           dns.rdatatype.CNAME):
                 for name, _ttl, rdata in transferred.iterate_rdatas(rdtype):
+                    if rdtype == dns.rdatatype.NS and name == transferred.origin:
+                        continue  # the zone's own servers
                     records.append((clean_name(name.to_text()), dns.rdatatype.to_text(rdtype),
                                     clean_name(rdata.to_text())))
             return records
@@ -190,8 +210,13 @@ class Resolver:
                                 f"address without a PTR record aren't found.")
                 continue
             network = reverse_zone_network(zone)
+            gaps = []
             if network is not None:
                 index.reverse_zones.append(network)
+                # Looked up one by one: delegated blocks, aliases, and anything a wildcard record answers for.
+                elsewhere = {name.removeprefix("*.") for name, rdtype, _ in records
+                             if rdtype in ("NS", "CNAME") or name.startswith("*.")}
+                gaps = index.gaps[network] = [n for n in map(reverse_zone_network, elsewhere) if n is not None]
             else:
                 index.forward_zones.append(zone)
             for name, rdtype, value in records:
@@ -206,6 +231,8 @@ class Resolver:
                         address = str(dns.reversename.to_address(dns.name.from_text(name)))
                     except Exception:
                         continue
+                    if any(ipaddress.ip_address(address) in gap for gap in gaps):
+                        continue  # left behind under a delegation: the child zone's records are the ones that count
                     index.ptr.setdefault(address, set()).add(value)
         return index
 
