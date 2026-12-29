@@ -943,6 +943,10 @@ def create_run(user, deviations, target=RemediationTargetChoices.LIVE, branch_id
             raise ApplyError("netbox-branching is not installed; only live data can be targeted.")
         if not branch_id and not branch_name:
             raise ApplyError("Choose an existing branch or name a new one.")
+        try:
+            branching.check_branch_permission(user, branch_id)
+        except branching.BranchError as exc:
+            raise ApplyError(str(exc))
     for deviation in deviations:
         check_apply_permission(user, deviation)
         if not deviation.can_apply:
@@ -1031,7 +1035,8 @@ def _skipped_note(results, dry_run):
 
 def should_background(run):
     threshold = int(plugin_setting("background_apply_threshold") or 25)
-    return run.target == RemediationTargetChoices.BRANCH and not run.branch_id or run.deviations.count() > threshold
+    provisions = run.target == RemediationTargetChoices.BRANCH and not run.branch_id and not run.dry_run
+    return provisions or run.deviations.count() > threshold
 
 
 @contextmanager
@@ -1157,9 +1162,16 @@ def execute_run(run, request=None, logger=None):
         branch = None
         try:
             if run.target == RemediationTargetChoices.BRANCH:
-                with branching.on_main():
-                    branch = branching.get_or_create_branch(run.branch_id, run.branch_name, run.user, log)
-                run.branch_id, run.branch_name = branch.pk, branch.name
+                try:
+                    with branching.on_main():
+                        if run.dry_run and not run.branch_id:
+                            # A new branch starts as a copy of live data: check against that, and create nothing.
+                            branching.new_branch(run.branch_name, run.user)
+                        else:
+                            branch = branching.get_or_create_branch(run.branch_id, run.branch_name, run.user, log)
+                            run.branch_id, run.branch_name = branch.pk, branch.name
+                except branching.BranchError as exc:
+                    raise ApplyError(str(exc))
             using = branch.connection_name if branch is not None else DEFAULT_DB_ALIAS
             # The outer transaction, on main, holds the deviations as they were checked until the fixes are written,
             # and undoes what a branch run records in Drift's own tables (always on main) when it fails or is a dry run.

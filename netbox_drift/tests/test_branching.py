@@ -106,6 +106,9 @@ class BranchingTests(TransactionTestCase):
         permission = ObjectPermission.objects.create(name="apply-only", actions=["view", "apply"])
         permission.object_types.add(ObjectType.objects.get_for_model(Deviation))
         permission.users.add(limited)
+        permission = ObjectPermission.objects.create(name="view-branches", actions=["view"])
+        permission.object_types.add(ObjectType.objects.get_for_model(self.Branch))
+        permission.users.add(limited)
         run = create_run(limited, [self.deviation], target="branch", branch_id=branch.pk)
         execute_run(run)
         self.assertEqual(run.status, "failed")  # target-model permission is still checked inside the branch

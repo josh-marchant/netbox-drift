@@ -830,7 +830,7 @@ class DeviationReviewView(ConditionalLoginRequiredMixin, View):
 
     def get(self, request):
         deviations, skipped, error = self._deviations(request)
-        return self._render(request, deviations, skipped, ApplyForm(deviations=deviations), error=error)
+        return self._render(request, deviations, skipped, ApplyForm(deviations=deviations, user=request.user), error=error)
 
     def _render(self, request, deviations, skipped, form, run=None, error=None):
         from ..remediation.preview import group_by_object, preview_rows
@@ -857,8 +857,8 @@ class DeviationReviewView(ConditionalLoginRequiredMixin, View):
     def post(self, request):
         deviations, skipped, error = self._deviations(request)
         if "_apply" not in request.POST or error:  # arrived from the list's bulk button
-            return self._render(request, deviations, skipped, ApplyForm(deviations=deviations), error=error)
-        form = ApplyForm(request.POST, deviations=deviations)
+            return self._render(request, deviations, skipped, ApplyForm(deviations=deviations, user=request.user), error=error)
+        form = ApplyForm(request.POST, deviations=deviations, user=request.user)
         if not form.is_valid():
             return self._render(request, deviations, skipped, form)
         run, error = start_run(request, deviations, form)
@@ -1118,7 +1118,7 @@ class DeviationQuickApplyView(ConditionalLoginRequiredMixin, View):
         siblings = self._siblings(request, deviation)
         included = {d.pk for d in siblings}
         return self._render(request, deviation, siblings, included,
-                            ApplyForm(deviations=[deviation, *siblings]))
+                            ApplyForm(deviations=[deviation, *siblings], user=request.user))
 
     def post(self, request, pk):
         deviation = self._deviation(request, pk)
@@ -1126,7 +1126,8 @@ class DeviationQuickApplyView(ConditionalLoginRequiredMixin, View):
         chosen = {int(v) for v in request.POST.getlist("include") if str(v).isdigit()}
         selected = [deviation, *[d for d in siblings if d.pk in chosen]]
         # Every fix keeps its fields (so an unticked one can be ticked again); only the ticked ones count.
-        form = ApplyForm(request.POST, deviations=[deviation, *siblings], active={d.pk for d in selected})
+        form = ApplyForm(request.POST, deviations=[deviation, *siblings], active={d.pk for d in selected},
+                         user=request.user)
         if not form.is_valid():
             return self._render(request, deviation, siblings, chosen, form)
         run, error = start_run(request, selected, form)

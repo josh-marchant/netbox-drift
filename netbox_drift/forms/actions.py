@@ -133,8 +133,9 @@ class ApplyForm(forms.Form):
         help_text="Collect each device or VM again once the fixes are written, so its Drift card shows anything left. "
                   "Live data only.")
 
-    def __init__(self, *args, deviations=(), active=None, **kwargs):
+    def __init__(self, *args, deviations=(), active=None, user=None, **kwargs):
         """
+        `user`: whose branches to offer (netbox-branching's view permission), and whether they may name a new one.
         `active`: pks of the fixes being applied (default: all). The others (unticked in the fix pop-up) still get
         their fields, so they can be ticked again, but nothing is required or read from them.
         """
@@ -147,7 +148,10 @@ class ApplyForm(forms.Form):
         self.branching = branching.enabled()
         if self.branching:
             self.fields["target"].required = True  # no default: the user must choose each time
-            self.fields["branch"].choices = [("", "---------")] + [(b.pk, b.name) for b in branching.list_branches()]
+            self.fields["branch"].choices = [("", "---------")] + [
+                (b.pk, b.name) for b in branching.list_branches(user)]
+            if not branching.can_add_branch(user):
+                del self.fields["new_branch"]
         else:
             del self.fields["target"]
             del self.fields["branch"]

@@ -19,6 +19,9 @@ Supported from v1 and optional:
 - Deviations applied to a branch move to **Applied (pending merge)**, become **Applied** when the branch is merged, and
   return to **Open** if the branch is reverted, archived or deleted unmerged (signals, plus a daily safety-net sync).
 - Pre-flight checks run against the branch's state; target-model permissions still apply.
+- netbox-branching's own object permissions apply as well: `netbox_branching.view_branch` to write to an existing
+  branch (only those are listed), and `netbox_branching.add_branch` to name a new one.
+- A dry run against a new branch name checks the fixes against live data and doesn't create the branch.
 - Drift detection always compares against main. The plugin's own models are exempt from branching: the plugin
   registers a resolver with `netbox_branching.utilities.register_branching_resolver` that returns `False` for every
   `netbox_drift` model, so the branch-aware router always sends them to main (validated against

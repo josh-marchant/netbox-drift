@@ -26,17 +26,17 @@
           {% endfor %}
         </select>
         {% if form.fields.branch.choices|length <= 1 %}
-          <div class="form-text">No branches are ready. Enter a name below to create and provision one (this runs as a background job).</div>
+          <div class="form-text">{% if form.new_branch %}No branches are ready. Enter a name below to create and provision one (this runs as a background job).{% else %}No branches you can view are ready, and you don't have permission to create one.{% endif %}</div>
         {% endif %}
       </div>
     </div>
-    <div class="row mb-3">
+    {% if form.new_branch %}<div class="row mb-3">
       <div class="col-sm-3 text-lg-end"><label for="{{ form.new_branch.id_for_label }}" class="col-form-label">Or new branch name</label></div>
       <div class="col">
         <input type="text" name="{{ form.new_branch.html_name }}" id="{{ form.new_branch.id_for_label }}"
                class="form-control" maxlength="100" value="{{ form.new_branch.value|default_if_none:'' }}">
       </div>
-    </div>
+    </div>{% endif %}
   </div>
   <script>
     (function () {

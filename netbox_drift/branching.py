@@ -12,6 +12,8 @@ Optional netbox-branching support (works with or without the plugin installed).
 from contextlib import contextmanager, nullcontext
 
 from django.apps import apps
+from django.core.exceptions import ValidationError
+from django.db import transaction
 
 from .constants import APP_LABEL
 
@@ -53,29 +55,72 @@ def in_branch(branch):
         yield
 
 
-def list_branches():
+class BranchError(Exception):
+    """The branch can't be used or created; the message is for the user."""
+
+
+def list_branches(user):
+    """Branches the user may view and write to (only ready ones accept writes)."""
     if not enabled():
         return []
     from netbox_branching.models import Branch
 
-    return list(Branch.objects.filter(status="ready").order_by("name"))  # only ready branches accept writes
+    with on_main():
+        return list(Branch.objects.restrict(user, "view").filter(status="ready").order_by("name"))
+
+
+def can_add_branch(user):
+    return enabled() and user is not None and user.has_perm("netbox_branching.add_branch")
+
+
+def check_branch_permission(user, branch_id=None):
+    """
+    netbox-branching checks its permissions only in its own views and API, so Drift checks them itself: view_branch on
+    an existing branch, add_branch for a new one. Raises BranchError.
+    """
+    from netbox_branching.models import Branch
+
+    if not branch_id:
+        if not can_add_branch(user):
+            raise BranchError("You do not have permission to create branches.")
+        return
+    with on_main():
+        if not Branch.objects.restrict(user, "view").filter(pk=branch_id).exists():
+            raise BranchError("That branch doesn't exist, or you do not have permission to view the branch.")
+
+
+def new_branch(name, user):
+    """A valid, unsaved branch, once the user may create one."""
+    from netbox_branching.models import Branch
+
+    check_branch_permission(user)
+    branch = Branch(name=name, owner=user)
+    try:
+        branch.full_clean()
+    except ValidationError as exc:
+        raise BranchError(f"Can't create branch '{name}': {' '.join(exc.messages)}")
+    return branch
 
 
 def get_or_create_branch(branch_id=None, name=None, user=None, logger=None):
-    """Return a ready branch, provisioning a new one synchronously if a name is given."""
+    """Return a ready branch the user may use, provisioning a new one synchronously if a name is given."""
     from netbox_branching.models import Branch
 
     if branch_id:
+        check_branch_permission(user, branch_id)
         branch = Branch.objects.get(pk=branch_id)
     else:
-        branch = Branch(name=name, owner=user)
-        branch.save(provision=False)
+        branch = new_branch(name, user)
+        with transaction.atomic():
+            branch.save(provision=False)
+            if not Branch.objects.restrict(user, "add").filter(pk=branch.pk).exists():
+                raise BranchError(f"Object permission constraints do not allow you to create branch '{name}'.")
         if logger:
             logger.info("Provisioning branch %s", name)
         branch.provision(user=user)
         branch.refresh_from_db()
     if branch.status != "ready":
-        raise ValueError(f"Branch '{branch}' is {branch.status}, not ready.")
+        raise BranchError(f"Branch '{branch}' is {branch.status}, not ready.")
     return branch
 
 
