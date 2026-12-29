@@ -224,7 +224,8 @@ module types have the reported name, Drift doesn't pick one.
 means the same, except where empty is a real answer: description, 802.1Q mode, LAG, VLANs, VRF and wireless security.
 
 **Multiple sources.** When sources disagree on a field, the higher-priority source wins and the deviation lists each
-source's value under *Sources disagree*. To make one source the authority for a kind of data instead, use sources of
+source's value under *Sources disagree*. A source that hasn't reported the object for `source_stale_days` (7 by
+default, under Sources of truth in Drift settings) no longer counts. To make one source the authority for a kind of data instead, use sources of
 truth.
 
 ## Sources of truth
@@ -251,7 +252,7 @@ cluster). An area that doesn't is ignored, with a warning on the snapshot.
 For each area, pick:
 - **Primary:** only this source raises deviations for the area, including *missing*.
 - **Fallback (optional):** used for an object (device or VM) only while the primary has no recent data for it,
-  meaning the object isn't in the primary's latest completed snapshot, or that snapshot is more than 7 days old.
+  meaning the object isn't in the primary's latest completed snapshot, or that snapshot is older than `source_stale_days` (7 by default).
   For example, a future iDRAC collector could be primary for server network ports, with vCenter as fallback for
   servers without iDRAC access.
 
@@ -273,7 +274,7 @@ looks at:
 | Source | Devices it can report as not seen | VMs |
 | --- | --- | --- |
 | Network devices, Dell iDRAC | The devices it tried to collect (*Devices to collect*) | — |
-| vCenter | ESXi hosts: NetBox devices assigned to a collected cluster | VMs in the collected clusters, less the source's VM filters. Hosts and VMs another vCenter source reported in the last 7 days are left out |
+| vCenter | ESXi hosts: NetBox devices assigned to a collected cluster | VMs in the collected clusters, less the source's VM filters. Hosts and VMs another vCenter source reported in the last `source_stale_days` (7) are left out |
 | Meraki | Devices of its Meraki manufacturers at the sites its networks are mapped to; also VLANs, prefixes and Wireless LANs it reported before | — |
 | External | Its **Coverage** (sites, regions, device tags, prefixes), narrowed by the sites, devices or manufacturers a snapshot declares. With neither a coverage nor declared sites or devices, nothing | VMs in the clusters a snapshot declares, inside the Coverage when there is one (site, VM tags, primary IP) |
 

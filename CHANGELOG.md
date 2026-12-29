@@ -30,6 +30,11 @@
   plain host name or IP address.
 - **Changed:** in alert templates `rule` holds only the rule's own settings. Compliance messages accept only
   `{object}`, `{detail}` and `{rule}`, and compliance rules only NetBox's public object types.
+- **Changed:** an external source needs a Coverage (sites, regions, tags or prefixes) to report VMs missing. Without
+  one, its open "not seen" VM deviations close at its next complete run, and the snapshot has a warning.
+- **Changed:** what a source last reported stops outweighing other sources after `source_stale_days` (7 by default,
+  under Sources of truth in Drift settings). A higher priority used to win however old its data was. Set it longer
+  than the gap between runs of your least frequent source. Adds a migration.
 - **Changed:** with several `kek` versions and no `kek_current`, the highest version by number is used (10 before 9).
   Set `kek_current` to choose another.
 - **Re-enter** any credentials that were created several at a time over the REST API: each one was saved with the last

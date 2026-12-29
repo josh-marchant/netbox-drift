@@ -95,7 +95,8 @@ default). Devices and VMs that are planned, staged, offline, decommissioning or 
 
 When two sources report different values for the same field (say, vCenter and an external CMDB disagree about a VM's
 memory), the source with the higher **priority** wins and the deviation lists each source's value under *Sources
-disagree*.
+disagree*. A source that hasn't reported the object for 7 days no longer counts; change that under **Drift Settings →
+Sources of truth → Ignore a source's data after (days)**.
 
 To make one source *the* authority for a kind of data instead, use **Drift → Drift Settings → Sources of truth**.
 It picks, per data area (network device hardware, server network ports, virtual machines...), a primary source and an

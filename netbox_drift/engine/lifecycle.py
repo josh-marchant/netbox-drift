@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from ..choices import DeviationEventChoices as E
 from ..choices import DeviationKindChoices, DeviationStatusChoices as S, SeverityChoices, SnapshotStatusChoices
-from ..constants import OWNERSHIP_STALE_DAYS, plugin_setting
+from ..constants import plugin_setting, source_stale_after
 from .. import events as drift_events
 from ..models import Deviation, DeviationEvent, Suppression
 
@@ -195,12 +195,12 @@ def resolve(deviation, result=None, note=""):
 def _still_reported(deviation, source):
     """
     Whether another source still reports this deviation: an enabled one listed on it that has completed a run in the
-    last OWNERSHIP_STALE_DAYS (one that stopped running can't hold a deviation open for ever). A fix already applied
+    last source_stale_days (one that stopped running can't hold a deviation open for ever). A fix already applied
     only needs one source to confirm it.
     """
     if deviation.status == S.APPLIED:
         return False
-    cutoff = timezone.now() - datetime.timedelta(days=OWNERSHIP_STALE_DAYS)
+    cutoff = timezone.now() - source_stale_after()
     return deviation.data_sources.exclude(pk=source.pk).filter(
         enabled=True, snapshots__status=SnapshotStatusChoices.COMPLETED, snapshots__started__gte=cutoff).exists()
 

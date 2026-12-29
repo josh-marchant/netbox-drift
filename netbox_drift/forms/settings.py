@@ -36,6 +36,10 @@ NUMBER_SETTINGS = [
     ("flap_threshold", "Flapping after (reopens)",
      "A deviation that reopens this many times within the window below is marked flapping."),
     ("flap_window_hours", "Flapping window (hours)", "Time window used for the flapping count."),
+    ("source_stale_days", "Ignore a source's data after (days)",
+     "How long what a data source last reported still outweighs another source's. After this a higher priority no "
+     "longer wins, a fallback takes over from its primary, and the source no longer keeps a deviation open. Make it "
+     "longer than the gap between runs of your least frequent source."),
     ("bulk_apply_limit", "Bulk apply limit", "Most fixes that can be applied in one run."),
     ("background_apply_threshold", "Background run above",
      "Runs with more fixes than this run as a background job (runs to a new branch always do)."),
@@ -234,7 +238,7 @@ class DriftSettingsForm(forms.ModelForm):
         model = DriftSettings
         fields = ("show_owned_as_info", "missing_grace_snapshots", "flap_threshold", "flap_window_hours",
                   "bulk_apply_limit", "background_apply_threshold", "immediate_throttle_minutes", "immediate_item_cap",
-                  "new_object_quiet_hours", "retention_days", "deviation_retention_days", "ssh_log_enabled",
+                  "new_object_quiet_hours", "source_stale_days", "retention_days", "deviation_retention_days", "ssh_log_enabled",
                   "ssh_log_retention_days",
                   *SYSTEM_ALERT_FIELDS)
 

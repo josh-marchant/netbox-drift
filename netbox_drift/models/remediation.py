@@ -93,6 +93,7 @@ class DriftSettings(NetBoxModel):
     immediate_throttle_minutes = models.PositiveIntegerField(null=True, blank=True)
     immediate_item_cap = models.PositiveIntegerField(null=True, blank=True)
     new_object_quiet_hours = models.PositiveIntegerField(null=True, blank=True)
+    source_stale_days = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MinValueValidator(1)])
     public_url = models.URLField(max_length=300, null=True, blank=True)
     driver_map = models.JSONField(null=True, blank=True,
                                   help_text='Ordered [{"pattern": "^dell-os10", "driver": "netmiko:dell_os10"}]')

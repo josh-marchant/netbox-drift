@@ -59,6 +59,7 @@ docker exec netbox-drift-dev-drift-netbox-1 sh -c "cd /opt/netbox/netbox && /opt
 | `test_pipeline_*` | Ingestion limits and unusable values, one failure per warning, several sources on one deviation, late snapshots, lost jobs |
 | `test_devcol_*` | Redfish link and size limits, log masking, zone transfers, partial SNMP and sweeps, trunks with no VLANs |
 | `test_vmcol_*` | Meraki failures and time limit, vCenter objects without details, hidden hosts, timeouts |
+| `test_source_limits` | How long a source's data counts, external sources and missing VMs, 30 minute jobs |
 | `test_job_limit` | A job's time limit ends the job, wherever it is raised |
 
 ## Integration and load tests (local copy only)

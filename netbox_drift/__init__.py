@@ -39,6 +39,8 @@ class DriftConfig(PluginConfig):
         "flap_window_hours": 24,
         "retention_days": 30,
         "deviation_retention_days": 90,
+        # Data a source hasn't reported for this long no longer outweighs another source's.
+        "source_stale_days": 7,
         # Undocumented VMs that are powered off and whose name matches one of these regular expressions (anywhere in
         # the name, any case) are not reported: VMs renamed for decommissioning that are still in vCenter.
         "ignored_vm_name_patterns": [r"^\[DECOM\]"],

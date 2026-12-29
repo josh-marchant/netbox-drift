@@ -51,10 +51,10 @@ UI_SETTINGS = (
     "retention_days", "deviation_retention_days", "bulk_apply_limit", "background_apply_threshold", "immediate_throttle_minutes",
     "immediate_item_cap", "public_url", "driver_map", "ssh_log_enabled", "ssh_log_retention_days",
     "cable_copper_type", "cable_multimode_type", "cable_singlemode_type",
-    "ignored_vm_name_patterns", "report_lower_speed", "new_object_quiet_hours",
+    "ignored_vm_name_patterns", "report_lower_speed", "new_object_quiet_hours", "source_stale_days",
 )
-# A fallback source of truth takes over for an object when the primary hasn't reported it for this long.
-OWNERSHIP_STALE_DAYS = 7
+# Time limit of jobs that read or process a whole vCenter or snapshot (RQ's default is 5 minutes).
+LONG_JOB_SECONDS = 30 * 60
 # Ingestion limits (ingest_max_bytes and the rest) are set in configuration.py only. ingest_max_bytes is enforced while
 # the body is read, so Django's DATA_UPLOAD_MAX_MEMORY_SIZE doesn't apply to ingestion; a reverse proxy's limit does.
 # A background job still unfinished this long after its time limit is taken as lost: its worker stopped.
@@ -112,3 +112,13 @@ def plugin_setting(name):
         if name in values:
             return values[name]
     return configured_setting(name)
+
+
+def source_stale_after():
+    """
+    How long what a data source last reported still counts against other sources (source_stale_days): for the higher
+    priority to win, a primary source of truth to keep its fallback out, a deviation to stay open for it.
+    """
+    import datetime
+
+    return datetime.timedelta(days=max(1, int(plugin_setting("source_stale_days") or 7)))

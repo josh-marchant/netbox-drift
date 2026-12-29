@@ -11,10 +11,12 @@ from decimal import Decimal
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
+from django.utils import timezone
 from rq.timeouts import JobTimeoutException
 
 from .. import domains
 from ..choices import DataSourceTypeChoices, DeviationKindChoices, SeverityChoices
+from ..constants import source_stale_after
 from ..models import canonical_json, make_fingerprint
 from . import comparators, normalise, proposals
 from . import messages as msg
@@ -432,7 +434,10 @@ class Evaluator:
         return self._multi_source
 
     def other_observations(self, obj):
-        """Latest observation of obj from each other source: {name: (priority, data, source pk)}."""
+        """
+        Latest observation of obj from each other source that reported it in the last source_stale_days:
+        {name: (priority, data, source pk)}.
+        """
         if not self.multi_source():
             return {}
         from ..models import Observation
@@ -444,7 +449,8 @@ class Evaluator:
         if cache_key not in self._others:
             rows = (Observation.objects
                     .filter(matched_type=ct, matched_id=obj.pk, in_snapshot__status="completed",
-                            in_snapshot__data_source__enabled=True)
+                            in_snapshot__data_source__enabled=True,
+                            in_snapshot__started__gte=timezone.now() - source_stale_after())
                     .exclude(in_snapshot__data_source=self.source)
                     # Order by the raw FK column: ordering by the relation would use DataSource's default ordering
                     # (name) and no longer match DISTINCT ON.

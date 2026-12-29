@@ -16,7 +16,6 @@ The checks (Evaluator._missing_devices / _missing_vms) and the preview on the da
 functions, so the preview shows what the checks would raise.
 """
 
-import datetime
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
@@ -27,7 +26,7 @@ from django.utils.html import escape
 from django.utils import timezone
 
 from ..choices import DataSourceTypeChoices, SnapshotStatusChoices
-from ..constants import OWNERSHIP_STALE_DAYS
+from ..constants import source_stale_after
 from . import identity, normalise
 
 __all__ = ("SourceCoverage", "device_candidates", "preview", "preview_scope", "sources_for", "vm_candidates")
@@ -94,12 +93,12 @@ def scope_clusters(source, scope, snapshot=None):
 
 def _seen_by_another_vcenter(source, model):
     """
-    Primary keys of the devices or VMs another vCenter source reported in its latest run (of the last few days). Two
+    Primary keys of the devices or VMs another vCenter source reported in its latest run (of the last source_stale_days). Two
     vCenters can share one NetBox cluster: neither can say the other's hosts and VMs are gone.
     """
     from ..models import DataSource, Observation, Snapshot
 
-    cutoff = timezone.now() - datetime.timedelta(days=OWNERSHIP_STALE_DAYS)
+    cutoff = timezone.now() - source_stale_after()
     others = DataSource.objects.filter(type=DataSourceTypeChoices.VCENTER, enabled=True).exclude(pk=source.pk)
     latest = [Snapshot.objects.filter(data_source=other, status=SnapshotStatusChoices.COMPLETED, purpose="full",
                                       started__gte=cutoff).order_by("-started").values_list("pk", flat=True).first()

@@ -75,7 +75,7 @@
     <div class="card-body">
       <p class="text-muted small">When more than one data source reports the same kind of data, choose which one
         Drift believes. Only the primary source raises deviations for that kind of data. The fallback is used for
-        objects the primary hasn't reported in its latest snapshot (or for more than 7 days). Other sources' data is
+        objects the primary hasn't reported in its latest snapshot (or for longer than set below). Other sources' data is
         still collected but ignored for that kind of data. "Any source" keeps the default: every source is checked
         and, when they disagree on a value, the higher priority wins.</p>
       <table class="table table-sm align-middle">
@@ -90,6 +90,7 @@
           {% endwith %}
         {% endfor %}
       </table>
+      {% render_field form.source_stale_days %}
     </div>
   </div>
 

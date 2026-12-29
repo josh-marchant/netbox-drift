@@ -5,16 +5,14 @@ For an observation from source S in area A about object X (a device or VM, or th
 - no choice for A: S is in charge (behaviour before sources of truth existed);
 - S is A's primary: in charge;
 - S is A's fallback: in charge only while the primary has no recent data for X (X not in the primary's latest
-  completed snapshot, or that snapshot is older than OWNERSHIP_STALE_DAYS);
+  completed snapshot, or that snapshot is older than source_stale_days);
 - any other source: not in charge. Its observations are still stored and matched, but raise no deviations.
 """
-import datetime
-
 from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
 
 from .. import domains
-from ..constants import OWNERSHIP_STALE_DAYS
+from ..constants import source_stale_after
 
 
 class Ownership:
@@ -51,7 +49,7 @@ class Ownership:
         ct = ContentType.objects.get_for_model(root)
         key = (source_id, ct.pk)
         if key not in self._recent:
-            cutoff = timezone.now() - datetime.timedelta(days=OWNERSHIP_STALE_DAYS)
+            cutoff = timezone.now() - source_stale_after()
             snapshot = (Snapshot.objects.filter(data_source_id=source_id, status="completed", purpose="full",
                                                 started__gte=cutoff)
                         .order_by("-started").values_list("pk", flat=True).first())
