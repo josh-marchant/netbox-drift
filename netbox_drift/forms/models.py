@@ -7,7 +7,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.urls import NoReverseMatch, reverse
-from django.utils.html import format_html
+from django.utils.html import escape, format_html
 
 from core.models import ObjectType
 from dcim.models import Device, DeviceRole, Manufacturer, Platform, Region, Site
@@ -18,6 +18,7 @@ from netbox.context import current_request
 from netbox.forms import NetBoxModelForm
 from tenancy.models import Contact, ContactRole, Tenant
 from users.models import Group
+from utilities.exceptions import PermissionsViolation
 from utilities.forms import add_blank_choice, get_field_value
 from utilities.forms.fields import (
     ContentTypeChoiceField, DynamicModelChoiceField, DynamicModelMultipleChoiceField,
@@ -37,6 +38,10 @@ from ..models import (
     AlertRecipient, AlertRule, CheckDefinition, ComplianceRule, Credential, CredentialAssignment, DataSource,
     DnsDomainRule, EmailSettings, RelationRule, SiteMapping, Suppression,
 )
+from ..secrets.targets import (
+    check_assignment, check_data_source, check_email_settings, may_aim, meraki_url_error, source_destination,
+    vcenter_host_error,
+)
 from .fields import (
     CheckboxList, LinesField, QueryStringField, RadioList, dns_zone, ip_address, join_patterns, network,
     network_or_exclusion, regex, split_patterns, tcp_port,
@@ -55,6 +60,11 @@ SECRET_LABELS = {
     "priv_key": "SNMPv3 privacy key",
     "api_key": "API key",
 }
+
+
+# In a help text: redraws the data source form with the lists read live (see DataSourceEditView).
+LOAD_LISTS = ('<button type="button" class="btn btn-sm btn-outline-primary" hx-post="." hx-target="#form_fields" '
+              """hx-vals='{"_load_lists": "1"}'>Load lists</button>""")
 
 
 def show_when(field, rule):
@@ -92,11 +102,26 @@ def by_field(name):
     return {"to_field_name": name, "context": {"value": name}}
 
 
+class RedrawnForm:
+    """
+    Put before NetBoxModelForm in forms redrawn over HTMX: goes by what the browser sent (`self.sent`), so a list
+    emptied on a saved object isn't filled again from the object. Fields added later are for keep_cleared_values().
+    """
+
+    def __init__(self, *args, initial=None, **kwargs):
+        self.sent = dict(initial or {})
+        super().__init__(*args, initial=initial, **kwargs)
+        if not self.is_bound and self.sent.get("redrawn"):
+            for name, field in self.fields.items():
+                if name not in self.sent:
+                    self.initial[name] = False if isinstance(field, forms.BooleanField) else None
+
+
 def keep_cleared_values(form):
     """
-    For forms redrawn over HTMX (a select that re-renders the form): the browser sends the current values back as
-    initial data, but an unticked box or an emptied list sends nothing, which would bring back the saved or default
-    value. Call at the end of __init__, after every field exists.
+    For forms redrawn over HTMX (a select that re-renders the form; see RedrawnForm): the browser sends the current
+    values back as initial data, but an unticked box or an emptied list sends nothing, which would bring back the
+    saved or default value. Call at the end of __init__, after every field exists.
     """
     form.fields["redrawn"] = forms.CharField(required=False, widget=forms.HiddenInput, initial="1")
     if form.is_bound or not form.initial.get("redrawn"):
@@ -166,6 +191,24 @@ def object_picker(form, type_name, object_name, current_type_id=None, current_ob
     field.queryset = model.objects.all()
     field.disabled = False
     field.label = label[:1].upper() + label[1:]
+
+
+def request_user():
+    """The user this form is for, or None outside a request (a script, the shell)."""
+    return getattr(current_request.get(), "user", None)
+
+
+def check_credential_target(form, check, field, m2m=None):
+    """
+    At the end of _post_clean: refuse to send a stored credential somewhere new for a user who may not change it.
+    `check` is a function of secrets/targets.py; the error goes on `field` if the form has it.
+    """
+    if form.errors:
+        return
+    try:
+        check(request_user(), form.instance, m2m)
+    except ValidationError as exc:
+        form.add_error(field if field in form.fields else None, exc.messages)
 
 
 class DeviceFilterFields:
@@ -325,7 +368,7 @@ ASSIGN_FILTER_FIELDS = ("filter_roles", "filter_manufacturers", "filter_platform
                         "filter_tags", "filter_statuses", "filter_extra")
 
 
-class DataSourceForm(NetBoxModelForm):
+class DataSourceForm(RedrawnForm, NetBoxModelForm):
     target_mode = forms.ChoiceField(
         label="Collect", initial=TARGET_FILTER, required=False,
         choices=((TARGET_FILTER, "Devices matching filters"), (TARGET_DEVICES, "Specific devices")),
@@ -740,7 +783,7 @@ class DataSourceForm(NetBoxModelForm):
         if self.undocumented_prefixes:
             for name in ("scope_prefixes", "coverage_prefixes"):
                 self.fields[name].help_text += (
-                    " Also kept (not documented in NetBox): " + ", ".join(self.undocumented_prefixes) + ".")
+                    " Also kept (not documented in NetBox): " + escape(", ".join(self.undocumented_prefixes)) + ".")
         # External sources edit the same stored sites, regions, tags and prefixes as their Coverage.
         for name in COVERAGE_FIELDS:
             if f"coverage_{name}" not in self.initial and f"scope_{name}" in self.initial and \
@@ -939,11 +982,35 @@ class DataSourceForm(NetBoxModelForm):
         value = self.get_initial_for_field(self.fields[name], name)
         return [v for v in _as_list(value) if v]
 
+    def _may_look_up(self, parameters):
+        """
+        Whether the pick-lists may be read with the chosen credential now, or the HTML to show instead. Reading them
+        sends its secret to the address in the form, which can come from a link. So opening or redrawing the form
+        (GET) only ever uses what is saved; anything else takes the "Load lists" button (a CSRF-protected POST, see
+        DataSourceEditView) and permission to change the credential.
+        """
+        chosen = DataSource(type=current_value(self, "type"), parameters=parameters,
+                            credential_id=int(current_value(self, "credential")))
+        if self.instance.pk and source_destination(chosen) == source_destination(self.instance):
+            return True, ""
+        request = current_request.get()
+        if not may_aim(request_user(), chosen.credential_id):
+            return False, ("The lists aren't read for a new address or credential: that needs permission to change the "
+                           "credential.")
+        if request is None or request.method == "POST":
+            return True, ""
+        return False, f"The address or credential has changed since it was saved. {LOAD_LISTS}"
+
     def _vcenter_inventory(self):
         """Fill the pick-lists from vCenter (cached), or explain on the address field why they're unavailable."""
         from ..collectors.base import CollectorError
         from ..collectors.vcenter import list_inventory
 
+        # Whether the pick-lists were usable when the browser drew them. If not it sends no picks, which must not
+        # read as "all removed": the saved ones are kept.
+        self.fields["vcenter_lists_drawn"] = forms.CharField(required=False, widget=forms.HiddenInput)
+        drawn = self.data.get(self.add_prefix("vcenter_lists_drawn")) if self.is_bound else \
+            self.sent.get("vcenter_lists_drawn", "0" if self.sent.get("redrawn") else None)
         inventory, reason = None, ""
         if current_value(self, "type") == DataSourceTypeChoices.VCENTER:
             host = str(current_value(self, "vcenter_host") or "").strip()
@@ -954,7 +1021,9 @@ class DataSourceForm(NetBoxModelForm):
                 credentials = credentials.restrict(request.user, "view")
             credential = credentials.filter(pk=credential_id).first() \
                 if credential_id and str(credential_id).isdigit() else None
-            if not host or credential is None:
+            if host and (error := vcenter_host_error(host)):
+                reason = escape(error)
+            elif not host or credential is None:
                 reason = ("Enter the vCenter address and choose its account under Collection: Credential to pick "
                           "clusters, folders, resource pools and port groups from lists.")
             else:
@@ -964,14 +1033,25 @@ class DataSourceForm(NetBoxModelForm):
                     port = 443
                 verify = current_value(self, "vcenter_verify_ssl")
                 verify = verify not in (False, None, "", "false", "False") if not self.is_bound else bool(verify)
-                try:
-                    inventory = list_inventory(host, credential, port, verify)
-                except CollectorError as exc:
-                    reason = f"Couldn't read vCenter to fill the lists ({exc}). Patterns still work."
+                allowed, reason = self._may_look_up({"host": host, "port": port, "verify_ssl": verify})
+                if allowed and self.is_bound and drawn == "0":
+                    # Saving a form drawn without the lists: nothing can have been picked from them.
+                    allowed, reason = False, f"The lists aren't loaded. {LOAD_LISTS}"
+                if allowed:
+                    try:
+                        inventory = list_inventory(host, credential, port, verify)
+                    except CollectorError as exc:
+                        reason = f"Couldn't read vCenter to fill the lists ({escape(exc)}). Patterns still work."
+        self.initial["vcenter_lists_drawn"] = "0" if inventory is None else "1"
+        if self.is_bound:
+            self.data = self.data.copy()  # if the form is shown again, it says what is drawn this time
+            self.data[self.add_prefix("vcenter_lists_drawn")] = self.initial["vcenter_lists_drawn"]
         for key, (source, _) in self.VCENTER_PICKS.items():
             name = f"vcenter_{key}_pick"
             field = self.fields[name]
             known = (inventory or {}).get(source, [])
+            if not self.is_bound and (inventory is None or drawn == "0"):
+                self.initial[name] = field.initial  # the saved picks
             if inventory is None:  # disabled below: Django keeps the saved picks, whatever the browser sends
                 picked = [v for v in _as_list(self.get_initial_for_field(field, name)) if v]
             else:
@@ -1013,13 +1093,20 @@ class DataSourceForm(NetBoxModelForm):
         if request is not None and getattr(request, "user", None) is not None:
             credentials = credentials.restrict(request.user, "view")
         credential = credentials.filter(pk=credential_id).first()
+        base_url = current_value(self, "meraki_base_url") or None
         if credential is None or credential.type not in (CredentialTypeChoices.MERAKI,
                                                          CredentialTypeChoices.API_TOKEN):
             return
+        if meraki_url_error(base_url):
+            return  # reported on its own field when saving
+        allowed, reason = self._may_look_up({"base_url": base_url})
+        if not allowed:
+            field.help_text = f"{default_help} {reason}"
+            return
         try:
-            organisations = list_organisations(credential, current_value(self, "meraki_base_url") or None)
+            organisations = list_organisations(credential, base_url)
         except CollectorError as exc:
-            field.help_text = f"Couldn't list organisations: {exc} Enter the ID from the Meraki dashboard " \
+            field.help_text = f"Couldn't list organisations: {escape(exc)} Enter the ID from the Meraki dashboard " \
                               "(Organization → Settings)."
             return
         if not organisations:
@@ -1040,6 +1127,10 @@ class DataSourceForm(NetBoxModelForm):
         source_type = data.get("type")
         if source_type == DataSourceTypeChoices.VCENTER and not data.get("vcenter_host"):
             self.add_error("vcenter_host", "Enter the vCenter address.")
+        elif source_type == DataSourceTypeChoices.VCENTER and (error := vcenter_host_error(data["vcenter_host"])):
+            self.add_error("vcenter_host", error)
+        if source_type == DataSourceTypeChoices.MERAKI and (error := meraki_url_error(data.get("meraki_base_url"))):
+            self.add_error("meraki_base_url", error)
         if source_type == DataSourceTypeChoices.MERAKI and not data.get("meraki_organization_id"):
             self.add_error("meraki_organization_id", "Choose or enter the Meraki organisation.")
         if data.get("login_timeout") is None and "login_timeout" not in self.errors:
@@ -1119,6 +1210,7 @@ class DataSourceForm(NetBoxModelForm):
             networks = [str(p.prefix) for p in data["scope_prefixes"] or []]
             data["scope_prefixes"] = networks + [p for p in self.undocumented_prefixes if p not in networks]
         super()._post_clean()
+        check_credential_target(self, check_data_source, "credential", data)
 
     def _join_vcenter_filters(self, data):
         """Pick-lists and advanced patterns -> the one stored pattern list per filter (see _split_vcenter_filters)."""
@@ -1332,7 +1424,7 @@ class DnsDomainRuleForm(NetBoxModelForm):
 VARIABLE_FIELDS = ("username", *CredentialTypeChoices.ALL_SECRET_FIELDS)
 
 
-class CredentialForm(NetBoxModelForm):
+class CredentialForm(RedrawnForm, NetBoxModelForm):
     """Secrets are accepted but never rendered back. Leaving a secret blank keeps the stored value."""
 
     option_port = forms.IntegerField(required=False, min_value=1, max_value=65535, label="Port",
@@ -1555,8 +1647,13 @@ class CredentialForm(NetBoxModelForm):
         if backend in SecretBackendChoices.STORED:
             from ..secrets import crypto
 
-            if supplied and backend == SecretBackendChoices.LOCAL and not crypto.is_configured():
-                raise ValidationError("No key-encryption key (DRIFT_KEK) is configured; secrets cannot be stored.")
+            if supplied and backend == SecretBackendChoices.LOCAL:
+                try:
+                    crypto.current_local_version()
+                except crypto.EncryptionError as exc:
+                    raise ValidationError(f"Secrets cannot be stored. {exc}")
+                if not crypto.is_configured():
+                    raise ValidationError("Secrets cannot be stored: the current key-encryption key is not valid.")
         return self.cleaned_data
 
     def _update_errors(self, errors):
@@ -1586,7 +1683,7 @@ class CredentialForm(NetBoxModelForm):
         return super().save(*args, **kwargs)
 
 
-class CredentialAssignmentForm(NetBoxModelForm):
+class CredentialAssignmentForm(RedrawnForm, NetBoxModelForm):
     """
     Adding: pick several objects of one type (e.g. a list of devices) and one assignment is saved for each. Editing
     changes a single assignment.
@@ -1665,6 +1762,7 @@ class CredentialAssignmentForm(NetBoxModelForm):
 
     def _post_clean(self):
         super()._post_clean()
+        check_credential_target(self, check_assignment, "credential")
         if self.by_filter and not self.errors:
             same = CredentialAssignment.objects.filter(credential_id=self.instance.credential_id,
                                                        scope_type__isnull=True,
@@ -1703,6 +1801,12 @@ class CredentialAssignmentForm(NetBoxModelForm):
             if tags:
                 extra.tags.set(tags)
             instance._drift_batch.append(extra)
+        # NetBox checks only the returned one against the user's permission constraints; this is still inside the edit
+        # view's transaction, so raising saves none of them.
+        user, pks = request_user(), [a.pk for a in instance._drift_batch]
+        if user is not None and CredentialAssignment.objects.restrict(user, "add").filter(
+                pk__in=pks).count() != len(pks):
+            raise PermissionsViolation()
         return instance
 
     def _update_errors(self, errors):
@@ -1926,7 +2030,7 @@ class ComplianceRuleForm(NetBoxModelForm):
         super()._update_errors(errors)
 
 
-class SuppressionForm(NetBoxModelForm):
+class SuppressionForm(RedrawnForm, NetBoxModelForm):
     """
     Two parts: the suppression itself (why, until when), then what it silences. Every criterion that is filled in
     must match; the page previews what that covers as the fields change (suppression_edit.html, SuppressionPreview).
@@ -2280,6 +2384,10 @@ class EmailSettingsForm(NetBoxModelForm):
         model = EmailSettings
         fields = ("mode", "host", "port", "security", "username", "password_credential", "from_address",
                   "from_name", "timeout")
+
+    def _post_clean(self):
+        super()._post_clean()
+        check_credential_target(self, check_email_settings, "password_credential")
 
 
 __all__ = (

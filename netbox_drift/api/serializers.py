@@ -1,4 +1,7 @@
+import copy
+
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from core.models import ObjectType
@@ -13,6 +16,7 @@ from ..models import (
     RelationRule, SiteMapping, Snapshot, SourceOfTruth, SSHCommand, SSHSession, Suppression,
     SystemAlertIssue,
 )
+from ..secrets import targets
 
 API = "plugins-api:netbox_drift-api"
 
@@ -43,7 +47,33 @@ class GenericObjectField(serializers.Field):
                 "url": request.build_absolute_uri(url) if request and url else url}
 
 
-class DataSourceSerializer(NetBoxModelSerializer):
+class CredentialTargetMixin:
+    """Refuse to send a stored credential somewhere new for a user who may not change it (secrets/targets.py)."""
+
+    credential_field = "credential"
+
+    @staticmethod
+    def check_target(user, instance, m2m):
+        raise NotImplementedError
+
+    def validate(self, data):
+        data = super().validate(data)
+        if self.nested:
+            return data
+        columns = {f.name for f in self.Meta.model._meta.concrete_fields}
+        after = copy.copy(self.instance) if self.instance is not None else self.Meta.model()
+        for name, value in data.items():
+            if name in columns:
+                setattr(after, name, value)
+        try:
+            self.check_target(getattr(self.context.get("request"), "user", None), after, data)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({self.credential_field: exc.messages}) from None
+        return data
+
+
+class DataSourceSerializer(CredentialTargetMixin, NetBoxModelSerializer):
+    check_target = staticmethod(targets.check_data_source)
     url = _url("datasource")
     token_set = serializers.SerializerMethodField()
 
@@ -179,7 +209,8 @@ class CredentialSerializer(NetBoxModelSerializer):
         return super().update(instance, validated_data)
 
 
-class CredentialAssignmentSerializer(NetBoxModelSerializer):
+class CredentialAssignmentSerializer(CredentialTargetMixin, NetBoxModelSerializer):
+    check_target = staticmethod(targets.check_assignment)
     url = _url("credentialassignment")
     scope_type = ContentTypeField(queryset=ObjectType.objects.all(), required=False, allow_null=True)
     scope = GenericObjectField("scope_type", "scope_id")
@@ -257,10 +288,6 @@ class CheckDefinitionSerializer(NetBoxModelSerializer):
         return value
 
     def validate(self, data):
-        import copy
-
-        from django.core.exceptions import ValidationError as DjangoValidationError
-
         from ..engine import check_admin
 
         if self.instance is None:
@@ -446,7 +473,9 @@ class SSHSessionSerializer(NetBoxModelSerializer):
         return SSHCommandSerializer(obj.commands.all(), many=True).data
 
 
-class EmailSettingsSerializer(NetBoxModelSerializer):
+class EmailSettingsSerializer(CredentialTargetMixin, NetBoxModelSerializer):
+    check_target = staticmethod(targets.check_email_settings)
+    credential_field = "password_credential"
     url = _url("emailsettings")
 
     class Meta:

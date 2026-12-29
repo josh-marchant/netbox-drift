@@ -141,6 +141,8 @@ class DataSource(JobsMixin, NetBoxModel):
         return self.type in DataSourceTypeChoices.TARGETED
 
     def clean(self):
+        from ..secrets.targets import meraki_url_error, vcenter_host_error
+
         super().clean()
         if self.schedule_type == ScheduleTypeChoices.INTERVAL and not self.schedule_interval:
             raise ValidationError({"schedule_interval": "Enter an interval in minutes."})
@@ -155,8 +157,12 @@ class DataSource(JobsMixin, NetBoxModel):
             self.credential = None  # network devices use credential assignments only; never a source-wide login
         if self.type == DataSourceTypeChoices.VCENTER and not (self.parameters or {}).get("host"):
             raise ValidationError({"parameters": "vCenter sources need the vCenter address (host)."})
+        if self.type == DataSourceTypeChoices.VCENTER and (error := vcenter_host_error(self.parameters["host"])):
+            raise ValidationError({"parameters": error})
         if self.type == DataSourceTypeChoices.MERAKI and not (self.parameters or {}).get("organization_id"):
             raise ValidationError({"parameters": "Meraki sources need the organisation ID (organization_id)."})
+        if self.type == DataSourceTypeChoices.MERAKI and (error := meraki_url_error(self.parameters.get("base_url"))):
+            raise ValidationError({"parameters": error})
 
     # Token handling: tokens are shown once and only a hash is stored.
     @staticmethod

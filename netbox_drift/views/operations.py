@@ -1,13 +1,14 @@
 from django.contrib import messages
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
-from django.db.models import Count, Q
+from django.db.models import Count, Q, QuerySet
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views import View
 
 from dcim.models import Device
+from utilities.forms import restrict_form_fields
 from utilities.request import safe_for_redirect
 from utilities.views import ConditionalLoginRequiredMixin
 
@@ -197,19 +198,39 @@ class SingletonEditView(ConditionalLoginRequiredMixin, View):
     def get(self, request):
         self._perm(request, "view")
         instance = self.model.load()
-        return render(request, self.template_name, self.context(request, self.form_class(instance=instance),
-                                                                instance))
+        return render(request, self.template_name, self.context(
+            request, self.restrict(self.form_class(instance=instance), request.user), instance))
 
     def post(self, request):
         self._perm(request, "change")
         instance = self.model.load()
         instance.snapshot()
-        form = self.form_class(request.POST, instance=instance)
+        form = self.restrict(self.form_class(request.POST, instance=instance), request.user)
         if form.is_valid():
             form.save()
             messages.success(request, f"{self.title} saved.")
             return redirect(request.path)
         return render(request, self.template_name, self.context(request, form, instance))
+
+    @staticmethod
+    def restrict(form, user):
+        """
+        Offer only objects the user may view, as NetBox's own edit views do, plus the ones already saved: this page
+        always posts every field, so leaving those out would drop them from the settings unnoticed.
+        """
+        saved = {}
+        for name, field in form.fields.items():
+            if hasattr(field, "queryset"):
+                key, value = field.to_field_name or "pk", form.get_initial_for_field(field, name)
+                values = value if isinstance(value, (list, tuple, QuerySet)) else [value]
+                saved[name] = field.queryset.filter(
+                    **{f"{key}__in": [getattr(v, key, v) for v in values if v not in (None, "")]})
+        restrict_form_fields(form, user)
+        for name, objects in saved.items():
+            field = form.fields[name]
+            field.queryset = field.queryset.model.objects.filter(
+                Q(pk__in=field.queryset.values("pk")) | Q(pk__in=objects.values("pk")))
+        return form
 
     def context(self, request, form, instance):
         return {"form": form, "object": instance, "title": self.title}

@@ -3,10 +3,13 @@ import logging
 from urllib.parse import urlencode
 
 from django.contrib import messages
+from django.shortcuts import render
 from django.urls import reverse
 
 from netbox.object_actions import AddObject, BulkDelete, BulkEdit, BulkExport, BulkImport, DeleteObject
 from netbox.views import generic
+from utilities.forms import restrict_form_fields
+from utilities.querydict import normalize_querydict
 from utilities.views import register_model_view
 
 from .. import filtersets, forms, models, tables
@@ -42,6 +45,23 @@ class CredentialAssignmentEditView(generic.ObjectEditView):
         messages.success(request, message)
         ids = sorted([a.pk for a in saved] + skipped)
         return f"{reverse('plugins:netbox_drift:credentialassignment_list')}?" + urlencode([("id", pk) for pk in ids])
+
+
+class DataSourceEditView(generic.ObjectEditView):
+    """
+    The form's "Load lists" button posts the form as it is and gets it redrawn with the lists read from vCenter or
+    Meraki; nothing is saved. A POST because it sends the chosen credential to the address in the form: a link must
+    not be able to (DataSourceForm._may_look_up).
+    """
+
+    def post(self, request, *args, **kwargs):
+        if "_load_lists" not in request.POST:
+            return super().post(request, *args, **kwargs)
+        obj = self.alter_object(self.get_object(**kwargs), request, args, kwargs)
+        initial = {**normalize_querydict(request.POST), "redrawn": "1"}
+        form = self.form(instance=obj, initial=initial)
+        restrict_form_fields(form, request.user)
+        return render(request, self.htmx_template_name, {"model": self.queryset.model, "object": obj, "form": form})
 
 
 def register_crud(model, table, filterset, filterset_form, form=None, import_form=None, bulk_edit_form=None,
@@ -420,6 +440,7 @@ VIEWS = {
     "datasource": register_crud(models.DataSource, tables.DataSourceTable, filtersets.DataSourceFilterSet,
                                 forms.DataSourceFilterForm, forms.DataSourceForm, forms.DataSourceImportForm,
                                 forms.DataSourceBulkEditForm, detail_context=_datasource_context,
+                                edit_view=DataSourceEditView,
                                 list_annotations=tables.DataSourceTable.annotations()),
     "sitemapping": register_crud(models.SiteMapping, tables.SiteMappingTable, filtersets.SiteMappingFilterSet,
                                  forms.SiteMappingFilterForm, forms.SiteMappingForm, forms.SiteMappingImportForm),

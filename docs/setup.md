@@ -354,6 +354,7 @@ constraints. Menu items appear only when the user can view the page behind them.
 | Manage data sources and tokens | `add`/`change` on *Data source* |
 | Run collectors, Test connection | `view` and `run` on *Data source* |
 | Manage credentials | `view`/`add`/`change` on *Credential* (separate from data sources) |
+| Choose where a credential is used: a data source's credential, address or TLS setting, a credential assignment, the SMTP server and account | `change` on that *Credential*, plus `add`/`change` on what is being edited |
 | Collect now on a device or VM | `run` on *Data source* |
 | Add by address | `run` on *Data source*, `add` on *Credential assignment*, and NetBox's device, interface and IP permissions |
 | Alert rules; send tests | `add`/`change` on *Alert rule*; `view` and `test` on *Alert rule* |

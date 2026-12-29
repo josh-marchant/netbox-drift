@@ -12,8 +12,8 @@ status, switch ports, MX VLANs and subnets, SSIDs and LLDP/CDP neighbours, and c
 1. Install the `meraki` extra and run the [collector worker](setup.md#5-run-the-collector-worker).
 2. In the Meraki dashboard, create an API key for a **read-only organisation administrator**.
 3. Add it in NetBox as a *Meraki API key* [credential](credentials.md).
-4. **Drift → Data Sources → Add**, type *Cisco Meraki*. Pick the credential; the organisation list then loads from
-   Meraki. Choose a device role for each product type you want compared.
+4. **Drift → Data Sources → Add**, type *Cisco Meraki*. Pick the credential, then click **Load lists** to choose the
+   organisation from a list (needs `change` on the credential), or enter its ID. Choose a device role for each product type you want compared.
 5. Save, then map each Meraki network to a NetBox site on the source's **Site mappings** tab.
 6. **Test connection**, then **Run now**.
 
@@ -22,7 +22,7 @@ status, switch ports, MX VLANs and subnets, SSIDs and LLDP/CDP neighbours, and c
 Settings on the data source (shown when the type is Meraki): organisation ID, collect LLDP/CDP neighbours, Meraki
 hardware manufacturer names (default `meraki`), the offline period (default 60 minutes), a device role per product
 type (switch, appliance, wireless, camera, sensor, cellular gateway) and, for regional dashboards, the API base URL
-(`https://` only).
+(https only, on meraki.com, meraki.ca, meraki.cn, meraki.in or gov-meraki.com).
 Set the *Meraki API key* credential on the data source itself (credential assignments are for network devices).
 
 It reads organisation-wide endpoints (networks, devices, availabilities and their change history, switch ports by switch,

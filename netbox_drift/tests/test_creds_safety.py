@@ -115,6 +115,355 @@ class CredentialApiTests(CredentialTestCase):
                          {"one": "new-one", "two": "new-two", "three": "stored-pw"})
 
 
+class LookupTests(CredentialTestCase):
+    """The pick-lists read from vCenter and Meraki while the data source form is open."""
+
+    def setUp(self):
+        super().setUp()
+        self.vcenter = make_credential("vc")
+        self.key = make_credential("mx", "meraki_api_key", api_key="stored-key")
+        self.vc = DataSource.objects.create(name="vc", type="vcenter", credential=self.vcenter, parameters={
+            "host": "vc.example.com", "cluster_include": ["^DC1/prod$"]})
+        self.mx = DataSource.objects.create(name="mx", type="meraki", credential=self.key,
+                                            parameters={"organization_id": "1"})
+
+    def get(self, url, data=None):
+        response = self.client.get(url, data or {}, HTTP_HX_REQUEST="true")
+        self.assertEqual(response.status_code, 200)
+        return response
+
+    def test_a_link_never_sends_the_vcenter_password(self):
+        self.allow("change")  # even with every permission
+        edit = page("datasource_edit", self.vc.pk)
+        saved = {"type": "vcenter", "credential": self.vcenter.pk, "vcenter_host": "vc.example.com",
+                 "vcenter_port": 443, "vcenter_verify_ssl": "on", "redrawn": "1"}
+        other = make_credential("other")
+        with mock.patch(LIST_INVENTORY, return_value=INVENTORY) as read:
+            for change in ({"vcenter_host": "192.0.2.9"}, {"vcenter_port": 8443}, {"credential": other.pk},
+                           {"vcenter_verify_ssl": None}):
+                data = {k: v for k, v in {**saved, **change}.items() if v is not None}
+                with self.subTest(change):
+                    response = self.get(edit, data)
+                    self.assertContains(response, "_load_lists")
+            self.get(page("datasource_add"), saved)
+            self.client.get(edit, {"vcenter_host": "192.0.2.9"})
+            read.assert_not_called()
+            # What is saved is still read, as the form opens and as it redraws.
+            self.get(edit)
+            self.get(edit, saved)
+            self.assertEqual(read.call_count, 2)
+
+    def test_a_link_never_sends_the_meraki_key(self):
+        self.allow("change")
+        with mock.patch(LIST_ORGANISATIONS, return_value=[("1", "Example")]) as read:
+            for url, data in (
+                    (page("datasource_add"), {"type": "meraki", "credential": self.key.pk}),
+                    (page("datasource_edit", self.mx.pk), {"meraki_base_url": "https://api.meraki.ca/api/v1"})):
+                self.assertContains(self.get(url, data), "_load_lists")
+            read.assert_not_called()
+            self.get(page("datasource_edit", self.mx.pk))
+            read.assert_called_once()
+
+    def test_load_lists_needs_change_on_the_credential(self):
+        edit = page("datasource_edit", self.vc.pk)
+        data = {"type": "vcenter", "name": "vc", "credential": self.vcenter.pk, "vcenter_host": "vc2.example.com",
+                "vcenter_verify_ssl": "on", "redrawn": "1", "_load_lists": "1"}
+        with mock.patch(LIST_INVENTORY, return_value=INVENTORY) as read:
+            response = self.client.post(edit, data, HTTP_HX_REQUEST="true")
+            self.assertEqual(response.status_code, 200)
+            read.assert_not_called()
+            self.assertContains(response, "permission to change")
+            self.allow("change", name="another")
+            self.client.post(edit, data, HTTP_HX_REQUEST="true")
+            read.assert_not_called()  # object-level
+            self.allow("change", name="vc")
+            response = self.client.post(edit, data, HTTP_HX_REQUEST="true")
+            read.assert_called_once_with("vc2.example.com", self.vcenter, 443, True)
+        form = response.context["form"]
+        self.assertFalse(form.fields["vcenter_cluster_include_pick"].disabled)
+        self.assertEqual(form["vcenter_cluster_include_pick"].value(), ["DC1/prod"])  # the saved pick, not lost
+        self.assertEqual(form["vcenter_host"].value(), "vc2.example.com")
+        self.vc.refresh_from_db()
+        self.assertEqual(self.vc.parameters["host"], "vc.example.com")  # nothing saved
+
+    def test_load_lists_is_csrf_protected(self):
+        self.allow("change")
+        from django.test import Client
+
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.user)
+        with mock.patch(LIST_INVENTORY) as read:
+            response = client.post(page("datasource_edit", self.vc.pk), {
+                "type": "vcenter", "credential": self.vcenter.pk, "vcenter_host": "192.0.2.9", "_load_lists": "1"})
+        self.assertEqual(response.status_code, 403)
+        read.assert_not_called()
+
+    def test_saving_without_loading_the_lists_keeps_the_picks(self):
+        """Lists not drawn: the browser sends no picks, which must not read as 'emptied'."""
+        self.allow("change")
+        edit = page("datasource_edit", self.vc.pk)
+        with mock.patch(LIST_INVENTORY, return_value=INVENTORY) as read:
+            form = self.get(edit, {"type": "vcenter", "name": "vc", "credential": self.vcenter.pk,
+                                   "vcenter_host": "vc2.example.com", "vcenter_verify_ssl": "on", "redrawn": "1",
+                                   "vcenter_lists_drawn": "1", **SOURCE_BASE}).context["form"]
+            self.assertTrue(form.fields["vcenter_cluster_include_pick"].disabled)
+            self.assertSaved(self.client.post(edit, browser_data(form, vcenter_cluster_include_pick=None,
+                                                              login_timeout=30)))
+            read.assert_not_called()
+        self.vc.refresh_from_db()
+        self.assertEqual(self.vc.parameters["host"], "vc2.example.com")
+        self.assertEqual(self.vc.parameters["cluster_include"], ["^DC1/prod$"])
+
+    def test_typed_text_is_escaped_and_checked_before_connecting(self):
+        self.allow("change")
+        edit = page("datasource_edit", self.vc.pk)
+        bad = "<img src=x onerror=alert(1)>"
+        with mock.patch(LIST_INVENTORY) as read:
+            response = self.client.post(edit, {"type": "vcenter", "credential": self.vcenter.pk, "vcenter_host": bad,
+                                               "_load_lists": "1"}, HTTP_HX_REQUEST="true")
+            read.assert_not_called()
+        self.assertNotContains(response, "<img src=x")
+        with mock.patch(LIST_INVENTORY, side_effect=CollectorError(f"vCenter connection failed: {bad}")):
+            self.assertNotContains(self.get(edit), "<img src=x")
+        with mock.patch(LIST_ORGANISATIONS, side_effect=CollectorError(bad)):
+            self.assertNotContains(self.get(page("datasource_edit", self.mx.pk)), "<img src=x")
+
+    def test_addresses_are_validated(self):
+        from django.core.exceptions import ValidationError
+
+        def problem(type, **parameters):
+            try:
+                DataSource(name="x", type=type, parameters=parameters).clean()
+            except ValidationError as exc:
+                return str(exc)
+
+        for host in ("vc", "vc.example.com", "vc_1.example.com", "192.0.2.4", "2001:db8::4"):
+            self.assertIsNone(problem("vcenter", host=host), host)
+        for host in ("https://vc.example.com", "vc.example.com/x", "a b", "vc.example.com:443", "-x", "a..b", "x@y"):
+            self.assertIn("host name or IP address", problem("vcenter", host=host) or "", host)
+        for url in ("https://api.meraki.com/api/v1", "https://n1.meraki.com/api/v1/", "https://api.meraki.ca/api/v1",
+                    "https://api.meraki.cn/api/v1", "https://api.meraki.in/api/v1",
+                    "https://api.gov-meraki.com/api/v1", ""):
+            self.assertIsNone(problem("meraki", organization_id="1", base_url=url), url)
+        for url in ("http://api.meraki.com/api/v1", "https://api.meraki.com.example.net/api/v1",
+                    "https://example.net/api.meraki.com", "https://notmeraki.com/api/v1",
+                    "https://user@api.meraki.com/api/v1", "https://example.net\\@api.meraki.com/",
+                    "https://example.net#.meraki.com", "https://api.meraki.com:8443/api/v1"):
+            self.assertIn("Meraki API", problem("meraki", organization_id="1", base_url=url) or "", url)
+
+
+class RepointTests(CredentialTestCase):
+    """Saving may not send a stored credential somewhere new without permission to change that credential."""
+
+    def setUp(self):
+        super().setUp()
+        self.fx = Fixtures()
+        self.credential = make_credential("vc")
+        self.vc = DataSource.objects.create(name="vc", type="vcenter", credential=self.credential,
+                                            parameters={"host": "vc.example.com", "verify_ssl": True})
+        for target in (LIST_INVENTORY, LIST_ORGANISATIONS):
+            patcher = mock.patch(target, side_effect=CollectorError("not read"))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_data_source_form(self):
+        edit = page("datasource_edit", self.vc.pk)
+        same = browser_data(self.client.get(edit).context["form"])
+        self.assertSaved(self.client.post(edit, {**same, "description": "unchanged target"}))
+        self.assertRefused(self.client.post(edit, {**same, "vcenter_host": "192.0.2.9"}))
+        self.assertRefused(self.client.post(edit, {**same, "vcenter_port": 8443}))
+        self.assertRefused(self.client.post(edit, {k: v for k, v in same.items() if k != "vcenter_verify_ssl"}))
+        self.assertRefused(self.client.post(edit, {**same, "credential": make_credential("other").pk}))
+        self.assertRefused(self.client.post(page("datasource_add"), {**same, "name": "copy"}))
+        self.assertSaved(self.client.post(edit, {**same, "credential": "", "vcenter_host": "192.0.2.9"}))
+        self.assertRefused(self.client.post(edit, {**same, "vcenter_host": "192.0.2.9"}))  # and back in two steps
+        self.allow("change", name="vc")
+        self.assertSaved(self.client.post(edit, {**same, "vcenter_host": "vc2.example.com"}))
+
+    def test_data_source_api(self):
+        api, url = self.api(), reverse(f"{API}:datasource-detail", args=[self.vc.pk])
+        parameters = {"host": "vc.example.com", "verify_ssl": True}
+
+        def patch(**data):
+            return api.patch(url, data, format="json")
+
+        self.assertEqual(patch(description="x", parameters={**parameters, "vm_include": ["^a"]}).status_code, 200)
+        self.assertEqual(patch(credential=self.credential.pk, parameters=parameters).status_code, 200)
+        for data in ({"parameters": {**parameters, "host": "192.0.2.9"}}, {"parameters": {"host": "vc.example.com",
+                     "verify_ssl": False}}, {"credential": make_credential("other").pk},
+                     {"targets_filter": {"site": ["hq"]}}, {"scope_sites": [self.fx.site.pk]}):
+            with self.subTest(data):
+                response = patch(**data)
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertIn("permission to change this credential", response.content.decode())
+        self.vc.refresh_from_db()
+        self.assertEqual(self.vc.parameters, parameters)
+        created = api.post(reverse(f"{API}:datasource-list"), [
+            {"name": "new", "type": "vcenter", "credential": self.credential.pk, "parameters": {"host": "h"}}],
+            format="json")
+        self.assertEqual(created.status_code, 400, created.content)
+        bulk = api.patch(reverse(f"{API}:datasource-list"), [{"id": self.vc.pk, "parameters": {"host": "h"}}],
+                         format="json")
+        self.assertEqual(bulk.status_code, 400, bulk.content)
+        self.allow("change")
+        self.assertEqual(patch(parameters={**parameters, "host": "192.0.2.9"}).status_code, 200)
+
+    def test_sources_that_use_assignments_need_nothing_more(self):
+        api = self.api()
+        source = DataSource.objects.create(name="switches", type="devices")
+        response = api.patch(reverse(f"{API}:datasource-detail", args=[source.pk]),
+                             {"targets_filter": {"site_id": [self.fx.site.pk]}, "scope_sites": [self.fx.site.pk]},
+                             format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+
+    def test_email_settings(self):
+        smtp = make_credential("smtp", "http_basic")
+        settings = EmailSettings.load()
+        settings.mode, settings.host, settings.username, settings.password_credential = (
+            "custom", "smtp.example.com", "drift", smtp)
+        settings.save()
+        url = page("emailsettings")
+        same = browser_data(self.client.get(url).context["form"])
+        self.assertSaved(self.client.post(url, {**same, "from_name": "Drift"}))
+        for change in ({"host": "192.0.2.9"}, {"port": 2525}, {"security": "none"}, {"username": "x"},
+                       {"password_credential": self.credential.pk}):
+            with self.subTest(change):
+                self.assertRefused(self.client.post(url, {**same, **change}))
+        api, detail = self.api(), reverse(f"{API}:emailsettings-detail", args=[settings.pk])
+        self.assertEqual(api.patch(detail, {"from_name": "D"}, format="json").status_code, 200)
+        self.assertEqual(api.patch(detail, {"host": "192.0.2.9"}, format="json").status_code, 400)
+        settings.refresh_from_db()
+        self.assertEqual(settings.host, "smtp.example.com")
+        self.allow("change", name="smtp")
+        self.assertSaved(self.client.post(url, {**same, "host": "smtp2.example.com"}))
+
+    def test_singleton_pages_offer_only_viewable_objects_and_keep_the_saved_one(self):
+        smtp = make_credential("smtp", "http_basic")
+        settings = EmailSettings.load()
+        settings.mode, settings.host, settings.password_credential = "custom", "smtp.example.com", smtp
+        settings.save()
+        self.remove_permissions("netbox_drift.view_credential")
+        self.allow("change")  # so only the pick-list can refuse
+        url = page("emailsettings")
+        same = browser_data(self.client.get(url).context["form"])
+        self.assertSaved(self.client.post(url, {**same, "from_name": "Drift"}))
+        settings.refresh_from_db()
+        self.assertEqual(settings.password_credential, smtp)
+        response = self.client.post(url, {**same, "password_credential": self.credential.pk})
+        self.assertIn("password_credential", response.context["form"].errors)
+
+    def test_assignment_form(self):
+        site_type = ContentType.objects.get_for_model(Site)
+        data = {"credential": self.credential.pk, "scope_type": site_type.pk, "scope": self.fx.site.pk,
+                "scope_drawn_for": site_type.pk, "applies_to": "objects", "priority": 100}
+        self.assertRefused(self.client.post(page("credentialassignment_add"), data))
+        assignment = CredentialAssignment.objects.create(credential=self.credential, scope=self.fx.site)
+        edit = page("credentialassignment_edit", assignment.pk)
+        self.assertSaved(self.client.post(edit, {**data, "priority": 5}))
+        self.assertRefused(self.client.post(edit, {**data, "scope": self.fx.site_b.pk}))
+        self.assertRefused(self.client.post(edit, {**data, "credential": make_credential("other").pk}))
+        self.assertRefused(self.client.post(edit, {**data, "applies_to": "filter",
+                                                   "filter_roles": [self.fx.role.pk]}))
+        self.allow("change", name="vc")
+        self.assertSaved(self.client.post(edit, {**data, "scope": self.fx.site_b.pk}))
+
+    def test_assignment_api(self):
+        api = self.api()
+        body = {"credential": self.credential.pk, "scope_type": "dcim.site", "scope_id": self.fx.site.pk}
+        self.assertEqual(api.post(reverse(f"{API}:credentialassignment-list"), body, format="json").status_code, 400)
+        assignment = CredentialAssignment.objects.create(credential=self.credential, scope=self.fx.site)
+        url = reverse(f"{API}:credentialassignment-detail", args=[assignment.pk])
+        self.assertEqual(api.patch(url, {**body, "priority": 5}, format="json").status_code, 200)
+        self.assertEqual(api.patch(url, {"scope_id": self.fx.site_b.pk}, format="json").status_code, 400)
+        self.allow("change", name="vc")
+        self.assertEqual(api.patch(url, {"scope_id": self.fx.site_b.pk}, format="json").status_code, 200)
+
+    def test_every_new_assignment_is_checked(self):
+        """Add permission limited to one site: picking a second one along with it saves neither."""
+        self.allow("change")
+        self.remove_permissions("netbox_drift.add_credentialassignment")
+        self.allow("add", CredentialAssignment, scope_id=self.fx.site.pk)
+        site_type = ContentType.objects.get_for_model(Site)
+        data = {"credential": self.credential.pk, "scope_type": site_type.pk, "scope_drawn_for": site_type.pk,
+                "applies_to": "objects", "priority": 100}
+        response = self.client.post(page("credentialassignment_add"),
+                                    {**data, "scope": [self.fx.site.pk, self.fx.site_b.pk]})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("object-level permissions", str(response.context["form"].errors))
+        self.assertFalse(CredentialAssignment.objects.exists())
+        self.assertSaved(self.client.post(page("credentialassignment_add"), {**data, "scope": [self.fx.site.pk]}))
+
+
+class ImportTests(CredentialTestCase):
+    def post(self, *lines):
+        return self.client.post(page("datasource_bulk_import"), {
+            "data": "\n".join(lines), "format": "csv", "csv_delimiter": ","})
+
+    def test_import_vcenter_and_meraki(self):
+        header = "name,type,schedule_type,concurrency,timeout,login_timeout,priority,vcenter_host,meraki_organization_id"
+        response = self.post(header, "vc,vcenter,manual,5,60,30,100,vc.example.com,",
+                             "mx,meraki,manual,5,60,30,100,,123")
+        self.assertEqual(response.status_code, 302, response.context and response.context["form"].errors)
+        self.assertEqual(DataSource.objects.get(name="vc").parameters, {"host": "vc.example.com"})
+        self.assertEqual(DataSource.objects.get(name="mx").parameters, {"organization_id": "123"})
+        for line, column in (("a,vcenter,manual,5,60,30,100,,", "vcenter_host"),
+                             ("a,meraki,manual,5,60,30,100,,", "meraki_organization_id"),
+                             ("a,vcenter,manual,5,60,30,100,https://x,", "vcenter_host")):
+            response = self.post(header, line)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(column, str(response.context["form"].errors))
+        missing = self.post("name,type,schedule_type,concurrency,timeout,login_timeout,priority",
+                            "a,vcenter,manual,5,60,30,100")
+        self.assertIn("vcenter_host", str(missing.context["form"].errors))
+
+    def test_updating_keeps_settings_and_needs_permission_to_repoint(self):
+        source = DataSource.objects.create(name="vc", type="vcenter", credential=make_credential("vc"),
+                                           parameters={"host": "vc.example.com", "verify_ssl": False})
+        response = self.post("id,description", f"{source.pk},hello")
+        self.assertEqual(response.status_code, 302, response.context and response.context["form"].errors)
+        refused = self.post("id,vcenter_host", f"{source.pk},192.0.2.9")
+        self.assertIn("permission to change this credential", str(refused.context["form"].errors))
+        self.allow("change")
+        self.assertEqual(self.post("id,vcenter_host", f"{source.pk},vc2.example.com").status_code, 302)
+        source.refresh_from_db()
+        self.assertEqual((source.description, source.parameters),
+                         ("hello", {"host": "vc2.example.com", "verify_ssl": False}))
+
+
+class RedrawTests(CredentialTestCase):
+    """HTMX redraws of a saved object: what the browser no longer sends was emptied."""
+
+    user_permissions = CredentialTestCase.user_permissions + (
+        "netbox_drift.change_suppression", "netbox_drift.view_suppression", "extras.view_tag", "dcim.view_site")
+
+    def test_emptied_lists_stay_empty(self):
+        tag, site = Tag.objects.create(name="t", slug="t"), Site.objects.create(name="HQ", slug="hq")
+        source = DataSource.objects.create(name="ext", type="external")
+        source.tags.add(tag)
+        source.scope_sites.add(site)
+        edit = page("datasource_edit", source.pk)
+        first = self.client.get(edit).context["form"]
+        self.assertEqual([getattr(t, "pk", t) for t in first["tags"].value()], [tag.pk])
+        self.assertTrue(first["coverage_sites"].value())
+        # A link that only pre-fills something isn't a redraw: the saved values stay.
+        linked = self.client.get(edit, {"description": "x"}).context["form"]
+        self.assertTrue(linked["tags"].value())
+        redrawn = self.client.get(edit, {"type": "external", "name": "ext", "redrawn": "1"},
+                                  HTTP_HX_REQUEST="true").context["form"]
+        for name in ("tags", "scope_sites", "coverage_sites", "enabled"):
+            self.assertFalse(redrawn[name].value(), name)
+        self.assertEqual(redrawn["name"].value(), "ext")
+        kept = self.client.get(edit, {"type": "external", "tags": tag.pk, "coverage_sites": site.pk, "redrawn": "1"},
+                               HTTP_HX_REQUEST="true").context["form"]
+        self.assertTrue(kept["tags"].value() and kept["coverage_sites"].value())
+
+    def test_unticked_box_on_a_suppression(self):
+        suppression = Suppression.objects.create(name="s", reason="r", field="mtu", enabled=True)
+        redrawn = self.client.get(page("suppression_edit", suppression.pk), {"name": "s", "redrawn": "1"},
+                                  HTTP_HX_REQUEST="true").context["form"]
+        self.assertFalse(redrawn["enabled"].value())
+
+
 class KeyringTests(CredentialTestCase):
     def test_latest_version_is_the_highest_number(self):
         ring = {"9": TEST_KEK, "10": TEST_KEK_2}

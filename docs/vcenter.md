@@ -20,8 +20,8 @@ port each NIC is plugged into.
 2. In vCenter, create a read-only account: a read-only role at the vCenter root, propagated to children.
 3. Add it in NetBox as a *vCenter account* [credential](credentials.md).
 4. **Drift → Data Sources → Add**, type *VMware vCenter*. Enter the vCenter address, pick the credential, then save.
-   The cluster, folder, resource pool and port group lists fill in from vCenter once the address and credential are
-   set.
+   To pick clusters, folders, resource pools and port groups from lists, click **Load lists** under the address
+   (needs `change` on the credential). A saved source fills them in by itself when you open it.
 5. **Test connection**, then **Run now**.
 
 ![vCenter source form](images/datasource-edit-vcenter.png)

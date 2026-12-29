@@ -1,5 +1,6 @@
 """CSV import and bulk-edit forms."""
 from django import forms
+from django.core.exceptions import NON_FIELD_ERRORS
 
 from dcim.models import Site
 from netbox.forms import NetBoxModelBulkEditForm, NetBoxModelImportForm
@@ -12,16 +13,44 @@ from ..choices import (
     SeverityChoices,
 )
 from ..models import AlertRule, CheckDefinition, ComplianceRule, DataSource, SiteMapping, Suppression
+from ..secrets.targets import check_data_source
+from .models import check_credential_target
 
 
 class DataSourceImportForm(NetBoxModelImportForm):
     type = CSVChoiceField(choices=DataSourceTypeChoices)
     schedule_type = CSVChoiceField(choices=ScheduleTypeChoices, required=False)
+    vcenter_host = forms.CharField(required=False, label="vCenter address",
+                                   help_text="vCenter sources: host name or IP address of the vCenter Server")
+    meraki_organization_id = forms.CharField(required=False, label="Meraki organisation ID",
+                                             help_text="Meraki sources: the organisation's ID")
 
     class Meta:
         model = DataSource
         fields = ("name", "type", "description", "enabled", "priority", "authoritative", "schedule_type",
                   "schedule_interval", "schedule_cron", "concurrency", "timeout", "login_timeout", "tags")
+
+    # Source type -> (parameter, column): the parameter each needs, stored in DataSource.parameters.
+    PARAMETER_COLUMNS = {DataSourceTypeChoices.VCENTER: ("host", "vcenter_host"),
+                         DataSourceTypeChoices.MERAKI: ("organization_id", "meraki_organization_id")}
+
+    def _post_clean(self):
+        source_type = self.cleaned_data.get("type") or self.instance.type
+        parameter, column = self.PARAMETER_COLUMNS.get(source_type, (None, None))
+        if self.cleaned_data.get(column):  # an absent or empty column keeps what's stored
+            self.instance.parameters = {**(self.instance.parameters or {}), parameter: self.cleaned_data[column]}
+        super()._post_clean()
+        check_credential_target(self, check_data_source, None)
+
+    def _update_errors(self, errors):
+        # Model validation reports on the stored JSON; name the column instead.
+        if hasattr(errors, "error_dict") and "parameters" in errors.error_dict:
+            column = self.PARAMETER_COLUMNS.get(self.instance.type, (None, None))[1]
+            messages = errors.error_dict.pop("parameters")
+            if column not in self.fields:  # updating without this column
+                column, messages = NON_FIELD_ERRORS, [f"{column}: {m}" for e in messages for m in e.messages]
+            errors.error_dict.setdefault(column, []).extend(messages)
+        super()._update_errors(errors)
 
 
 class SiteMappingImportForm(NetBoxModelImportForm):

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
 from django.urls import reverse
+from django.utils.html import escape
 
 from ..choices import DataSourceTypeChoices, SnapshotStatusChoices
 from . import identity, normalise
@@ -104,7 +105,7 @@ def preview_scope(source):
         try:
             targets = collector_class(kind)(source).target_queryset()
         except (CollectorError, ImportError) as exc:
-            return None, f"Can't list the devices to collect: {exc}"
+            return None, f"Can't list the devices to collect: {escape(exc)}"
         return {"devices": [d.name for d in targets if d.name]}, ""
     if kind == DataSourceTypeChoices.MERAKI:
         sites = sorted({m.site.slug for m in source.site_mappings.select_related("site") if m.site_id})

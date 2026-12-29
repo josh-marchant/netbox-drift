@@ -1409,10 +1409,10 @@ class ViewTests(TestCase):
             self.assertEqual(choices["123"], "Golf HQ (123)")
             self.assertIn("not visible", choices["999"])  # the saved value is never lost
             self.assertIn("data-show-when", str(form["meraki_organization_id"]))
-            # Picking the credential redraws the form (HTMX) with the list.
+            # The Load lists button redraws the form (HTMX) with the list, for a credential not saved yet.
             add = reverse("plugins:netbox_drift:datasource_add")
-            page = self.client.get(add, {"type": "meraki", "credential": key.pk, "redrawn": "1"},
-                                   HTTP_HX_REQUEST="true")
+            page = self.client.post(add, {"type": "meraki", "credential": key.pk, "redrawn": "1", "_load_lists": "1"},
+                                    HTTP_HX_REQUEST="true")
             self.assertIn("456", dict(page.context["form"].fields["meraki_organization_id"].choices))
             # An unticked box stays unticked after a redraw instead of returning to its default.
             self.assertFalse(page.context["form"]["meraki_collect_neighbors"].value())
