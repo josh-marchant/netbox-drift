@@ -1,4 +1,3 @@
-from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -163,13 +162,19 @@ class DeviationViewSet(NetBoxModelViewSet):
         deviation = self._deviation(request, pk, "change")
         payload = s.AcknowledgeSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
+        from ..views.deviations import ActionRefused, apply_action, assignable_users
+
         assigned = None
         if payload.validated_data.get("assigned_to"):
-            assigned = get_object_or_404(get_user_model(), pk=payload.validated_data["assigned_to"])
-        from ..views.deviations import apply_action
-
-        apply_action(deviation, "acknowledge", request.user, payload.validated_data.get("note", ""),
-                     assigned_to=assigned)
+            assigned = assignable_users(request.user, deviation).filter(
+                pk=payload.validated_data["assigned_to"]).first()
+            if assigned is None:
+                raise ValidationError({"assigned_to": "Not an active user you can assign it to."})
+        try:
+            apply_action(deviation, "acknowledge", request.user, payload.validated_data.get("note", ""),
+                         assigned_to=assigned)
+        except ActionRefused as exc:
+            raise ValidationError(str(exc))
         deviation.refresh_from_db()
         return Response(s.DeviationSerializer(deviation, context={"request": request}).data)
 
@@ -179,9 +184,12 @@ class DeviationViewSet(NetBoxModelViewSet):
         deviation = self._deviation(request, pk, "change")
         payload = s.DismissSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        from ..views.deviations import apply_action
+        from ..views.deviations import ActionRefused, apply_action
 
-        apply_action(deviation, "dismiss", request.user, payload.validated_data["note"])
+        try:
+            apply_action(deviation, "dismiss", request.user, payload.validated_data["note"])
+        except ActionRefused as exc:
+            raise ValidationError(str(exc))
         deviation.refresh_from_db()
         return Response(s.DeviationSerializer(deviation, context={"request": request}).data)
 

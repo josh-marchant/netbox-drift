@@ -37,7 +37,7 @@
       <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">More</button>
       <ul class="dropdown-menu dropdown-menu-end">
         {% if can_change %}
-          {% if object.is_active and object.status != 'dismissed' %}
+          {% if object.is_active and object.status != 'applied' and object.status != 'applied_pending' %}
             <li><a class="dropdown-item" href="{% url 'plugins:netbox_drift:deviation_action' pk=object.pk action='dismiss' %}"><i class="mdi mdi-close-circle-outline"></i> Dismiss…</a></li>
           {% endif %}
           {% if object.status == 'dismissed' or object.status == 'acknowledged' %}

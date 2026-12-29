@@ -3,9 +3,10 @@ import re
 from urllib.parse import urlencode
 
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Count, Q
-from django.http import HttpResponse, QueryDict
+from django.http import Http404, HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -324,34 +325,79 @@ class DeviationActionView(ConditionalLoginRequiredMixin, View):
 
     FORMS = {"acknowledge": AcknowledgeForm, "dismiss": DismissForm, "comment": CommentForm}
 
+    def _form(self, request, deviation, action, *args, **kwargs):
+        form = self.FORMS[action](*args, **kwargs)
+        if "assigned_to" in form.fields:
+            form.fields["assigned_to"].queryset = assignable_users(request.user, deviation)
+        return form
+
     def get(self, request, pk, action):
         deviation = _get(request, pk)
-        form_class = self.FORMS.get(action)
-        if form_class is None:
+        if action not in self.FORMS:
             return redirect(deviation.get_absolute_url())
-        form = form_class(initial={"assigned_to": deviation.assigned_to_id or request.user.pk})
+        reason = action_refusal(deviation, action)
+        if reason:
+            messages.error(request, reason)
+            return redirect(_return_url(request, deviation))
+        assignee = deviation.assigned_to
+        form = self._form(request, deviation, action, initial={
+            "assigned_to": assignee.pk if assignee is not None and assignee.is_active else request.user.pk})
         return render(request, "netbox_drift/deviation_action.html",
                       {"object": deviation, "form": form, "action": action,
                        "return_url": _return_url(request, deviation)})
 
     def post(self, request, pk, action):
         deviation = _get(request, pk)
-        form_class = self.FORMS.get(action)
-        form = form_class(request.POST) if form_class else None
+        form = self._form(request, deviation, action, request.POST) if action in self.FORMS else None
         if form is not None and not form.is_valid():
             return render(request, "netbox_drift/deviation_action.html",
                           {"object": deviation, "form": form, "action": action,
                            "return_url": _return_url(request, deviation)})
         note = form.cleaned_data.get("note", "") if form else ""
-        apply_action(deviation, action, request.user, note,
-                     assigned_to=form.cleaned_data.get("assigned_to") if form else None)
+        try:
+            apply_action(deviation, action, request.user, note,
+                         assigned_to=form.cleaned_data.get("assigned_to") if form else None)
+        except ActionRefused as exc:
+            messages.error(request, str(exc))
+            return redirect(_return_url(request, deviation))
         past = {"acknowledge": "acknowledged", "dismiss": "dismissed", "comment": "commented on", "reopen": "reopened",
                 "unassign": "unassigned"}.get(action, action)
         messages.success(request, f"Deviation {past}.")
         return redirect(_return_url(request, deviation))
 
 
+class ActionRefused(Exception):
+    """The action doesn't apply to a deviation in its current status."""
+
+
+# The statuses each action accepts (others: any). A fixed deviation is closed by the next snapshot, not by hand.
+ACTION_STATUSES = {
+    "acknowledge": S.OUTSTANDING,  # an acknowledged one again: to add a note or change who it's assigned to
+    "dismiss": (*S.OUTSTANDING, S.SUPPRESSED),
+    "reopen": (S.DISMISSED, S.ACKNOWLEDGED, S.STALE),
+}
+BULK_ACTIONS = {"acknowledge": "Acknowledged", "dismiss": "Dismissed", "reopen": "Reopened"}
+
+
+def action_refusal(deviation, action):
+    """Why the action can't be used on the deviation as it is now, or ''."""
+    if deviation.status in ACTION_STATUSES.get(action, (deviation.status,)):
+        return ""
+    return f"Can't {action} '{deviation}': its status is {deviation.get_status_display().lower()}."
+
+
+def assignable_users(user, deviation):
+    """Active users the assignee picker lists for this user, themselves, and whoever has it now."""
+    users = get_user_model().objects
+    return users.filter(is_active=True).filter(
+        Q(pk__in=users.restrict(user, "view").values("pk")) | Q(pk=user.pk) | Q(pk=deviation.assigned_to_id))
+
+
 def apply_action(deviation, action, user, note="", assigned_to=None):
+    """Raises ActionRefused when the deviation's status doesn't allow the action."""
+    reason = action_refusal(deviation, action)
+    if reason:
+        raise ActionRefused(reason)
     deviation.snapshot()
     if action == "acknowledge":
         if deviation.status in (S.OPEN, S.STALE):
@@ -368,10 +414,9 @@ def apply_action(deviation, action, user, note="", assigned_to=None):
         deviation.save()
         deviation.log_event(E.DISMISSED, user=user, note=note)
     elif action == "reopen":
-        if deviation.status in (S.DISMISSED, S.ACKNOWLEDGED, S.STALE):
-            deviation.status, deviation.status_changed, deviation.dismissed_hash = S.OPEN, timezone.now(), ""
-            deviation.save()
-            deviation.log_event(E.REOPENED, user=user, note=note or "Reopened manually.")
+        deviation.status, deviation.status_changed, deviation.dismissed_hash = S.OPEN, timezone.now(), ""
+        deviation.save()
+        deviation.log_event(E.REOPENED, user=user, note=note or "Reopened manually.")
     elif action == "comment":
         deviation.log_event(E.COMMENT, user=user, note=note)
     elif action == "unassign":
@@ -644,6 +689,8 @@ class DeviationBulkActionView(ConditionalLoginRequiredMixin, View):
     """
 
     def post(self, request, action):
+        if action not in BULK_ACTIONS:
+            raise Http404("Unknown action.")
         if not request.user.has_perm("netbox_drift.change_deviation"):
             raise PermissionDenied
         qs = Deviation.objects.restrict(request.user, "change")
@@ -666,12 +713,18 @@ class DeviationBulkActionView(ConditionalLoginRequiredMixin, View):
         if action == "dismiss" and not note:
             messages.error(request, "A reason is required to dismiss deviations.")
             return redirect(return_url)
-        count = 0
+        count, refused = 0, []
         for deviation in form.cleaned_data["pk"]:
-            apply_action(deviation, action, request.user, note)
-            count += 1
-        past = {"acknowledge": "Acknowledged", "dismiss": "Dismissed", "reopen": "Reopened"}.get(action, action)
-        messages.success(request, f"{past} {count} deviation{'s' if count != 1 else ''}.")
+            try:
+                apply_action(deviation, action, request.user, note)
+                count += 1
+            except ActionRefused as exc:
+                refused.append(str(exc))
+        if count:
+            messages.success(request, f"{BULK_ACTIONS[action]} {count} deviation{'s' if count != 1 else ''}.")
+        if refused:
+            messages.warning(request, f"{len(refused)} left as {'they were' if len(refused) > 1 else 'it was'}. "
+                                      f"{refused[0]}" + (" …" if len(refused) > 1 else ""))
         return redirect(return_url)
 
 

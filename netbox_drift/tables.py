@@ -280,7 +280,7 @@ ROW_MENU = """
       {% if record.status == 'open' or record.status == 'stale' %}
         <li><a class="dropdown-item" href="{% url 'plugins:netbox_drift:deviation_action' pk=record.pk action='acknowledge' %}?return_url={{ back }}"><i class="mdi mdi-eye-check-outline"></i> Acknowledge</a></li>
       {% endif %}
-      {% if record.is_active and record.status != 'dismissed' %}
+      {% if record.is_active and record.status != 'applied' and record.status != 'applied_pending' %}
         <li><a class="dropdown-item" href="{% url 'plugins:netbox_drift:deviation_action' pk=record.pk action='dismiss' %}?return_url={{ back }}"><i class="mdi mdi-close-circle-outline"></i> Dismiss</a></li>
       {% endif %}
     {% endif %}

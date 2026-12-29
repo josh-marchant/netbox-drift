@@ -16,7 +16,9 @@ User = get_user_model()
 
 
 class AcknowledgeForm(forms.Form):
-    assigned_to = DynamicModelChoiceField(queryset=User.objects.all(), required=False)
+    # The view narrows it to views/deviations.assignable_users.
+    assigned_to = DynamicModelChoiceField(queryset=User.objects.filter(is_active=True), required=False,
+                                          query_params={"is_active": "true"})
     note = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 2}))
 
 

@@ -78,6 +78,11 @@ table records every event: detected, acknowledged, applied, resolved, reopened, 
 
 Acknowledge, dismiss and suppress pages, for one deviation or many, say in one line what the action does.
 
+Acknowledge works on open, acknowledged and stale deviations, dismiss on those and suppressed ones, and reopen on
+dismissed, acknowledged and stale ones. Applied and resolved deviations are closed by the next snapshot, not by hand. A
+bulk action leaves out the ones it can't change and says how many. Deviations can be assigned to active users you have
+permission to view, or to yourself.
+
 Deviations can't be edited or deleted, in the UI or the REST API: they're detected, and a deleted one comes back at
 the next snapshot without its history. Dismiss (this instance, with a reason) or suppress (a rule, with an expiry)
 instead.
