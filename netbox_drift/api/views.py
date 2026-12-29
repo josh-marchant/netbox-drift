@@ -193,7 +193,7 @@ class DeviationViewSet(NetBoxModelViewSet):
         deviation.refresh_from_db()
         return Response(s.DeviationSerializer(deviation, context={"request": request}).data)
 
-    def _run(self, request, deviations, payload, inputs):
+    def _run(self, request, deviations, payload, inputs, reviewed):
         from .. import branching
         from ..remediation.apply import ApplyError, create_run, execute_run, should_background
 
@@ -204,7 +204,7 @@ class DeviationViewSet(NetBoxModelViewSet):
         try:
             run = create_run(request.user, deviations, target=target or RemediationTargetChoices.LIVE,
                              branch_id=payload.get("branch_id"), branch_name=payload.get("branch_name") or "",
-                             dry_run=payload.get("dry_run", False), inputs=inputs)
+                             dry_run=payload.get("dry_run", False), inputs=inputs, reviewed=reviewed)
         except (ApplyError, DjangoPermissionDenied) as exc:
             raise ValidationError(str(exc))
         if should_background(run):
@@ -225,8 +225,10 @@ class DeviationViewSet(NetBoxModelViewSet):
         payload.is_valid(raise_exception=True)
         _require(request, "netbox_drift.apply_deviation")
         deviation = self._deviation(request, pk, "apply")
+        digest = payload.validated_data.get("digest")
         return self._run(request, [deviation], payload.validated_data,
-                         {str(deviation.pk): payload.validated_data.get("inputs") or {}})
+                         {str(deviation.pk): payload.validated_data.get("inputs") or {}},
+                         {str(deviation.pk): digest} if digest else None)
 
     @action(detail=False, methods=["post"], url_path="bulk-apply", permission_classes=[IsAuthenticated])
     def bulk_apply(self, request):
@@ -239,7 +241,8 @@ class DeviationViewSet(NetBoxModelViewSet):
         if missing:
             raise ValidationError({"deviations": f"Not found or not permitted: {sorted(missing)}"})
         inputs = {str(k): v for k, v in (payload.validated_data.get("inputs") or {}).items()}
-        return self._run(request, deviations, payload.validated_data, inputs)
+        return self._run(request, deviations, payload.validated_data, inputs,
+                         payload.validated_data.get("digests"))
 
 
 class DeviationEventViewSet(NetBoxReadOnlyModelViewSet):

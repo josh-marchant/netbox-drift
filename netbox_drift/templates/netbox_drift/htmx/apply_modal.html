@@ -16,6 +16,7 @@
 </style>{% endif %}
 <form id="drift-apply-modal" hx-post="{% url 'plugins:netbox_drift:deviation_quick_apply' pk=object.pk %}" hx-target="#htmx-modal-content" hx-swap="innerHTML">
   {% csrf_token %}
+  {% for value in digests %}<input type="hidden" name="digest" value="{{ value }}">{% endfor %}
   <div class="modal-header">
     <h5 class="modal-title"><i class="mdi mdi-wrench"></i> Apply fix</h5>
     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>

@@ -365,12 +365,13 @@ class DeviationSerializer(NetBoxModelSerializer):
     netbox_object = GenericObjectField("netbox_object_type", "netbox_object_id")
     check_definition = CheckDefinitionSerializer(nested=True, read_only=True)
     can_apply = serializers.BooleanField(read_only=True)
+    proposal_digest = serializers.SerializerMethodField()
 
     class Meta:
         model = Deviation
         fields = ("id", "url", "display", "kind", "status", "severity", "check_definition", "compliance_rule",
                   "object_type", "netbox_object_type", "netbox_object_id", "netbox_object", "observed_key",
-                  "field", "name", "message", "message_parts", "field_diffs", "proposed_change", "can_apply", "conflicts",
+                  "field", "name", "message", "message_parts", "field_diffs", "proposed_change", "proposal_digest", "can_apply", "conflicts",
                   "informational", "first_seen", "last_seen", "status_changed", "resolved_at", "occurrences",
                   "reopen_count", "flapping", "data_sources", "observation", "assigned_to", "suppression",
                   "branch_name", "branch_id", "fingerprint", "site", "tenant", "role", "device", "virtual_machine",
@@ -378,6 +379,12 @@ class DeviationSerializer(NetBoxModelSerializer):
         # Status changes go through the action endpoints so the event trail is kept.
         read_only_fields = tuple(f for f in fields if f not in ("tags", "custom_fields", "severity"))
         brief_fields = ("id", "url", "display", "kind", "status", "severity")
+
+    def get_proposal_digest(self, obj) -> str:
+        """Identifies the fix as it is now: send it with apply to be sure that's the one applied."""
+        from ..remediation.apply import proposal_digest
+
+        return proposal_digest(obj) if obj.proposed_change else ""
 
 
 class DeviationEventSerializer(NetBoxModelSerializer):
@@ -523,6 +530,7 @@ class DriftSettingsSerializer(NetBoxModelSerializer):
 
 class RemediationRunSerializer(NetBoxModelSerializer):
     url = _url("remediationrun")
+    inputs = serializers.SerializerMethodField()
 
     class Meta:
         model = RemediationRun
@@ -530,6 +538,12 @@ class RemediationRunSerializer(NetBoxModelSerializer):
                   "status", "inputs", "results", "error", "request_id", "job_id", "started", "finished", "created")
         read_only_fields = fields
         brief_fields = ("id", "url", "display", "status")
+
+    def get_inputs(self, obj) -> dict:
+        """The per-fix inputs, without the digests Drift keeps beside them."""
+        from ..remediation.apply import REVIEWED
+
+        return {k: v for k, v in (obj.inputs or {}).items() if k != REVIEWED}
 
 
 # Action payloads ----------------------------------------------------------------------------------------------------
@@ -549,9 +563,15 @@ class ApplySerializer(serializers.Serializer):
     branch_id = serializers.IntegerField(required=False, allow_null=True)
     branch_name = serializers.CharField(required=False, allow_blank=True, default="")
     dry_run = serializers.BooleanField(required=False, default=False)
+    digest = serializers.CharField(required=False, allow_blank=True, default="",
+                                   help_text="The deviation's proposal_digest as reviewed: refused if it has changed")
 
 
 class BulkApplySerializer(ApplySerializer):
+    digest = None
     deviations = serializers.ListField(child=serializers.IntegerField(), min_length=1)
     inputs = serializers.DictField(child=serializers.DictField(), required=False, default=dict,
                                    help_text="Per-deviation inputs keyed by deviation ID")
+    digests = serializers.DictField(child=serializers.CharField(), required=False, default=dict,
+                                    help_text="Each deviation's proposal_digest as reviewed, keyed by deviation ID: "
+                                              "refused if any has changed or is left out")

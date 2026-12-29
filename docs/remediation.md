@@ -42,7 +42,12 @@ on one row fixes the same problem on every device in one step.
 3. If netbox-branching is installed, choose **Live data** or **Branch** (existing or new). There is no default. See
    [NetBox Branching](branching.md).
 4. Optionally tick **Dry run** to see exactly what would be written without writing it.
+   A dry run changes nothing but its own run record: it doesn't mark fixes stale either.
 5. On **Apply**, pre-flight checks run for every item:
+   - the fix is still the one you reviewed. If a collection changed it, or added one, since the page was opened,
+     nothing is applied and the page shows it as it is now. A queued run checks again when it starts, and leaves out
+     (and reports) a fix that changed or was closed meanwhile,
+   - you are still active and still allowed to apply it when a queued run starts,
    - the user holds `netbox_drift.apply_deviation` (object permissions on deviations are honoured),
    - the user holds add/change permission on the target model, including object permission constraints; the
      result is re-checked after the change so a fix can never move an object outside the user's permitted set,
@@ -54,7 +59,8 @@ on one row fixes the same problem on every device in one step.
      without a write,
    - the object passes `full_clean()`.
 6. All changes in the run execute inside one database transaction. Any failure other than a skipped stale item
-   (permission, validation, conflicting values) rolls back the whole run and reports which item failed. Every update target is checked for staleness before anything is written. Several fixes
+   (permission, validation, conflicting values) rolls back the whole run and reports which item failed; fixes written
+   before it are shown as **rolled back**. A run is executed once, even if its background job is delivered twice. Every update target is checked for staleness before anything is written. Several fixes
    to the same object (for example an interface's 802.1Q mode and its untagged VLAN) are merged into one save, so
    one cannot make the other stale; two fixes setting the same field to different values fail the run with both
    deviation IDs.

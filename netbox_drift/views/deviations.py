@@ -850,7 +850,7 @@ class DeviationReviewView(ConditionalLoginRequiredMixin, View):
             "skipped": [(d, not_applicable_reason(d)) for d in skipped[:self.SKIPPED_SHOWN]],
             "skipped_count": len(skipped), "skipped_more": max(0, len(skipped) - self.SKIPPED_SHOWN),
             "branching": branching.enabled(), "run": run,
-            "return_url": _bulk_return_url(request),
+            "return_url": _bulk_return_url(request), "digests": _digests(deviations),
             "after_apply_url": request.POST.get("after_apply_url") or request.GET.get("after_apply_url") or "",
         })
 
@@ -873,7 +873,8 @@ class DeviationReviewView(ConditionalLoginRequiredMixin, View):
         if run.status == RemediationStatusChoices.DRY_RUN:
             messages.info(request, "Dry run complete: nothing was written. Review the results below.")
             return self._render(request, deviations, skipped, form, run=run)
-        messages.success(request, f"Applied {len(deviations)} fix(es) in run #{run.pk}.")
+        applied = len([r for r in (run.results or {}).values() if r.get("ok")])
+        messages.success(request, f"Applied {applied} fix{'es' if applied != 1 else ''} in run #{run.pk}.")
         if run.error:
             messages.warning(request, run.error)
         landing = after_apply_page(request, run)
@@ -1027,6 +1028,13 @@ def review_summary(deviations):
     return text + " (" + ", ".join(f"{n} × {k}" for k, n in kinds.most_common()) + ")"
 
 
+def _digests(deviations):
+    """Hidden 'digest' values of a review form: which version of each fix it shows (checked by start_run)."""
+    from ..remediation.apply import proposal_digest
+
+    return [f"{d.pk}:{proposal_digest(d)}" for d in deviations]
+
+
 def start_run(request, deviations, form):
     """
     Create and execute (or queue) a remediation run from a valid ApplyForm. Returns (run, error). With check_after
@@ -1039,7 +1047,8 @@ def start_run(request, deviations, form):
     try:
         run = create_run(request.user, deviations, target=target, branch_id=int(branch_id) if branch_id else None,
                          branch_name=form.cleaned_data.get("new_branch") or "",
-                         dry_run=form.cleaned_data.get("dry_run", False), inputs=form.inputs())
+                         dry_run=form.cleaned_data.get("dry_run", False), inputs=form.inputs(),
+                         reviewed=dict(v.split(":", 1) for v in request.POST.getlist("digest") if ":" in v))
     except (ApplyError, PermissionDenied) as exc:
         return None, str(exc)
     check_after = bool(form.cleaned_data.get("check_after"))
@@ -1098,7 +1107,7 @@ class DeviationQuickApplyView(ConditionalLoginRequiredMixin, View):
             _place_inputs(row, form)
         return render(request, "netbox_drift/htmx/apply_modal.html", {
             "object": deviation, "form": form, "rows": rows, "groups": group_by_object(rows), "run": run,
-            "error": error,
+            "error": error, "digests": _digests([deviation, *siblings]),
             "siblings": siblings, "branching": branching.enabled(),
             "choose_ports": any(r["action"] == "identify_port" and not (r["deviation"].proposed_change or {}).get("port")
                                 for r in rows),

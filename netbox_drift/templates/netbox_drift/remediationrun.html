@@ -28,7 +28,7 @@
         <thead><tr><th>Deviation</th><th>Result</th><th>Detail</th></tr></thead>
         {% for row in result_rows %}
           <tr><td>{% if row.deviation %}{{ row.deviation|linkify }}{% else %}#{{ row.pk }}{% endif %}</td>
-            <td>{% if row.ok %}<span class="text-success">ok</span>{% else %}<span class="text-danger">failed</span>{% endif %}</td>
+            <td>{% if row.ok %}<span class="text-success">ok</span>{% elif row.rolled_back %}<span class="badge text-bg-secondary">rolled back</span>{% elif row.skipped %}<span class="badge text-bg-warning">skipped</span>{% else %}<span class="text-danger">failed</span>{% endif %}</td>
             <td>{% if row.ok %}{{ row.action }}: {{ row.object }}{% if row.before %}<br><small class="text-muted">before {{ row.before }}</small>{% endif %}{% if row.after %}<br><small class="text-muted">after {{ row.after }}</small>{% endif %}{% else %}{{ row.error }}{% endif %}</td></tr>
         {% endfor %}
         {% for d in pending %}<tr><td>{{ d|linkify }}</td><td class="text-muted">{% if object.status == 'failed' %}rolled back{% else %}pending{% endif %}</td><td></td></tr>{% endfor %}

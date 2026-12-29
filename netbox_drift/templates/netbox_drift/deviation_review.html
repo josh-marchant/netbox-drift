@@ -11,6 +11,7 @@
   <input type="hidden" name="return_url" value="{{ return_url }}">
   {% if after_apply_url %}<input type="hidden" name="after_apply_url" value="{{ after_apply_url }}">{% endif %}
   {% for d in deviations %}<input type="hidden" name="pk" value="{{ d.pk }}">{% endfor %}
+  {% for value in digests %}<input type="hidden" name="digest" value="{{ value }}">{% endfor %}
 
   {% if error %}
     <div class="alert alert-danger">{{ error }}</div>

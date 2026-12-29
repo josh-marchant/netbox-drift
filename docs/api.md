@@ -29,6 +29,13 @@ When netbox-branching is installed, `target` is required. Apply responses are th
 `status: completed` or `dry_run`, 409 with `status: failed` and `error` (nothing written), or 202 when queued as a
 background job. Read-only API tokens cannot use write actions.
 
+To be sure the fix applied is the one you read, send back the deviation's `proposal_digest`: `"digest": "..."` for one,
+or `"digests": {"1": "...", "2": "..."}` for `bulk-apply` (one for every deviation listed). If a fix has changed since,
+the request is refused with 400. Both are optional.
+
+In a run's `results`, `ok` is true only for fixes that were written (or, in a dry run, would be). When a run fails, the
+fixes written before the failure have `ok: false` and `rolled_back: true`.
+
 Deviations are created only by processing; their status changes through the actions above so the event trail is
 kept.
 

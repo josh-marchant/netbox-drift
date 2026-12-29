@@ -5,6 +5,7 @@ Every write goes through model.full_clean() and save() under the approving user'
 NetBox's change log attributed to that user. A run executes in one database transaction: if any item fails, the
 whole run rolls back and the failing item is reported.
 """
+import hashlib
 import logging
 import uuid
 from contextlib import contextmanager, nullcontext
@@ -24,9 +25,13 @@ from ..constants import plugin_setting
 from ..engine.proposals import (ASSIGN_INPUTS, field_state, get_model, has_pending, is_pending_ref, model_label,
                                 rebase)
 from ..models import Deviation, RemediationRun
+from ..models.snapshots import canonical_json
 from ..secrets.masking import sanitise
 
 logger = logging.getLogger("netbox_drift.remediation")
+
+REVIEWED = "_reviewed"  # key in RemediationRun.inputs, beside the per-fix inputs: {deviation pk: digest as reviewed}
+ALREADY = "Already in NetBox: nothing to write."
 
 
 class ApplyError(Exception):
@@ -165,6 +170,16 @@ def _check_perm(user, model, action, obj=None):
         raise ApplyError(f"You do not have permission to {action} {meta.verbose_name_plural}.")
     if obj is not None and obj.pk is not None and not model.objects.restrict(user, action).filter(pk=obj.pk).exists():
         raise ApplyError(f"Object permission constraints do not allow you to {action} {obj}.")
+
+
+def proposal_digest(deviation):
+    """
+    Identifies a fix as shown to a person: its proposal and the object it's for. Sent back with the review form (and
+    optionally by API clients), and checked again when the run executes, so what's applied is what was reviewed.
+    """
+    return hashlib.sha256(canonical_json({
+        "proposal": deviation.proposed_change,
+        "object": [deviation.netbox_object_type_id, deviation.netbox_object_id]}).encode()).hexdigest()
 
 
 def check_apply_permission(user, deviation):
@@ -896,7 +911,11 @@ def _create_ip_on(interface, address, user):
 # Runs -------------------------------------------------------------------------------------------------------------
 
 def create_run(user, deviations, target=RemediationTargetChoices.LIVE, branch_id=None, branch_name="",
-               dry_run=False, inputs=None):
+               dry_run=False, inputs=None, reviewed=None):
+    """
+    `reviewed`: {deviation pk: proposal_digest} as the user saw them. When given, every fix must have one and still
+    match it. The run keeps the digests either way, so a queued run doesn't apply a fix that changes meanwhile.
+    """
     limit = int(plugin_setting("bulk_apply_limit") or 200)
     deviations = list(deviations)
     if not deviations:
@@ -912,11 +931,86 @@ def create_run(user, deviations, target=RemediationTargetChoices.LIVE, branch_id
         check_apply_permission(user, deviation)
         if not deviation.can_apply:
             raise ApplyError(f"'{deviation}' has no applicable fix (status {deviation.get_status_display()}).")
+    digests = {str(deviation.pk): proposal_digest(deviation) for deviation in deviations}
+    if reviewed:
+        changed = [d for d in deviations if reviewed.get(str(d.pk)) != digests[str(d.pk)]]
+        if changed:
+            names = ", ".join(f"'{d}'" for d in changed[:3]) + (" …" if len(changed) > 3 else "")
+            raise ApplyError(f"{len(changed)} fix{'es' if len(changed) != 1 else ''} changed since you reviewed "
+                             f"{'them' if len(changed) != 1 else 'it'}, so nothing was applied: {names}. Review again.")
     with branching.on_main():
         run = RemediationRun.objects.create(user=user, target=target, branch_id=branch_id or None,
-                                            branch_name=branch_name or "", dry_run=dry_run, inputs=inputs or {})
+                                            branch_name=branch_name or "", dry_run=dry_run,
+                                            inputs={**(inputs or {}), REVIEWED: digests})
         run.deviations.set(deviations)
     return run
+
+
+def _claim(run):
+    """
+    Take a pending run for execution. Raises ApplyError, leaving the run as it is, when it was taken before: a job
+    queued or delivered twice must not apply it twice.
+    """
+    with branching.on_main(), transaction.atomic():
+        current = RemediationRun.objects.select_for_update().filter(pk=run.pk).first()
+        if current is None:
+            raise ApplyError(f"{run} no longer exists.")
+        if current.status != RemediationStatusChoices.PENDING:
+            raise ApplyError(f"{run} was already started (status {current.get_status_display().lower()}): "
+                             f"it isn't applied again.")
+        run.started = timezone.now()
+        RemediationRun.objects.filter(pk=run.pk).update(status=RemediationStatusChoices.RUNNING, started=run.started)
+        run.user = current.user  # as they are now: a queued run can start much later
+
+
+def _refuse_unless_permitted(run):
+    """Whether the run was refused (and recorded as failed) because its user may not apply these fixes any more."""
+    error = ""
+    if run.user is None or not run.user.is_active:
+        error = "The user who started this run is no longer active: nothing was applied."
+    else:
+        try:
+            for deviation in run.deviations.all():
+                check_apply_permission(run.user, deviation)
+        except PermissionDenied as exc:
+            error = f"{exc} Nothing was applied."
+    if error:
+        run.status, run.error, run.finished = RemediationStatusChoices.FAILED, error, timezone.now()
+        # Not logged as a change by a user who may no longer make one.
+        RemediationRun.objects.filter(pk=run.pk).update(status=run.status, error=run.error, finished=run.finished)
+    return bool(error)
+
+
+def _as_reviewed(run, deviations, results):
+    """The deviations still as they were reviewed; the others are left out and reported."""
+    reviewed = (run.inputs or {}).get(REVIEWED) or {}
+    kept = []
+    for deviation in deviations:
+        if not deviation.can_apply:
+            why = f"its status is now {deviation.get_status_display().lower()}" \
+                if deviation.status not in S.OUTSTANDING else "it no longer has a fix"
+            error = f"This can't be applied any more: {why}."
+        elif reviewed.get(str(deviation.pk)) not in (None, proposal_digest(deviation)):
+            error = "This fix changed since you reviewed it: review it again."
+        else:
+            kept.append(deviation)
+            continue
+        results[str(deviation.pk)] = {"ok": False, "skipped": True, "stale": False, "error": error}
+    return kept
+
+
+def _skipped_note(results, dry_run):
+    """What a run left out and why, or ''."""
+    skipped = [r for r in results.values() if r.get("skipped")]
+    stale = len([r for r in skipped if r.get("stale")])
+    changed = len(skipped) - stale
+    verb, notes = "would be skipped" if dry_run else "skipped", []
+    if stale:
+        notes.append(f"{stale} {verb}: changed in NetBox since detection{'' if dry_run else ' (marked stale)'}.")
+    if changed:
+        notes.append(f"{changed} {verb}: changed or closed since you reviewed {'them' if changed != 1 else 'it'}, "
+                     f"review again.")
+    return " ".join(notes)
 
 
 def should_background(run):
@@ -982,7 +1076,7 @@ def _plan(deviations, run_inputs, results, stale):
             continue
         if state == "done":
             results[str(deviation.pk)] = {"ok": True, "action": "none", "object": proposal.get("summary", ""),
-                                          "note": "Already in NetBox: nothing to write."}
+                                          "note": ALREADY}
             continue
         if proposal.get("action") in ("update", "status") and proposal.get("model") and proposal.get("pk"):
             key = (proposal["model"], proposal["pk"])
@@ -1031,9 +1125,13 @@ def execute_run(run, request=None, logger=None):
     from core.signals import clear_events
 
     log = logger or logging.getLogger("netbox_drift.remediation")
+    _claim(run)
     with branching.on_main():
-        deviations = sorted(run.deviations.all(), key=apply_order)
-    RemediationRun.objects.filter(pk=run.pk).update(status=RemediationStatusChoices.RUNNING, started=timezone.now())
+        if _refuse_unless_permitted(run):
+            log.warning("Remediation run %s refused: %s", run.pk, run.error)
+            return run
+        pks = list(run.deviations.values_list("pk", flat=True))
+    deviations = []
     # One request context for the whole run: the fixes, then the deviations' and the run's own status, are all
     # logged in NetBox's change log under the applying user and the run's request ID, as edits in the UI are.
     with _request_context(request, run.user) as req:
@@ -1047,10 +1145,15 @@ def execute_run(run, request=None, logger=None):
                     branch = branching.get_or_create_branch(run.branch_id, run.branch_name, run.user, log)
                 run.branch_id, run.branch_name = branch.pk, branch.name
             using = branch.connection_name if branch is not None else DEFAULT_DB_ALIAS
-            with branching.in_branch(branch) if branch is not None else nullcontext():
-                try:
+            # The outer transaction, on main, holds the deviations as they were checked until the fixes are written,
+            # and undoes what a branch run records in Drift's own tables (always on main) when it fails or is a dry run.
+            with transaction.atomic():
+                with branching.in_branch(branch) if branch is not None else nullcontext():
                     with transaction.atomic(using=using):
-                        for group, proposal, inputs in _plan(deviations, run.inputs or {}, results, stale):
+                        deviations = sorted(Deviation.objects.select_for_update().filter(pk__in=pks).order_by("pk"),
+                                            key=apply_order)
+                        planned = _as_reviewed(run, deviations, results)
+                        for group, proposal, inputs in _plan(planned, run.inputs or {}, results, stale):
                             try:
                                 # Objects other fixes in this run created (a new device's interfaces, ...).
                                 proposal = resolve_pending(proposal)
@@ -1086,8 +1189,8 @@ def execute_run(run, request=None, logger=None):
                                 log.info("Applied deviation %s", deviation.pk)
                         if run.dry_run:
                             raise _DryRunRollback()
-                except _DryRunRollback:
-                    clear_events.send(sender=None)
+        except _DryRunRollback:
+            clear_events.send(sender=None)
         except ApplyError as exc:
             clear_events.send(sender=None)
             failure = exc
@@ -1097,28 +1200,27 @@ def execute_run(run, request=None, logger=None):
             failure = ApplyError(sanitise(f"{type(exc).__name__}: {exc}"))
 
         with branching.on_main():
-            run.results = results
             run.finished = timezone.now()
-            for deviation in Deviation.objects.filter(pk__in=stale):
+            for deviation in Deviation.objects.filter(pk__in=[] if run.dry_run else stale):
                 deviation.set_status(S.STALE, event=E.STALE, user=run.user,
                                      note=(results.get(str(deviation.pk)) or {}).get("error") or str(failure or ""))
-            skipped = len([r for r in results.values() if r.get("skipped")])
+            skipped = _skipped_note(results, run.dry_run)
             succeeded = [d for d in deviations if (results.get(str(d.pk)) or {}).get("ok")]
             if failure is not None:
                 failed = next((pk for pk, r in results.items() if not r.get("ok") and not r.get("skipped")), None)
                 run.status = RemediationStatusChoices.FAILED
                 run.error = f"Deviation {failed}: {failure}" if failed else str(failure)
+                # Fixes written before the failure were undone with it. What NetBox already held still holds.
+                results = {pk: {**r, "ok": False, "rolled_back": True,
+                                "error": "Rolled back: another fix in this run failed."}
+                           if r.get("ok") and r.get("note") != ALREADY else r for pk, r in results.items()}
             elif run.dry_run:
-                run.status = RemediationStatusChoices.DRY_RUN
-                if skipped:
-                    run.error = f"{skipped} would be skipped: changed in NetBox since detection."
+                run.status, run.error = RemediationStatusChoices.DRY_RUN, skipped
             elif not succeeded:
                 run.status = RemediationStatusChoices.FAILED
                 run.error = "Nothing applied: " + "; ".join(r["error"] for r in results.values() if r.get("error"))
             else:
-                run.status = RemediationStatusChoices.COMPLETED
-                if skipped:
-                    run.error = f"{skipped} skipped: changed in NetBox since detection (marked stale)."
+                run.status, run.error = RemediationStatusChoices.COMPLETED, skipped
                 with drift_events.collecting(run.user):
                     for deviation in succeeded:
                         if (results[str(deviation.pk)] or {}).get("action") == "none":
@@ -1135,6 +1237,7 @@ def execute_run(run, request=None, logger=None):
                         drift_events.queue(deviation, drift_events.APPLIED)
                 if branch is None:
                     recheck_siblings(run, results)
+            run.results = results
             run.save()
     return run
 
