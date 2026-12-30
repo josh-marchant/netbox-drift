@@ -20,6 +20,7 @@ What they leave out is listed in the scope, so its NetBox records are left alone
 import ipaddress
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
 from rq.timeouts import BaseTimeoutException
@@ -35,6 +36,7 @@ from .vcenter import disk_size, memory_size, passes
 API_HOST = "management.azure.com"
 TOKEN_SCOPE = f"https://{API_HOST}/.default"
 SUBSCRIPTIONS_API = "2022-12-01"
+GROUPS_API = "2021-04-01"
 COMPUTE_API = "2024-07-01"
 DISKS_API = "2024-03-02"
 SKUS_API = "2021-07-01"
@@ -200,16 +202,17 @@ def read_subscriptions(client):
             for s in client.list("/subscriptions", SUBSCRIPTIONS_API) if s.get("subscriptionId")}
 
 
-def list_subscriptions(credential, tenant="", timeout=10):
+def list_inventory(credential, tenant="", timeout=10):
     """
-    [(ID, name)] of the subscriptions the account can see, for the data source form. Cached for five minutes per
-    tenant and credential version. Raises CollectorError with a message safe to show.
+    What the account can see, for the data source form's lists: {"subscriptions": [(ID, name)], "regions": [name],
+    "groups": ["Subscription/group"]}. Cached for five minutes per tenant and credential version. Raises CollectorError
+    with a message safe to show.
     """
     from django.core.cache import cache
 
     version = f"{credential.pk}:{credential.last_updated.timestamp() if credential.last_updated else ''}" \
         if credential else "own"
-    cache_key = f"netbox_drift:azure-subscriptions:{version}:{str(tenant or '').lower()}"
+    cache_key = f"netbox_drift:azure-inventory:{version}:{str(tenant or '').lower()}"
     cached = cache.get(cache_key)
     if isinstance(cached, str):
         raise CollectorError(cached)  # failed a moment ago: don't make every form redraw wait again
@@ -219,7 +222,7 @@ def list_subscriptions(credential, tenant="", timeout=10):
         client = None
         try:
             client = AzureClient(sign_in(credential, tenant), timeout, max_attempts=1)
-            found = sorted(read_subscriptions(client).items(), key=lambda s: s[1].lower())
+            found = _read_inventory(client)
         except CollectorError as exc:
             cache.set(cache_key, str(exc), 60)
             raise
@@ -228,6 +231,35 @@ def list_subscriptions(credential, tenant="", timeout=10):
                 client.close()
     cache.set(cache_key, found, 300)
     return found
+
+
+def _read_inventory(client):
+    """The lists of list_inventory(). The subscriptions are read at the same time: one by one takes seconds."""
+    names = read_subscriptions(client)
+
+    def groups(sub):
+        try:
+            return [f"{names[sub]}/{g['name']}" for g in client.list(f"/subscriptions/{sub}/resourcegroups", GROUPS_API)
+                    if g.get("name")]
+        except ApiError:
+            return []  # its groups can still be written as patterns
+
+    def regions():
+        for sub in names:  # the same in every subscription, so one that answers is enough
+            try:
+                found = client.list(f"/subscriptions/{sub}/locations", SUBSCRIPTIONS_API)
+            except ApiError:
+                continue
+            # "Logical" ones are groups of regions, such as Europe: nothing is in them.
+            return sorted({str(r.get("displayName") or r["name"]) for r in found if r.get("name") and
+                           (r.get("metadata") or {}).get("regionType") != "Logical"}, key=str.lower)
+        return []
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        reading = pool.submit(regions)
+        found = [group for listed in pool.map(groups, names) for group in listed]
+        return {"subscriptions": sorted(names.items(), key=lambda s: s[1].lower()), "regions": reading.result(),
+                "groups": sorted(found, key=str.lower)}
 
 
 def lower_id(value):

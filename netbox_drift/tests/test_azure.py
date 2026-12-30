@@ -10,7 +10,7 @@ from virtualization.models import Cluster, ClusterType, VirtualMachine
 
 from ..choices import DeviationStatusChoices as S
 from ..collectors import run_collector, test_connection
-from ..collectors.azure import API_HOST, AzureClient, ApiError, list_subscriptions, power_state, size_of, tenant_error
+from ..collectors.azure import API_HOST, AzureClient, ApiError, list_inventory, power_state, size_of, tenant_error
 from ..collectors.base import AuthenticationFailed, CollectorError
 from ..engine.processing import process_snapshot
 from ..models import Credential, DataSource, Deviation, RelationRule
@@ -66,7 +66,11 @@ class FakeAzure:
 
     def subscription(self, sub):
         self.lists[f"/subscriptions/{sub}/locations"] = [{"name": "uksouth", "displayName": "UK South"},
-                                                         {"name": "ukwest", "displayName": "UK West"}]
+                                                         {"name": "ukwest", "displayName": "UK West",
+                                                          "metadata": {"regionType": "Physical"}},
+                                                         {"name": "uk", "displayName": "United Kingdom",
+                                                          "metadata": {"regionType": "Logical"}}]
+        self.lists[f"/subscriptions/{sub}/resourcegroups"] = [{"name": "rg-web"}, {"name": "rg-net"}]
         for kind in ("Microsoft.Compute/virtualMachines", "Microsoft.Network/networkInterfaces",
                      "Microsoft.Compute/disks", "Microsoft.Network/publicIPAddresses",
                      "Microsoft.Network/virtualNetworks"):
@@ -557,13 +561,15 @@ class AzureFormTests(AzureSourceMixin, TestCase):
             data[name] = value
         return data
 
-    def with_subscriptions(self, result=None, error_message=""):
-        return mock.patch("netbox_drift.collectors.azure.list_subscriptions",
+    def with_lists(self, error_message=""):
+        return mock.patch("netbox_drift.collectors.azure.list_inventory",
                           side_effect=CollectorError(error_message) if error_message else None,
-                          return_value=result if result is not None else [(PROD, "Production"), (TEST, "Testing")])
+                          return_value={"subscriptions": [(PROD, "Production"), (TEST, "Testing")],
+                                        "regions": ["UK South", "UK West"],
+                                        "groups": ["Production/rg-net", "Production/rg-web", "Testing/rg-web"]})
 
     def test_saves_every_setting(self):
-        with self.with_subscriptions():
+        with self.with_lists():
             page = self.client.get(self.url)
             self.assertContains(page, "Testing")
             data = self.form_data(page)
@@ -586,14 +592,42 @@ class AzureFormTests(AzureSourceMixin, TestCase):
             self.assertContains(page, text)
 
     def test_picks_are_kept_while_azure_is_unreachable(self):
-        self.set(subscriptions=[TEST])
-        with self.with_subscriptions(error_message="Azure sign-in failed (AADSTS7000215)."):
+        self.set(subscriptions=[TEST], region_exclude=[r"^UK\ West$", "north"])
+        with self.with_lists(error_message="Azure sign-in failed (AADSTS7000215)."):
             page = self.client.get(self.url)
             self.assertContains(page, "AADSTS7000215")
             response = self.client.post(self.url, self.form_data(page))
         self.assertEqual(response.status_code, 302)
         self.source.refresh_from_db()
         self.assertEqual(self.source.parameters["subscriptions"], [TEST])
+        self.assertEqual(self.source.parameters["region_exclude"], [r"^UK\ West$", "north"])
+
+    def test_regions_and_resource_groups_are_picked_from_lists(self):
+        """Picks and patterns are stored together, and each comes back in its own field."""
+        self.set(region_include=["^uksouth$", "west"], resource_group_exclude=[r"^rg\-web$", "^Testing/gone$", "^mc_"])
+        with self.with_lists():
+            page = self.client.get(self.url)
+            form = page.context["form"]
+            self.assertEqual(form.fields["azure_region_include"].initial, ["west"])
+            self.assertEqual(form.fields["azure_resource_group_exclude"].initial, ["^mc_"])
+            # Names saved another way still match, so they aren't said to be missing.
+            self.assertEqual(form.fields["azure_region_include_pick"].choices,
+                             [("UK South", "UK South"), ("UK West", "UK West"), ("uksouth", "UK South")])
+            self.assertEqual(form.fields["azure_resource_group_exclude_pick"].choices[3:],
+                             [("rg-web", "rg-web (in any subscription)"),
+                              ("Testing/gone", "Testing/gone (not found in Azure)")])
+            data = self.form_data(page)
+            data.update({"azure_region_include_pick": ["UK South"], "azure_resource_group_exclude_pick": [],
+                         "azure_resource_group_include_pick": ["Production/rg-web"]})
+            self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        self.source.refresh_from_db()
+        params = self.source.parameters
+        self.assertEqual(params["region_include"], [r"^UK\ South$", "west"])
+        self.assertEqual(params["resource_group_include"], [r"^Production/rg\-web$"])
+        self.assertEqual(params["resource_group_exclude"], ["^mc_"])
+        self.assertContains(self.client.get(self.source.get_absolute_url()), "Production/rg-web")
+        self.set(region_include=params["region_include"][:1])
+        self.assertEqual(len(self.observed(self.collect(process=False), "virtual_machine")), 1)
 
     def test_credential_form_uses_azures_names(self):
         import json
@@ -627,7 +661,7 @@ class AzureFormTests(AzureSourceMixin, TestCase):
         add = reverse("plugins:netbox_drift:datasource_add")
         for query in ({"type": "azure"}, {"type": "azure", "credential": self.credential.pk,
                                           "azure_tenant_id": "other.example.com"}):
-            with self.with_subscriptions() as listed:
+            with self.with_lists() as listed:
                 self.assertContains(self.client.get(add, query), "only read when you ask")
             listed.assert_not_called()
 
@@ -640,18 +674,24 @@ class AzureFormTests(AzureSourceMixin, TestCase):
         for extra, field in (({"credential": self.credential.pk}, "azure_tenant_id"),
                              ({"credential": wrong.pk, "azure_tenant_id": TENANT}, "credential"),
                              ({"azure_collect_vms": ""}, "azure_collect_vms")):
-            with self.with_subscriptions():
+            with self.with_lists():
                 response = self.client.post(reverse("plugins:netbox_drift:datasource_add"), {**base, **extra})
             self.assertEqual(response.status_code, 200, field)
             self.assertIn(field, response.context["form"].errors)
 
-    def test_subscription_list_is_cached(self):
+    def test_lists_are_read_and_cached(self):
+        self.azure.lists["/subscriptions"].insert(0, {"subscriptionId": TEST, "displayName": "Testing"})
+        self.azure.subscription(TEST)
+        for resource in ("resourcegroups", "locations"):  # one that can't be read doesn't stop the others
+            self.azure.lists[f"/subscriptions/{TEST}/{resource}"] = error(403, "AuthorizationFailed")
         sign_in, session, sleep = self.mocked()
         with sign_in, session, sleep:
-            first = list_subscriptions(self.credential, TENANT)
+            first = list_inventory(self.credential, TENANT)
             calls = len(self.azure.calls)
-            self.assertEqual(list_subscriptions(self.credential, TENANT), first)
-        self.assertEqual(first, [(PROD, "Production")])
+            self.assertEqual(list_inventory(self.credential, TENANT), first)
+        self.assertEqual(first, {"subscriptions": [(PROD, "Production"), (TEST, "Testing")],
+                                 "regions": ["UK South", "UK West"],
+                                 "groups": ["Production/rg-net", "Production/rg-web"]})
         self.assertEqual(len(self.azure.calls), calls)
 
     def test_relation_rules_tab(self):

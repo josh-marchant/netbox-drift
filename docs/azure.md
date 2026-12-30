@@ -24,7 +24,8 @@ NetBox are compared, and reported when they are gone from Azure. Drift only read
 3. In Azure, give that account the **Reader** role on each subscription to collect, or on a management group above them.
    It needs no other role.
 4. **Drift → Data Sources → Add**, type *Microsoft Azure*. Pick the credential, enter the *Directory (tenant) ID* (or a
-   domain such as `example.onmicrosoft.com`), then save. To pick subscriptions from a list, click **Load lists** first.
+   domain such as `example.onmicrosoft.com`), then save. To pick subscriptions, regions and resource groups from lists,
+   click **Load lists** first.
 5. **Test connection** lists the subscriptions it will collect. Then **Run now**.
 
 ## How Azure maps to NetBox
@@ -70,14 +71,20 @@ region and the *folder* is `Subscription/resource-group`. For example, *folder* 
 | Virtual machines, Virtual networks | Turn either off to leave it out |
 | Public IP addresses of VMs | On by default |
 | VMs in scale sets | Off by default: scale sets add and remove VMs by themselves. Only for scale sets with *Flexible* orchestration |
-| Regions to collect / skip | Matched against *UK South* and `uksouth` |
-| Resource groups to collect / skip | Matched against the group's name and `Subscription/group`. For VMs and virtual networks |
+| Regions to collect / skip | Picked from Azure's regions. For VMs and virtual networks |
+| Resource groups to collect / skip | Picked from a list of `Subscription/group`. For VMs and virtual networks |
 | VM names to collect / skip | Matched against the VM's name |
 | Statuses Drift leaves alone | VMs with these statuses in NetBox get no power state or *not seen* deviations |
 | Don't propose adding stopped VMs | Stopped VMs already in NetBox are still compared |
 
-Filters are regular expressions, one per line, found anywhere in the name and ignoring case. What a filter leaves out
-isn't reported as missing from Azure.
+What a filter leaves out isn't reported as missing from Azure.
+
+Under each region and resource group list, **advanced** takes regular expressions as well, one per line. They are found
+anywhere in the name, ignoring case: regions as *UK South* or `uksouth`, resource groups by name or as
+`Subscription/group`. Use one to cover groups created later, such as `^databricks-rg-`. VM names are always patterns.
+
+The lists show what the account can see now. A pick that Azure no longer has stays picked and is marked *(not found in
+Azure)*. While Azure can't be read the lists are locked and keep their picks.
 
 ## When something can't be read
 

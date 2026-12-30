@@ -200,6 +200,7 @@ def azure_settings(instance):
     from virtualization.choices import VirtualMachineStatusChoices
 
     from ..collectors.azure import AzureCollector
+    from ..forms.fields import split_patterns
     from ..forms.models import DataSourceForm
 
     params = dict(instance.parameters or {})
@@ -210,6 +211,10 @@ def azure_settings(instance):
 
     def patterns(key, empty):
         return {"patterns": params.get(key) or [], "empty": empty}
+
+    def pick(key, empty):
+        names, written = split_patterns(params.get(key))
+        return {"names": names, "patterns": written, "empty": empty}
 
     # Subscriptions are stored by ID: their names are in the last run's scope.
     names = collector.last_scope().get("subscriptions")
@@ -231,10 +236,10 @@ def azure_settings(instance):
             ("Virtual networks", {"text": "Yes" if vnets else "No"}),
         ]),
         ("Filters", [
-            ("Regions to collect", patterns("region_include", "All")),
-            ("Regions to skip", patterns("region_exclude", "None")),
-            ("Resource groups to collect", patterns("resource_group_include", "All")),
-            ("Resource groups to skip", patterns("resource_group_exclude", "None")),
+            ("Regions to collect", pick("region_include", "All")),
+            ("Regions to skip", pick("region_exclude", "None")),
+            ("Resource groups to collect", pick("resource_group_include", "All")),
+            ("Resource groups to skip", pick("resource_group_exclude", "None")),
             *([("VM names to collect", patterns("vm_include", "All")),
                ("VM names to skip", patterns("vm_exclude", "None"))] if vms else []),
         ]),

@@ -626,19 +626,32 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
         required=False, initial=True, label="Virtual networks",
         help_text="Each address space is a prefix with status Container, and each subnet an active prefix.")
     # Filters
+    azure_region_include_pick = forms.MultipleChoiceField(
+        required=False, label="Regions to collect",
+        help_text="Only VMs and virtual networks in these regions are collected. Empty: every region.")
     azure_region_include = LinesField(
-        label="Regions to collect", item_validator=regex,
+        label="Region patterns to collect (advanced)", item_validator=regex,
         help_text="Regular expressions, one per line, found anywhere in the region's name (UK South or uksouth), "
-                  "ignoring case. Empty collects all.")
-    azure_region_exclude = LinesField(label="Regions to skip", item_validator=regex,
-                                      help_text="Written the same way.")
+                  "ignoring case. Added to the regions picked above.")
+    azure_region_exclude_pick = forms.MultipleChoiceField(
+        required=False, label="Regions to skip",
+        help_text="Left out. Their NetBox records are never reported as missing.")
+    azure_region_exclude = LinesField(label="Region patterns to skip (advanced)", item_validator=regex,
+                                      help_text="Regular expressions, as for the patterns to collect.")
+    azure_resource_group_include_pick = forms.MultipleChoiceField(
+        required=False, label="Resource groups to collect",
+        help_text="Listed as Subscription/group. Only VMs and virtual networks in these are collected. A VM's virtual "
+                  "network is often in another group. Empty: every group.")
     azure_resource_group_include = LinesField(
-        label="Resource groups to collect", item_validator=regex,
-        help_text="Regular expressions, one per line, found in the group's name or in Subscription/group. They apply "
-                  "to VMs and virtual networks. Empty collects all.")
+        label="Resource group patterns to collect (advanced)", item_validator=regex,
+        help_text="Regular expressions, one per line, found in the group's name or in Subscription/group. Added to the "
+                  "groups picked above.")
+    azure_resource_group_exclude_pick = forms.MultipleChoiceField(
+        required=False, label="Resource groups to skip",
+        help_text="Left out. Their NetBox records are never reported as missing.")
     azure_resource_group_exclude = LinesField(
-        label="Resource groups to skip", item_validator=regex,
-        help_text="Written the same way, e.g. ^databricks-rg- for groups another service manages.")
+        label="Resource group patterns to skip (advanced)", item_validator=regex,
+        help_text="Regular expressions, e.g. ^databricks-rg- for groups another service creates, including later ones.")
     azure_vm_include = LinesField(label="VM names to collect", item_validator=regex,
                                   help_text="Regular expressions, one per line. Empty collects all.")
     azure_vm_exclude = LinesField(label="VM names to skip", item_validator=regex,
@@ -799,8 +812,10 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
         FieldSet("azure_tenant_id", "azure_subscriptions", name="Azure connection"),
         FieldSet("azure_collect_vms", "azure_collect_public_ips", "azure_include_scale_sets", "azure_collect_vnets",
                  name="Azure: what to collect"),
-        FieldSet("azure_region_include", "azure_region_exclude", "azure_resource_group_include",
-                 "azure_resource_group_exclude", "azure_vm_include", "azure_vm_exclude", name="Azure: filters"),
+        FieldSet("azure_region_include_pick", "azure_region_include", "azure_region_exclude_pick",
+                 "azure_region_exclude", "azure_resource_group_include_pick", "azure_resource_group_include",
+                 "azure_resource_group_exclude_pick", "azure_resource_group_exclude", "azure_vm_include",
+                 "azure_vm_exclude", name="Azure: filters"),
         FieldSet("azure_size_units", name="Azure: comparing with NetBox"),
         FieldSet("azure_status_preserve", "azure_skip_powered_off", "azure_cluster_type",
                  name="Azure: proposed changes"),
@@ -865,6 +880,8 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
                      "vm_interface_exclude": ("portgroups", False)}
     VCENTER_EXTRA_FIELDS = [f"vcenter_{key}_pick" for key in VCENTER_PICKS] + ["vcenter_subnets_only",
                                                                                 "vcenter_subnets_except"]
+    AZURE_PICKS = {"region_include": "regions", "region_exclude": "regions", "resource_group_include": "groups",
+                   "resource_group_exclude": "groups"}  # parameter -> inventory list
     LEGACY_PARAMETERS = {"vcenter": ("cluster_type",)}  # replaced by a field above; dropped when the form saves
 
     def __init__(self, *args, **kwargs):
@@ -934,6 +951,13 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
             advanced(self.fields[name])
         if instance.type == DataSourceTypeChoices.VCENTER:
             self._split_vcenter_filters(params)
+        for key in self.AZURE_PICKS:
+            show_when(self.fields[f"azure_{key}_pick"], f"type={DataSourceTypeChoices.AZURE}")
+            advanced(self.fields[f"azure_{key}"])
+            if instance.type == DataSourceTypeChoices.AZURE:
+                names, patterns = split_patterns(params.get(key))
+                self.fields[f"azure_{key}_pick"].initial = names
+                self.fields[f"azure_{key}"].initial = patterns
         if instance.type == DataSourceTypeChoices.VCENTER and params.get("cluster_type") and \
                 not params.get("cluster_type_id"):  # older sources stored the type's name
             match = ClusterType.objects.filter(name__iexact=params["cluster_type"]).first()
@@ -964,7 +988,7 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
         redraw_on_change(self.fields["azure_tenant_id"])
         self._meraki_organisations()
         self._vcenter_inventory()
-        self._azure_subscriptions()
+        self._azure_inventory()
         keep_cleared_values(self)
 
     def _type_help(self):
@@ -1086,6 +1110,27 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
         value = self.get_initial_for_field(self.fields[name], name)
         return [v for v in _as_list(value) if v]
 
+    def _pick_list(self, name, options, drawn, gone, also=None):
+        """
+        Fill a pick-list read from the source: `options` is [(value, label)], or None when it couldn't be read. Then the
+        list is disabled and keeps what's picked, whatever the browser sends. `drawn` is "0" when the browser had no
+        list to pick from. Picks that aren't in the list are marked as `gone`, or labelled from `also` {lower: label}.
+        """
+        field = self.fields[name]
+        if not self.is_bound and (options is None or drawn == "0"):
+            self.initial[name] = field.initial  # the saved picks
+        if options is None:
+            picked = [v for v in _as_list(self.get_initial_for_field(field, name)) if v]
+            field.disabled = True
+        else:
+            picked = self._current_list(name)
+        known = dict(options or [])
+
+        def label(value):
+            return value if options is None else (also or {}).get(value.lower()) or f"{value} ({gone})"
+
+        field.choices = [*known.items(), *((p, label(p)) for p in picked if p not in known)]
+
     def _may_look_up(self, parameters):
         """
         Whether the pick-lists may be read with the chosen credential now, or the HTML to show instead. Reading them
@@ -1153,19 +1198,10 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
             self.data[self.add_prefix("vcenter_lists_drawn")] = self.initial["vcenter_lists_drawn"]
         for key, (source, _) in self.VCENTER_PICKS.items():
             name = f"vcenter_{key}_pick"
-            field = self.fields[name]
-            known = (inventory or {}).get(source, [])
-            if not self.is_bound and (inventory is None or drawn == "0"):
-                self.initial[name] = field.initial  # the saved picks
-            if inventory is None:  # disabled below: Django keeps the saved picks, whatever the browser sends
-                picked = [v for v in _as_list(self.get_initial_for_field(field, name)) if v]
-            else:
-                picked = self._current_list(name)
-            field.choices = [(n, n) for n in known] + [(p, f"{p} (not found in vCenter)")
-                                                       for p in picked if p not in known]
+            self._pick_list(name, None if inventory is None else [(n, n) for n in inventory.get(source, [])], drawn,
+                            "not found in vCenter")
             if inventory is None:
-                field.disabled = True  # keeps what's picked; nothing new can be picked without the inventory
-                field.help_text += " Available once vCenter can be read (see the address above)."
+                self.fields[name].help_text += " Available once vCenter can be read (see the address above)."
                 # The patterns are the only way to filter meanwhile: don't hide them.
                 self.fields[f"vcenter_{key}"].widget.attrs["data-advanced-open"] = ""
         host_field = self.fields["vcenter_host"]
@@ -1179,9 +1215,9 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
         elif reason:
             host_field.help_text += f" {reason}"
 
-    def _azure_subscriptions(self):
-        """Fill the subscriptions list from Azure (cached), or say on the field why it's unavailable."""
-        from ..collectors.azure import list_subscriptions, tenant_error
+    def _azure_inventory(self):
+        """Fill the pick-lists from Azure (cached), or say on the subscriptions field why they're unavailable."""
+        from ..collectors.azure import list_inventory, region_key, tenant_error
         from ..collectors.base import CollectorError
 
         # As for vCenter: a list the browser never drew sends no picks, which must not read as "all removed".
@@ -1189,8 +1225,7 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
         self.fields[marker] = forms.CharField(required=False, widget=forms.HiddenInput)
         drawn = self.data.get(self.add_prefix(marker)) if self.is_bound else \
             self.sent.get(marker, "0" if self.sent.get("redrawn") else None)
-        field, name = self.fields["azure_subscriptions"], "azure_subscriptions"
-        subscriptions, reason = None, ""
+        inventory, reason = None, ""
         if current_value(self, "type") == DataSourceTypeChoices.AZURE:
             tenant = str(current_value(self, "azure_tenant_id") or "").strip()
             chosen = str(current_value(self, "credential") or "")
@@ -1202,35 +1237,40 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
             if chosen and (credential is None or credential.type != CredentialTypeChoices.AZURE):
                 reason = "Choose an Azure service principal under Collection: Credential, or leave it empty."
             elif credential is not None and tenant_error(tenant):
-                reason = "Enter the tenant to pick from a list."
+                reason = "Enter the tenant to pick subscriptions, regions and resource groups from lists."
             else:
                 allowed, reason = self._may_look_up({"tenant_id": tenant})
                 if allowed and self.is_bound and drawn == "0":
-                    allowed, reason = False, f"The list isn't loaded. {LOAD_LISTS}"
+                    allowed, reason = False, f"The lists aren't loaded. {LOAD_LISTS}"
                 if allowed:
                     try:
-                        subscriptions = list_subscriptions(credential, tenant)
+                        inventory = list_inventory(credential, tenant)
                     except CollectorError as exc:
-                        reason = f"Couldn't list the subscriptions: {escape(exc)}"
-        self.initial[marker] = "0" if subscriptions is None else "1"
+                        reason = f"Couldn't read Azure to fill the lists: {escape(exc)} Patterns still work."
+        self.initial[marker] = "0" if inventory is None else "1"
         if self.is_bound:
             self.data = self.data.copy()
             self.data[self.add_prefix(marker)] = self.initial[marker]
-        if not self.is_bound and (subscriptions is None or drawn == "0"):
-            self.initial[name] = field.initial  # the saved picks
-        if subscriptions is None:
-            picked = [v for v in _as_list(self.get_initial_for_field(field, name)) if v]
-            field.disabled = True  # keeps what's picked
-        else:
-            picked = self._current_list(name)
-        known = dict(subscriptions or [])
-        missing = "" if subscriptions is None else " (not visible with this account)"
-        field.choices = [(i, f"{title} ({i})") for i, title in known.items()] + [
-            (p, f"{p}{missing}") for p in picked if p not in known]
-        if subscriptions == []:
+        read = inventory or {}
+        subscriptions = [(i, f"{title} ({i})") for i, title in read.get("subscriptions", [])]
+        self._pick_list("azure_subscriptions", None if inventory is None else subscriptions, drawn,
+                        "not visible with this account")
+        # A pattern for a whole name reads as a pick, but may name a region as 'uksouth', or a group in no particular
+        # subscription. Neither is in the list, and both still match.
+        also = {"regions": {region_key(r): r for r in read.get("regions", [])},
+                "groups": {g.lower(): f"{g} (in any subscription)"
+                           for g in (path.rpartition("/")[2] for path in read.get("groups", []))}}
+        for key, source in self.AZURE_PICKS.items():
+            name = f"azure_{key}_pick"
+            self._pick_list(name, None if inventory is None else [(n, n) for n in read[source]], drawn,
+                            "not found in Azure", also[source])
+            if inventory is None:
+                self.fields[name].help_text += " Available once Azure can be read (see Subscriptions above)."
+                self.fields[f"azure_{key}"].widget.attrs["data-advanced-open"] = ""  # the only way to filter meanwhile
+        if inventory is not None and not subscriptions:
             reason = "This account can't see any subscriptions: give it the Reader role on them."
         if reason:
-            field.help_text += f" {reason}"
+            self.fields["azure_subscriptions"].help_text += f" {reason}"
 
     def _meraki_organisations(self):
         """Turn the organisation into a dropdown of what the chosen API key can see, or explain why not."""
@@ -1331,6 +1371,10 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
             params.pop(key, None)
         if source_type == DataSourceTypeChoices.VCENTER:
             self._join_vcenter_filters(data)
+        if source_type == DataSourceTypeChoices.AZURE:
+            for field in (f"azure_{key}" for key in self.AZURE_PICKS):
+                if field in data:
+                    data[field] = join_patterns(data.get(f"{field}_pick"), data.get(field))
         if source_type == DataSourceTypeChoices.MERAKI:
             roles = {kind: data[f"meraki_role_{kind}"].pk for kind in MERAKI_PRODUCT_TYPES
                      if data.get(f"meraki_role_{kind}")}
