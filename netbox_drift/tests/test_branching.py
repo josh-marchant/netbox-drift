@@ -1,9 +1,10 @@
 """netbox-branching support: plugin models stay on main; apply to a branch; merge and revert tracking."""
+import os
 import unittest
 
 from django.apps import apps
 from django.db import connections
-from django.test import TransactionTestCase
+from django.test import SimpleTestCase, TransactionTestCase
 
 from core.models import ObjectType
 from dcim.models import Interface
@@ -15,6 +16,13 @@ from ..remediation.apply import create_run, execute_run
 from .utils import Fixtures, device_envelope, drift_settings, find, ingest_and_process, make_source
 
 BRANCHING = apps.is_installed("netbox_branching")
+
+
+class BranchingLoadedTests(SimpleTestCase):
+    @unittest.skipUnless(os.environ.get("ENABLE_BRANCHING") == "true", "netbox-branching was not asked for")
+    def test_branching_is_loaded(self):
+        """NetBox only warns about a plugin that doesn't support its version, and every branching test would skip."""
+        self.assertTrue(BRANCHING, "NetBox didn't load netbox-branching: is this version made for this NetBox?")
 
 
 @unittest.skipUnless(BRANCHING, "netbox-branching is not installed")

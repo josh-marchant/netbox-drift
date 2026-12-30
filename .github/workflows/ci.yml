@@ -12,8 +12,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        netbox: ["v4.5.5", "latest"]
-        branching: ["true", "false"]
+        # Each netbox-branching release only loads on some NetBox versions, so they are paired. "latest" with "latest"
+        # fails when a new NetBox comes out before a netbox-branching that supports it: "latest" with "none" then still
+        # tests the new NetBox, and the previous NetBox needs a pair of its own here.
+        include:
+          - { netbox: "v4.5.5", branching: "1.1.3" }
+          - { netbox: "v4.5.5", branching: "none" }
+          - { netbox: "v4.6", branching: "1.1.3" }
+          - { netbox: "latest", branching: "latest" }
+          - { netbox: "latest", branching: "none" }
     name: NetBox ${{ matrix.netbox }} / branching=${{ matrix.branching }}
     services:
       postgres:
@@ -36,16 +43,15 @@ jobs:
       - name: Build test image
         run: |
           docker build -f development/Dockerfile --build-arg NETBOX_VERSION=${{ matrix.netbox }} \
-            --build-arg WITH_BRANCHING=${{ matrix.branching }} -t drift-ci .
+            --build-arg BRANCHING_VERSION=${{ matrix.branching }} -t drift-ci .
       - name: Run tests
         run: |
-          printf 'import os\nPLUGINS=["netbox_drift"]\nPLUGINS_CONFIG={"netbox_drift":{"ingest_require_https":False}}\nif os.environ.get("ENABLE_BRANCHING")=="true":\n    from importlib import import_module\n    from netbox_branching.utilities import DynamicSchemaDict\n    PLUGINS.append("netbox_branching")\n    DATABASES=DynamicSchemaDict(import_module("netbox.configuration.configuration").DATABASES)\n    DATABASE_ROUTERS=["netbox_branching.database.BranchAwareRouter"]\n' > ci_plugins.py
           docker run --rm --network host \
             -e DB_HOST=127.0.0.1 -e DB_NAME=netbox -e DB_USER=netbox -e DB_PASSWORD=netbox \
             -e REDIS_HOST=127.0.0.1 -e REDIS_CACHE_HOST=127.0.0.1 -e SECRET_KEY=ci-only-secret-key-0123456789abcdefghijklmnopqrstuvwxyz \
             -e API_TOKEN_PEPPER_1="$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" \
-            -e ENABLE_BRANCHING=${{ matrix.branching }} -e DRIFT_KEK="1=$(python3 -c 'import base64,os;print(base64.b64encode(os.urandom(32)).decode())')" \
-            -v "$PWD/ci_plugins.py:/etc/netbox/config/plugins.py:ro" \
+            -e ENABLE_BRANCHING=${{ matrix.branching != 'none' }} -e DRIFT_KEK="1=$(python3 -c 'import base64,os;print(base64.b64encode(os.urandom(32)).decode())')" \
+            -v "$PWD/development/configuration/plugins.py:/etc/netbox/config/plugins.py:ro" \
             --entrypoint /opt/netbox/venv/bin/python drift-ci /opt/netbox/netbox/manage.py test netbox_drift --noinput
 
   lint:

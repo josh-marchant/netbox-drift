@@ -4,7 +4,15 @@
 merge them later. Drift supports it, optionally: fixes can be written to a branch instead of live data, so someone can
 review the whole change set in NetBox before it goes live.
 
-Validated against netboxlabs-netbox-branching 1.1.3 on NetBox 4.5.5.
+Use the netbox-branching version made for your NetBox:
+
+| NetBox | netboxlabs-netbox-branching | Tested with |
+| --- | --- | --- |
+| 4.5, 4.6 | 1.1.3 | NetBox 4.5.5 and 4.6 |
+| 4.7 | 1.2 | 1.2.5 on NetBox 4.7.8 |
+
+NetBox only logs a warning (*Unable to load plugin netbox_branching*) when the versions don't fit, and then runs without
+it: Drift doesn't offer **Branch** under **Write to**. When you upgrade NetBox to 4.7, upgrade netbox-branching too.
 
 ## Set up
 
@@ -24,8 +32,7 @@ Supported from v1 and optional:
 - A dry run against a new branch name checks the fixes against live data and doesn't create the branch.
 - Drift detection always compares against main. The plugin's own models are exempt from branching: the plugin
   registers a resolver with `netbox_branching.utilities.register_branching_resolver` that returns `False` for every
-  `netbox_drift` model, so the branch-aware router always sends them to main (validated against
-  netboxlabs-netbox-branching 1.1.3 on NetBox 4.5.5).
+  `netbox_drift` model, so the branch-aware router always sends them to main.
 
 ## Applying to a branch
 

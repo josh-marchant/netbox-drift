@@ -62,6 +62,14 @@ docker exec netbox-drift-dev-drift-netbox-1 sh -c "cd /opt/netbox/netbox && /opt
 | `test_source_limits` | How long a source's data counts, external sources and missing VMs, 30 minute jobs |
 | `test_job_limit` | A job's time limit ends the job, wherever it is raised |
 
+CI runs the suite on NetBox 4.5.5, 4.6 and the latest release, each with the netbox-branching version that supports it,
+and on 4.5.5 and latest without netbox-branching. `ENABLE_BRANCHING=true` makes the suite fail, rather than skip the
+branching tests, when NetBox didn't load the plugin. To build another pair locally:
+
+```powershell
+docker build -f development/Dockerfile --build-arg NETBOX_VERSION=latest --build-arg BRANCHING_VERSION=latest -t drift-latest .
+```
+
 ## Integration and load tests (local copy only)
 
 Both scripts refuse to run unless the database is `netbox_drift`.

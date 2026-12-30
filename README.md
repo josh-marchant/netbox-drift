@@ -34,9 +34,9 @@ NetBox without a person approving it: every fix is previewed first and recorded 
 
 | Component | Version |
 |---|---|
-| NetBox | **4.5.5** or later. 4.5.5 is the tested version. |
+| NetBox | **4.5.5** or later. Tested on 4.5.5, 4.6 and 4.7. |
 | Python | 3.12 or later |
-| NetBox Branching (optional) | 1.1.3. See [NetBox Branching](docs/branching.md). |
+| NetBox Branching (optional) | 1.1.3 on NetBox 4.5 and 4.6, 1.2 on NetBox 4.7. See [NetBox Branching](docs/branching.md). |
 
 The plugin uses NetBox background jobs, so the NetBox RQ worker must be running. Built-in collectors run on their own
 queue, `netbox_drift.collect`, which needs one more worker (see [setup step 5](docs/setup.md#5-run-the-collector-worker)).

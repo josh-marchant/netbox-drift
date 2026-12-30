@@ -27,7 +27,7 @@ of deviations to review. Each feature guide covers its own settings in more deta
 * For built-in collectors, a second worker for the plugin's own `netbox_drift.collect` queue (step 5), with network
   access to the things it collects from: switch management addresses (SSH/SNMP), vCenter, iDRACs, the Meraki
   dashboard API, your DNS servers.
-* Optional: [netbox-branching](https://github.com/netboxlabs/netbox-branching) 1.1.3, to apply fixes to a branch
+* Optional: [netbox-branching](https://github.com/netboxlabs/netbox-branching) (1.1.3 on NetBox 4.5 and 4.6, 1.2 on 4.7), to apply fixes to a branch
   instead of live data. See [NetBox Branching](branching.md).
 
 ## 1. Install the package
@@ -65,7 +65,7 @@ echo "/path/to/netbox-drift[napalm,snmp,vcenter,meraki,dns,scan]" >> /opt/netbox
 
 ```text
 /opt/netbox-drift[napalm,snmp,vcenter,meraki,dns,scan,azure]
-netboxlabs-netbox-branching==1.1.3   # optional
+netboxlabs-netbox-branching==1.1.3   # optional; 1.2.5 on NetBox 4.7
 ```
 
 `Dockerfile-Plugins`:
