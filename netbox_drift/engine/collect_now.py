@@ -131,7 +131,7 @@ def collecting_sources(obj, coverage, extra_source_ids=()):
 def why_no_source(coverage):
     if not coverage:
         return ("No data source can collect it: add a network devices or Dell iDRAC source (for a device), or a "
-                "vCenter or Meraki source.")
+                "vCenter, Azure or Meraki source.")
     lines = []
     for c in coverage:
         reason = "; ".join(c.problems) if c.covers else c.reason

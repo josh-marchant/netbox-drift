@@ -126,7 +126,7 @@ def platform(observed, documented, spec=None):
 POWER_STATES = {
     "poweredon": "active", "on": "active", "running": "active", "active": "active",
     "poweredoff": "offline", "off": "offline", "stopped": "offline", "shutdown": "offline", "offline": "offline",
-    "suspended": "offline", "paused": "offline",
+    "suspended": "offline", "paused": "offline", "deallocated": "offline",
 }
 
 

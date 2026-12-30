@@ -84,7 +84,7 @@ class CollectJob(DriftJob):
     def enqueue_for(cls, data_source, user=None, schedule_at=None):
         extra = {}
         if data_source.type in (*DataSourceTypeChoices.TARGETED, *DataSourceTypeChoices.PREFIX_TARGETED,
-                                DataSourceTypeChoices.MERAKI, DataSourceTypeChoices.VCENTER):
+                                DataSourceTypeChoices.MERAKI, *DataSourceTypeChoices.VIRTUALISATION):
             # Collectors that visit many devices or addresses with long timeouts can outlast RQ's default limit: each
             # sizes its own from the source's settings.
             from .collectors import collector_class

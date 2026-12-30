@@ -30,13 +30,14 @@ TABS = {tab.key: tab for tab in (
         "No devices waiting. Meraki and vCenter sources list the devices they find here.",
         (T.MERAKI, T.VCENTER)),
     Tab("vms", "Virtual machines", "vm-undocumented",
-        "Reported by vCenter but not in NetBox. Add to NetBox creates the VM and everything found on it, in one "
-        "review.",
-        "No virtual machines waiting. vCenter sources list the VMs they find here.",
-        (T.VCENTER,)),
+        "Reported by vCenter or Azure but not in NetBox. Add to NetBox creates the VM and everything found on it, in "
+        "one review.",
+        "No virtual machines waiting. vCenter and Azure sources list the VMs they find here.",
+        T.VIRTUALISATION),
     Tab("clusters", "Clusters", "cluster-undocumented",
-        "Create these first: a cluster's VMs are listed once the cluster is in NetBox.",
-        "No clusters waiting.", (T.VCENTER,), always=False),
+        "Create these first: a cluster's VMs are listed once the cluster is in NetBox. For Azure, each "
+        "region is a cluster.",
+        "No clusters waiting.", T.VIRTUALISATION, always=False),
     Tab("hosts", "Answering hosts", "scan-undocumented",
         "Addresses that answered a network sweep but aren't in NetBox. Add IP address records just the address. Add "
         "by address logs in to a switch, firewall or Dell server and creates the device.",

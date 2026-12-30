@@ -130,13 +130,14 @@ class AzureKeyWrapBackend(LocalBackend):
 @functools.lru_cache(maxsize=1)
 def _azure_credential():
     """
-    Managed identity or service principal, kept for the life of the process so its token is reused. Developer sign-ins
+    NetBox's own managed identity or service principal, for Key Vault and for Azure data sources without a credential.
+    Kept for the life of the process so its token is reused. Developer sign-ins
     (az login, PowerShell...) are left out: a server must never read secrets as whoever last signed in on it.
     """
     try:
         from azure.identity import DefaultAzureCredential
     except ImportError:
-        raise VaultDependencyMissing("Install netbox-drift[azure] to use Azure Key Vault.") from None
+        raise VaultDependencyMissing("Install netbox-drift[azure] to use Azure.") from None
     return DefaultAzureCredential(
         exclude_interactive_browser_credential=True, exclude_cli_credential=True, exclude_powershell_credential=True,
         exclude_developer_cli_credential=True, exclude_shared_token_cache_credential=True,

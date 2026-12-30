@@ -2,7 +2,7 @@
 Onboarding runs: collect one NetBox device or VM instead of a source's whole scope.
 
 Sources that log in to NetBox devices (network devices, iDRAC) simply target that one device (or its stack). Sources
-that read a controller (Meraki, vCenter) still make their usual API calls, then keep only the observations of the
+that read a controller (Meraki, vCenter, Azure) still make their usual API calls, then keep only the observations of the
 object being onboarded: its own observation, everything under it, and the parents it hangs from (a VM's cluster), so
 the envelope stays valid and the object is matched as usual.
 """

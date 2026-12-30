@@ -109,7 +109,7 @@
                   {% else %}<span class="text-muted">{{ value.empty }}</span>{% endif %}
                 </td></tr>
               {% endfor %}
-              {% if heading == "Proposed changes" and object.type == 'vcenter' %}
+              {% if heading == "Proposed changes" and type_settings_rules %}
                 <tr><th scope="row">Site, tenant, role, platform</th><td>From the
                   <a href="{% url 'plugins:netbox_drift:datasource_relationrules' pk=object.pk %}">VM relation rules</a></td></tr>
               {% endif %}

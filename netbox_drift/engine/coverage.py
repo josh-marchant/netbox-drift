@@ -6,6 +6,7 @@ Built-in sources answer for exactly what they collect, so nobody configures it s
 - network devices and iDRACs: the devices the collector tried to collect (the snapshot's "devices");
 - vCenter: the collected clusters' VMs, and the ESXi hosts, which are the NetBox devices assigned to those clusters,
   less those another vCenter source reports;
+- Azure: the VMs in the clusters of the regions it collects, less those another Azure source reports;
 - Meraki: devices of the Meraki manufacturers at the sites its networks are mapped to.
 
 External (pushed) sources answer for their Coverage: the source's sites, regions, device tags and prefixes, narrowed by
@@ -91,15 +92,16 @@ def scope_clusters(source, scope, snapshot=None):
     return found
 
 
-def _seen_by_another_vcenter(source, model):
+def _seen_by_another(source, model):
     """
-    Primary keys of the devices or VMs another vCenter source reported in its latest run (of the last source_stale_days). Two
-    vCenters can share one NetBox cluster: neither can say the other's hosts and VMs are gone.
+    Primary keys of the devices or VMs another source of the same type reported in its latest run (of the last
+    source_stale_days). Two vCenters, or two Azure sources, can share one NetBox cluster: neither can say the other's
+    hosts and VMs are gone.
     """
     from ..models import DataSource, Observation, Snapshot
 
     cutoff = timezone.now() - source_stale_after()
-    others = DataSource.objects.filter(type=DataSourceTypeChoices.VCENTER, enabled=True).exclude(pk=source.pk)
+    others = DataSource.objects.filter(type=source.type, enabled=True).exclude(pk=source.pk)
     latest = [Snapshot.objects.filter(data_source=other, status=SnapshotStatusChoices.COMPLETED, purpose="full",
                                       started__gte=cutoff).order_by("-started").values_list("pk", flat=True).first()
               for other in others]
@@ -125,8 +127,10 @@ def device_candidates(source, scope, excluded_statuses=(), snapshot=None):
         clusters = scope_clusters(source, scope, snapshot)
         if clusters is None:
             return None
-        elsewhere = _seen_by_another_vcenter(source, Device)
+        elsewhere = _seen_by_another(source, Device)
         return [d for d in qs.filter(cluster__in=clusters) if d.pk not in elsewhere]
+    if kind == DataSourceTypeChoices.AZURE:
+        return None  # it reports no devices
     if kind == DataSourceTypeChoices.MERAKI:
         sites = scope.get("sites") or []
         if not sites:
@@ -186,8 +190,8 @@ def vm_candidates(source, scope, excluded_statuses=(), snapshot=None):
         return None
     vms = VirtualMachine.objects.filter(cluster__in=clusters)
     elsewhere = set()
-    if source.type == DataSourceTypeChoices.VCENTER:
-        elsewhere = _seen_by_another_vcenter(source, VirtualMachine)
+    if source.type in DataSourceTypeChoices.VIRTUALISATION:
+        elsewhere = _seen_by_another(source, VirtualMachine)
     elif source.type == DataSourceTypeChoices.EXTERNAL:
         vms = _covered_vms(source, vms)
     excluded = set(excluded_statuses) | set((source.parameters or {}).get("status_preserve") or [])
@@ -220,7 +224,7 @@ def preview_scope(source):
             return None, "Known once its Meraki networks are mapped to NetBox sites."
         return {"sites": sites, "manufacturers": (source.parameters or {}).get(
             "manufacturers", MERAKI_DEFAULT_MANUFACTURERS)}, ""
-    if kind == DataSourceTypeChoices.VCENTER:
+    if kind in DataSourceTypeChoices.VIRTUALISATION:
         last = _last_complete(source)
         if last is None:
             return None, "Known after its first complete collection, which finds the clusters."
@@ -243,7 +247,7 @@ def preview(source):
     scope, pending = preview_scope(source) if source.pk else (None, "Known once the source is saved.")
     devices = vms = None
     if scope is not None:
-        last = _last_complete(source) if source.type == DataSourceTypeChoices.VCENTER else None
+        last = _last_complete(source) if source.type in DataSourceTypeChoices.VIRTUALISATION else None
         devices = device_candidates(source, scope, excluded, last)
         vms = vm_candidates(source, scope, excluded, last)
     result = {"reports": source.authoritative, "devices": devices, "vms": vms, "pending": pending}
@@ -398,14 +402,14 @@ def _meraki(source, device):
     return SourceCoverage(source=source, covers=True)
 
 
-def _vcenter_scope(source):
+def _collected_clusters(source):
     last = source.snapshots.filter(status=SnapshotStatusChoices.COMPLETED, complete=True, purpose="full") \
         .order_by("-started").first()
     return set((last.scope or {}).get("clusters") or []) if last else None
 
 
-def _vcenter(source, obj, kind):
-    clusters = _vcenter_scope(source)
+def _virtualisation(source, obj, kind):
+    clusters = _collected_clusters(source)
     cluster = getattr(obj, "cluster", None)
     if cluster is None:
         what = "an ESXi host in a cluster" if kind == "device" else "in a cluster"
@@ -416,7 +420,8 @@ def _vcenter(source, obj, kind):
                                      "will be tried.")
     if cluster.name not in clusters:
         return SourceCoverage(source=source, covers=False,
-                              reason=f"Its cluster ({cluster.name}) isn't one this vCenter source collects.")
+                              reason=f"Its cluster ({cluster.name}) isn't one this {source.get_type_display()} source "
+                                     "collects.")
     return SourceCoverage(source=source, covers=True)
 
 
@@ -439,6 +444,8 @@ def sources_for(obj, sources=None, chosen=()):
         elif kind == "device" and source.type == DataSourceTypeChoices.MERAKI:
             results.append(_meraki(source, obj))
         elif source.type == DataSourceTypeChoices.VCENTER and kind in ("device", "virtualmachine"):
-            results.append(_vcenter(source, obj, "device" if kind == "device" else "vm"))
+            results.append(_virtualisation(source, obj, "device" if kind == "device" else "vm"))
+        elif source.type == DataSourceTypeChoices.AZURE and kind == "virtualmachine":
+            results.append(_virtualisation(source, obj, "vm"))
     results.sort(key=lambda r: (not r.usable, not r.covers, r.source.name.lower()))
     return results

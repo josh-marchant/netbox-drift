@@ -68,10 +68,11 @@ class DataSourceRelationRulesView(_SourceChildrenView):
     related = "relation_rules"
     select = ("site", "tenant", "role", "platform")
     add_url = "plugins:netbox_drift:relationrule_add"
-    help_text = ("The site, tenant, role and platform a VM should have in NetBox, from its cluster, name, folder, "
-                 "resource pool or guest OS. They fill in the fix that adds a VM, and VMs are compared with them.")
+    help_text = ("The site, tenant, role and platform a VM should have in NetBox, from its cluster, name, folder "
+                 "(Azure: resource group), resource pool or guest OS. They fill in the fix "
+                 "that adds a VM, and VMs are compared with them.")
     tab = ViewTab(label="VM relation rules", permission="netbox_drift.view_relationrule", weight=510,
-                  visible=_visible_for(("vcenter",), "relation_rules"),
+                  visible=_visible_for(("vcenter", "azure"), "relation_rules"),
                   badge=lambda obj: obj.relation_rules.count() or None)
 
 

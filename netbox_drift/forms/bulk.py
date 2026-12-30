@@ -24,6 +24,8 @@ class DataSourceImportForm(NetBoxModelImportForm):
                                    help_text="vCenter sources: host name or IP address of the vCenter Server")
     meraki_organization_id = forms.CharField(required=False, label="Meraki organisation ID",
                                              help_text="Meraki sources: the organisation's ID")
+    azure_tenant_id = forms.CharField(required=False, label="Azure tenant ID",
+                                      help_text="Azure sources: the service principal's tenant")
 
     class Meta:
         model = DataSource
@@ -32,7 +34,8 @@ class DataSourceImportForm(NetBoxModelImportForm):
 
     # Source type -> (parameter, column): the parameter each needs, stored in DataSource.parameters.
     PARAMETER_COLUMNS = {DataSourceTypeChoices.VCENTER: ("host", "vcenter_host"),
-                         DataSourceTypeChoices.MERAKI: ("organization_id", "meraki_organization_id")}
+                         DataSourceTypeChoices.MERAKI: ("organization_id", "meraki_organization_id"),
+                         DataSourceTypeChoices.AZURE: ("tenant_id", "azure_tenant_id")}
 
     def _post_clean(self):
         source_type = self.cleaned_data.get("type") or self.instance.type

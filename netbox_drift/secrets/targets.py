@@ -61,6 +61,8 @@ def source_destination(source):
     if source.type == DataSourceTypeChoices.VCENTER:
         return (*destination, str(params.get("host") or "").strip().lower(), str(params.get("port") or 443),
                 bool(params.get("verify_ssl", True)))
+    if source.type == DataSourceTypeChoices.AZURE:
+        return (*destination, str(params.get("tenant_id") or "").strip().lower())
     if source.type == DataSourceTypeChoices.MERAKI:
         from ..collectors.meraki import DEFAULT_BASE_URL
 

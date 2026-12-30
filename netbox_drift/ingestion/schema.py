@@ -133,6 +133,9 @@ SCOPE_SCHEMA = {
         "complete": {"type": "boolean"},
         # VM names/identifiers a source filter left out: their NetBox records are not reported missing.
         "excluded_vms": {"type": "array", "items": {"type": "string"}},
+        # Likewise the prefixes and IP addresses a source setting left out.
+        "excluded_prefixes": {"type": "array", "items": {"type": "string"}},
+        "excluded_ips": {"type": "array", "items": {"type": "string"}},
         # Object types the source couldn't read in full this time: none of them is reported missing.
         "partial_types": {"type": "array", "items": {"enum": list(OBSERVATION_TYPES)}},
         # Only addresses in these networks were collected ("!network" carves a block out).

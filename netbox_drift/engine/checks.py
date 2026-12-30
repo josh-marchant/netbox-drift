@@ -247,6 +247,7 @@ class Evaluator:
         self.observed_ips_by_interface = {}  # (ct id, interface pk) -> set(host)
         self.interfaces_observed = set()  # Interface pks observed
         self.vm_interfaces_observed = set()
+        self.undocumented_networks = set()  # reported prefixes missing from NetBox, each with a deviation
         self.partial_devices = set()
         self.alias_devices = set()  # devices whose ports were reported under OS names (ESXi vmnicN)
         self.kept_alias_devices = set()  # ... and whose adapters are kept as their own vmnicN interfaces
@@ -1806,7 +1807,10 @@ class Evaluator:
         inputs = [required_input("scope_site", "dcim.site", "Site scope", default=site.pk if site else None,
                                  required=False),
                   required_input("confirm", None, "I have confirmed this prefix is correct", choices=["yes"])]
-        fields = {"prefix": str(network), "status": "active",
+        status = "container" if (obs.data or {}).get("status") == "container" else "active"
+        if self.check("prefix-undocumented") is not None:
+            self.undocumented_networks.add(str(network))
+        fields = {"prefix": str(network), "status": status,
                   "description": str((obs.data or {}).get("description") or "")[:200]}
         proposal = proposals.create("ipam.prefix", fields, f"Add prefix {network}", required_inputs=inputs,
                                     unique={"model": "ipam.prefix", "filter": {"prefix": str(network)}})
@@ -1915,7 +1919,8 @@ class Evaluator:
         # IP outside any documented prefix (host routes and link-local excluded).
         check = self.check("ip-no-prefix")
         if check is not None and not ip.ip.is_link_local and not ip.ip.is_loopback and ip.network.prefixlen < \
-                ip.max_prefixlen and self.in_scope(check, interface) and not self.prefix_exists(host):
+                ip.max_prefixlen and self.in_scope(check, interface) and not self.prefix_exists(host) \
+                and str(ip.network) not in self.undocumented_networks:  # that prefix has its own deviation
             network = str(ip.network)
             site = getattr(root, "site", None)
             self.add(Detection(
@@ -2542,8 +2547,9 @@ class Evaluator:
         from virtualization.models import ClusterType
 
         data = {**(obs.data or {}), **(obs.natural_key or {})}
+        kind = "azure" if self.source.type == DataSourceTypeChoices.AZURE else "vmware"
         cluster_type = ClusterType.objects.filter(name__iexact=data.get("cluster_type") or "").first() or \
-            ClusterType.objects.filter(slug__icontains="vmware").first()
+            ClusterType.objects.filter(slug__icontains=kind).first()
         fields = {"name": data.get("name"), "status": "active"}
         site = self.relations.resolve({"cluster": data.get("name")}, cluster_only=True).get("site")
         proposal = proposals.create("virtualization.cluster", fields, f"Add cluster {data.get('name')}",
@@ -2813,7 +2819,7 @@ class Evaluator:
             self._missing_scan_ips(confirmed)
         if snap.covers_type("vm_interface"):
             self._missing_children("vminterface-missing", "virtualization.vminterface", confirmed)
-        if self.source.type == DataSourceTypeChoices.MERAKI:
+        if self.source.type in (DataSourceTypeChoices.MERAKI, DataSourceTypeChoices.AZURE):
             # Network-wide objects: only ones this source reported before can be missed (a switch-only VLAN at the
             # same site never is), and none of a type the source couldn't read in full this time.
             partial = set((snap.scope or {}).get("partial_types") or [])
@@ -2923,9 +2929,13 @@ class Evaluator:
         reported = set(Observation.objects.filter(in_snapshot__in=recent, obs_type=obs_type, matched_type=ct)
                        .values_list("matched_id", flat=True))
         seen = self.seen(label)
-        for obj in model.objects.filter(pk__in=reported - seen, status="active"):
+        left_out = set((self.snapshot.scope or {}).get("excluded_prefixes") or [])  # by a source filter
+        # A container is in use too: a virtual network's address space.
+        for obj in model.objects.filter(pk__in=reported - seen, status__in=("active", "container")):
             key = nb_key(obj)
             self.evaluated_keys.add(key)
+            if obs_type == "prefix" and str(obj.prefix) in left_out:
+                continue
             if not confirmed(label, obj.pk):
                 continue
             name = str(getattr(obj, "ssid", None) or obj)
@@ -2946,6 +2956,7 @@ class Evaluator:
         check = self.check("ip-missing")
         if check is None:
             return
+        left_out = set((self.snapshot.scope or {}).get("excluded_ips") or [])  # by a source setting
         for (ct_id, iface_pk), hosts in list(self.observed_ips_by_interface.items()):
             for ip in IPAddress.objects.filter(assigned_object_type_id=ct_id, assigned_object_id=iface_pk):
                 key = nb_key(ip)
@@ -2953,7 +2964,8 @@ class Evaluator:
                 if str(ip.address.ip) in hosts or ip.pk in self.possible.get("ipam.ipaddress", set()) or not self.in_scope(check, ip.assigned_object) or \
                         not confirmed("ipam.ipaddress", ip.pk):
                     continue
-                if not normalise.permitted(str(ip.address.ip), self.permitted_subnets):
+                if str(ip.address.ip) in left_out or \
+                        not normalise.permitted(str(ip.address.ip), self.permitted_subnets):
                     continue  # outside the networks the source collects
                 self.add(Detection(
                     kind=check.kind, object_type="ip_address", key_str=key, name=str(ip), check=check,

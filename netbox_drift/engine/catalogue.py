@@ -386,14 +386,15 @@ BUILTIN_CHECKS = [
       severity="low", area="ip", scope=None,
       scope_reason="Prefixes are reported per network, not per device.",
       description="A subnet configured on the network isn't in NetBox.",
-      explain="Reported by Meraki (appliance VLAN subnets). The fix creates the prefix once you confirm it.",
+      explain="Reported by Meraki (appliance VLAN subnets) and Azure (virtual networks: each address space as a "
+              "container, and each subnet). The fix creates the prefix once you confirm it.",
       example="Not in NetBox: prefix 10.40.0.0/24",
       fix="Create the prefix (you confirm it)"),
     F(slug="prefix-missing", name="Prefix no longer seen", object_type="prefix", kind="missing", severity="low",
       area="ip", scope=None, scope_reason="Prefixes are reported per network, not per device.",
-      description="A subnet a Meraki appliance reported before isn't configured on it any more.",
-      explain=MISSING_RULES + " Only Meraki data sources, and only prefixes this source matched in its earlier runs. "
-                              "Nothing is reported when a network's VLANs couldn't be read.",
+      description="A subnet that Meraki or Azure reported before isn't configured there any more.",
+      explain=MISSING_RULES + " Only Meraki and Azure data sources, and only prefixes this source matched in its "
+                              "earlier runs. Nothing is reported when a network's VLANs couldn't be read.",
       example="Not seen for 2 snapshots; In NetBox: Active",
       fix="Set the status to deprecated"),
     F(slug="prefix-fields", name="Prefix details differ", object_type="prefix", kind="mismatch", severity="low",
@@ -469,15 +470,16 @@ BUILTIN_CHECKS = [
     F(slug="cluster-undocumented", name="Undocumented cluster", object_type="cluster", kind="undocumented",
       severity="medium", area="virtualisation", scope=None, scope_reason=NEW_OBJECT,
       description="A hypervisor cluster isn't in NetBox.",
-      explain="Reported by vCenter. The fix creates the cluster once you confirm its type.",
+      explain="Reported by vCenter, or by Azure, where each region is a cluster. The fix creates the cluster once "
+              "you confirm its type.",
       example="Not in NetBox: cluster PROD-CL01",
       fix="Create the cluster"),
     F(slug="vm-undocumented", name="Undocumented virtual machine", object_type="virtual_machine",
       kind="undocumented", severity="medium", area="virtualisation", scope=None, scope_reason=NEW_OBJECT,
       description="A VM on a hypervisor isn't in NetBox.",
-      explain="Templates are skipped. The fix creates the VM with its vCPUs, memory, disk and power state, in the "
-              "cluster you choose, with the site, tenant, role and platform from the source's relation rules "
-              "filled in.",
+      explain="Reported by vCenter or Azure. Templates are skipped. The fix creates the VM with its vCPUs, memory, "
+              "disk and power state, in the cluster you choose, with the site, tenant, role and platform from the "
+              "source's relation rules filled in.",
       example="Not in NetBox: VM app-01; Seen as: powered on · Ubuntu Linux (64-bit)",
       fix="Create the VM"),
     F(slug="vm-missing", name="Documented VM not seen", object_type="virtual_machine", kind="missing",
@@ -491,10 +493,11 @@ BUILTIN_CHECKS = [
       description="A VM's vCPUs, memory, disk, power state, cluster, name, UUID, site, tenant, role, "
                   "platform or primary IP differs from NetBox.",
       explain="Compares each reported VM with the matched NetBox VM. Site, tenant, role and platform come from the "
-              "vCenter source's relation rules (the platform also from a NetBox platform named like the guest OS), "
-              "and are only compared where one applies. The primary IP is the address VMware Tools reports as the "
-              "guest's own; a NetBox primary IP that is still one of the VM's addresses is left alone, and the fix "
-              "is offered once the address is assigned to one of the VM's interfaces.",
+              "source's relation rules (the platform also from a NetBox platform named like the guest OS), and are "
+              "only compared where one applies. The primary IP is the address VMware Tools reports as the guest's "
+              "own, or in Azure the main private address of the primary adapter; a NetBox primary IP that "
+              "is still one of the VM's addresses is left alone, and the fix is offered once the "
+              "address is assigned to one of the VM's interfaces.",
       example="Memory: 8 GB → 16 GB",
       fix="Update the VM",
       fields=[
@@ -508,9 +511,9 @@ BUILTIN_CHECKS = [
           F(field="cluster", netbox="cluster.name", comparator="iexact", apply="cluster", transform="cluster",
             label="Cluster"),
           F(field="name", netbox="name", comparator="iexact", apply="name", label="Name"),
-          F(field="vm_uuid", netbox="serial", comparator="iexact", apply="serial", label="vCenter UUID (serial)",
+          F(field="vm_uuid", netbox="serial", comparator="iexact", apply="serial", label="VM UUID (serial)",
             skip_if_documented_blank=True),
-          # From the vCenter source's relation rules (or reported by an external source).
+          # From the vCenter or Azure source's relation rules (or reported by an external source).
           F(field="site", netbox="site.name", comparator="iexact", apply="site", transform="site", label="Site"),
           F(field="tenant", netbox="tenant.name", comparator="iexact", apply="tenant", transform="tenant",
             label="Tenant"),

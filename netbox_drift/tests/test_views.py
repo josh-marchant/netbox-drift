@@ -711,7 +711,8 @@ class ViewTests(TestCase):
                  reverse("plugins:netbox_drift:datasource_add")]
         # The vCenter "Statuses Drift leaves alone" list and the DNS/scan status lists are on the data source page.
         source_page = self.get(pages[-1]).content.decode()
-        for name in ("vcenter_status_preserve", "prefix_statuses", "dns_ip_statuses"):
+        for name in ("vcenter_status_preserve", "azure_status_preserve", "azure_size_units", "prefix_statuses",
+                     "dns_ip_statuses"):
             self.assertIn(f'name="{name}"', source_page)
         for url in pages:
             html = self.get(url).content.decode()
@@ -1216,9 +1217,11 @@ class ViewTests(TestCase):
         credential = parts("credential")
         self.assertNotIn("Meraki", credential["type=vcenter"])
         self.assertNotIn("vCenter", credential["type=meraki"])
-        self.assertEqual(set(parts("timeout")), {"type=devices", "type=idrac", "type=vcenter", "type=meraki"})
+        self.assertEqual(set(parts("timeout")), {"type=devices", "type=idrac", "type=vcenter", "type=meraki",
+                                                 "type=azure"})
         missing = parts("authoritative")
-        self.assertEqual(set(missing), {f"type={t}" for t in ("devices", "idrac", "vcenter", "meraki", "external")})
+        self.assertEqual(set(missing), {f"type={t}" for t in ("devices", "idrac", "vcenter", "meraki", "azure",
+                                                                "external")})
         self.assertNotIn("vCenter", missing["type=devices"])
         self.assertNotIn("IP range", parts("scan_max_prefix_length")["scope_by=prefixes"])
         self.assertContains(page, 'data-help-when="type=devices"')

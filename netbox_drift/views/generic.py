@@ -49,8 +49,9 @@ class CredentialAssignmentEditView(generic.ObjectEditView):
 
 class DataSourceEditView(generic.ObjectEditView):
     """
-    The form's "Load lists" button posts the form as it is and gets it redrawn with the lists read from vCenter or
-    Meraki; nothing is saved. A POST because it sends the chosen credential to the address in the form: a link must
+    The form's "Load lists" button posts the form as it is and gets it redrawn with the lists read from vCenter,
+    Meraki or Azure; nothing is saved. A POST because it sends the chosen credential to the address in the form:
+    a link must
     not be able to (DataSourceForm._may_look_up).
     """
 
@@ -191,6 +192,70 @@ def vcenter_settings(instance):
     ]
     if other:
         groups.append(("Other parameters", [(key, text(str(value))) for key, value in sorted(other.items())]))
+    return groups
+
+
+def azure_settings(instance):
+    """An Azure source's parameters for its page, in the same shape as vcenter_settings()."""
+    from virtualization.choices import VirtualMachineStatusChoices
+
+    from ..collectors.azure import AzureCollector
+    from ..forms.models import DataSourceForm
+
+    params = dict(instance.parameters or {})
+    collector = AzureCollector(instance)
+
+    def yes(key, default, on="Yes", off="No"):
+        return {"text": on if params.get(key, default) else off}
+
+    def patterns(key, empty):
+        return {"patterns": params.get(key) or [], "empty": empty}
+
+    # Subscriptions are stored by ID: their names are in the last run's scope.
+    names = collector.last_scope().get("subscriptions")
+    names = names if isinstance(names, dict) else {}
+    statuses = dict(VirtualMachineStatusChoices)
+    vms, vnets = collector.collect_vms, collector.collect_vnets
+    groups = [
+        ("Connection", [
+            ("Signs in as", {"text": str(instance.credential) if instance.credential_id
+                             else "NetBox's own Azure identity"}),
+            ("Tenant", {"text": params.get("tenant_id") or "—"}),
+            ("Subscriptions", {"names": [names.get(s, s) for s in params.get("subscriptions") or []],
+                               "empty": "All the account can see"}),
+        ]),
+        ("What to collect", [
+            ("Virtual machines", {"text": "Yes" if vms else "No"}),
+            *([("Public IP addresses", yes("collect_public_ips", True)),
+               ("VMs in scale sets", yes("include_scale_sets", False))] if vms else []),
+            ("Virtual networks", {"text": "Yes" if vnets else "No"}),
+        ]),
+        ("Filters", [
+            ("Regions to collect", patterns("region_include", "All")),
+            ("Regions to skip", patterns("region_exclude", "None")),
+            ("Resource groups to collect", patterns("resource_group_include", "All")),
+            ("Resource groups to skip", patterns("resource_group_exclude", "None")),
+            *([("VM names to collect", patterns("vm_include", "All")),
+               ("VM names to skip", patterns("vm_exclude", "None"))] if vms else []),
+        ]),
+    ]
+    if vms:
+        groups += [
+            ("Comparing with NetBox", [
+                ("Memory and disk sizes", {"text": "Exact MiB" if params.get("size_units") == "exact"
+                                           else "As Azure shows them (8 GiB = 8000 MB)"}),
+            ]),
+            ("Proposed changes", [
+                ("Statuses Drift leaves alone", {"text": ", ".join(
+                    str(statuses.get(s, s)) for s in params.get("status_preserve") or []) or "None"}),
+                ("Stopped VMs not in NetBox", yes("skip_powered_off", False, "Not reported", "Proposed for adding")),
+                ("Type for new clusters", {"text": collector.cluster_type_name()}),
+            ]),
+        ]
+    known = set(DataSourceForm.PARAMETER_FIELDS["azure"])
+    other = {k: v for k, v in params.items() if k not in known}
+    if other:
+        groups.append(("Other parameters", [(key, {"text": str(value)}) for key, value in sorted(other.items())]))
     return groups
 
 
@@ -344,8 +409,10 @@ def _datasource_context(request, instance):
             "new_token": request.session.pop(f"drift_token_{instance.pk}", None),
             "type_settings": vcenter_settings(instance) if instance.type == "vcenter" else
             idrac_settings(instance) if instance.type == "idrac" else
+            azure_settings(instance) if instance.type == "azure" else
             addresses_settings(instance) if instance.type == "addresses" else None,
-            "type_settings_title": {"vcenter": "vCenter settings", "idrac": "iDRAC settings",
+            "type_settings_rules": instance.type in ("vcenter", "azure"),
+            "type_settings_title": {"vcenter": "vCenter settings", "azure": "Azure settings", "idrac": "iDRAC settings",
                                     "addresses": "IP address settings"}.get(instance.type)}
 
 

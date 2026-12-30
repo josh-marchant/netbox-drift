@@ -9,6 +9,7 @@ class DataSourceTypeChoices(ChoiceSet):
     VCENTER = "vcenter"
     MERAKI = "meraki"
     IDRAC = "idrac"
+    AZURE = "azure"
     ADDRESSES = "addresses"
     EXTERNAL = "external"
 
@@ -17,14 +18,17 @@ class DataSourceTypeChoices(ChoiceSet):
         (VCENTER, "VMware vCenter", "purple"),
         (MERAKI, "Cisco Meraki", "green"),
         (IDRAC, "Dell iDRAC", "orange"),
+        (AZURE, "Microsoft Azure", "cyan"),
         (ADDRESSES, "IP addresses", "teal"),
         (EXTERNAL, "External API", "gray"),
     ]
 
-    BUILT_IN = (DEVICES, VCENTER, MERAKI, IDRAC, ADDRESSES)
+    BUILT_IN = (DEVICES, VCENTER, MERAKI, IDRAC, AZURE, ADDRESSES)
     # Types that log in with one account set on the data source itself. Network devices and iDRACs use credential
-    # assignments.
-    ACCOUNT_CREDENTIAL = (VCENTER, MERAKI)
+    # assignments. Azure's is optional: without one, NetBox's own Azure identity is used.
+    ACCOUNT_CREDENTIAL = (VCENTER, MERAKI, AZURE)
+    # Types that report VMs in clusters: they answer for the clusters they collect, and can have VM relation rules.
+    VIRTUALISATION = (VCENTER, AZURE)
     # Types whose targets are NetBox devices (targets filter, concurrency, login timeout, credential assignments).
     TARGETED = (DEVICES, IDRAC)
     # Types whose targets are NetBox prefixes or IP ranges (engine/prefix_scope.py).
@@ -32,7 +36,7 @@ class DataSourceTypeChoices(ChoiceSet):
 
 
 class RelationFieldChoices(ChoiceSet):
-    """What a vCenter relation rule sets on a VM."""
+    """What a VM relation rule sets on a VM."""
 
     SITE = "site"
     TENANT = "tenant"
@@ -44,7 +48,7 @@ class RelationFieldChoices(ChoiceSet):
 
 
 class RelationMatchChoices(ChoiceSet):
-    """What a vCenter relation rule's pattern is matched against."""
+    """What a VM relation rule's pattern is matched against. Azure's resource group is the VM's folder."""
 
     CLUSTER = "cluster"
     VM_NAME = "vm_name"
@@ -52,7 +56,7 @@ class RelationMatchChoices(ChoiceSet):
     RESOURCE_POOL = "resource_pool"
     GUEST_OS = "guest_os"
 
-    CHOICES = [(CLUSTER, "Cluster name"), (VM_NAME, "VM name"), (FOLDER, "VM folder"),
+    CHOICES = [(CLUSTER, "Cluster name"), (VM_NAME, "VM name"), (FOLDER, "VM folder or resource group"),
                (RESOURCE_POOL, "Resource pool"), (GUEST_OS, "Guest OS")]
 
 
@@ -73,6 +77,7 @@ class CredentialTypeChoices(ChoiceSet):
     VCENTER = "vcenter"
     HTTP_BASIC = "http_basic"
     API_TOKEN = "api_token"
+    AZURE = "azure_sp"
 
     CHOICES = [
         (SSH_PASSWORD, "SSH password"),
@@ -83,6 +88,7 @@ class CredentialTypeChoices(ChoiceSet):
         (VCENTER, "vCenter account"),
         (HTTP_BASIC, "HTTP basic"),
         (API_TOKEN, "API token"),
+        (AZURE, "Azure service principal"),
     ]
 
     # Secret fields accepted per credential type. Every secret is write-only.
@@ -95,8 +101,9 @@ class CredentialTypeChoices(ChoiceSet):
         VCENTER: ("password",),
         HTTP_BASIC: ("password",),
         API_TOKEN: ("api_key",),
+        AZURE: ("password",),
     }
-    NEEDS_USERNAME = (SSH_PASSWORD, SSH_KEY, SNMP_V3, VCENTER, HTTP_BASIC)
+    NEEDS_USERNAME = (SSH_PASSWORD, SSH_KEY, SNMP_V3, VCENTER, HTTP_BASIC, AZURE)
     ALL_SECRET_FIELDS = ("password", "enable_secret", "private_key", "key_passphrase", "community", "auth_key",
                          "priv_key", "api_key")
 

@@ -79,8 +79,8 @@ class DataSource(JobsMixin, NetBoxModel):
                   "are slow to log in.")
     credential = models.ForeignKey("netbox_drift.Credential", null=True, blank=True, on_delete=models.PROTECT,
                                    related_name="data_sources",
-                                   help_text="The vCenter account or Meraki API key. Network devices use only the "
-                                             "credentials assigned to each device.")
+                                   help_text="The vCenter account, Meraki API key or Azure service principal. Network "
+                                             "devices use only the credentials assigned to each device.")
     # External sources
     token_hash = models.CharField(max_length=128, blank=True, editable=False)
     token_hint = models.CharField(max_length=16, blank=True, editable=False)
@@ -163,6 +163,14 @@ class DataSource(JobsMixin, NetBoxModel):
             raise ValidationError({"parameters": "Meraki sources need the organisation ID (organization_id)."})
         if self.type == DataSourceTypeChoices.MERAKI and (error := meraki_url_error(self.parameters.get("base_url"))):
             raise ValidationError({"parameters": error})
+        if self.type == DataSourceTypeChoices.AZURE:
+            from ..collectors.azure import tenant_error
+
+            tenant = (self.parameters or {}).get("tenant_id")
+            if self.credential_id and not tenant:
+                raise ValidationError({"parameters": "Azure sources with a credential need its tenant (tenant_id)."})
+            if tenant and (error := tenant_error(tenant)):
+                raise ValidationError({"parameters": error})
 
     # Token handling: tokens are shown once and only a hash is stored.
     @staticmethod
@@ -255,8 +263,9 @@ class SiteMapping(NetBoxModel):
 
 class RelationRule(NetBoxModel):
     """
-    A vCenter source rule: VMs whose cluster, name, folder, resource pool or guest OS matches `pattern` get this site,
-    tenant, role or platform in NetBox. Rules pre-fill the fix that adds a VM, and the matched VM is compared with
+    A vCenter or Azure source rule: VMs whose cluster, name, folder (Azure: resource group), resource pool or guest OS
+    matches `pattern` get this site, tenant, role or platform in NetBox. Rules pre-fill the fix that adds a VM, and the
+    matched VM is compared with
     them afterwards. For each of site/tenant/role/platform the first matching rule (lowest weight) wins. Site rules on
     the cluster name also suggest the site of new clusters.
     """
@@ -307,8 +316,8 @@ class RelationRule(NetBoxModel):
         for name in self.TARGETS:  # only the chosen target is kept
             if name != self.field:
                 setattr(self, name, None)
-        if self.data_source_id and self.data_source.type != DataSourceTypeChoices.VCENTER:
-            raise ValidationError({"data_source": "Relation rules are for vCenter data sources."})
+        if self.data_source_id and self.data_source.type not in DataSourceTypeChoices.VIRTUALISATION:
+            raise ValidationError({"data_source": "Relation rules are for vCenter and Azure data sources."})
 
 
 class DnsDomainRule(NetBoxModel):

@@ -94,7 +94,8 @@ def source_lock(source_id, wait=True):
 
 def _scope_key(snapshot):
     return canonical_json({k: v for k, v in (snapshot.scope or {}).items()
-                           if k not in ("failed_targets", "excluded_vms", "partial_types")})
+                           if k not in ("failed_targets", "excluded_vms", "excluded_prefixes", "excluded_ips",
+                                        "partial_types")})
 
 
 def _reported_since(snapshot):

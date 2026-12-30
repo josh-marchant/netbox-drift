@@ -580,6 +580,65 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
         help_text="Suggested when proposing to add a cluster; you can change it before applying. Empty: VMware "
                   "vSphere. A VM's site, tenant, role and platform come from the VM relation rules.")
 
+    # Azure: connection
+    azure_tenant_id = forms.CharField(
+        required=False, label="Tenant",
+        help_text="The Entra tenant ID (or a domain name such as example.onmicrosoft.com) the service principal "
+                  "belongs to. Not needed when NetBox signs in as itself.")
+    azure_subscriptions = forms.MultipleChoiceField(
+        required=False, label="Subscriptions",
+        help_text="Empty collects every subscription the account can see, including ones added later.")
+    # What to collect
+    azure_collect_vms = forms.BooleanField(
+        required=False, initial=True, label="Virtual machines",
+        help_text="With their network interfaces, disks and private IP addresses. Each Azure region is a cluster.")
+    azure_collect_public_ips = forms.BooleanField(
+        required=False, initial=True, label="Public IP addresses of VMs",
+        help_text="Recorded on the VM's adapter as single addresses (/32). A VM's primary IP is always a private one.")
+    azure_include_scale_sets = forms.BooleanField(
+        required=False, label="VMs in scale sets",
+        help_text="Scale sets add and remove VMs by themselves, so each change would be reported.")
+    azure_collect_vnets = forms.BooleanField(
+        required=False, initial=True, label="Virtual networks",
+        help_text="Each address space is a prefix with status Container, and each subnet an active prefix.")
+    # Filters
+    azure_region_include = LinesField(
+        label="Regions to collect", item_validator=regex,
+        help_text="Regular expressions, one per line, found anywhere in the region's name (UK South or uksouth), "
+                  "ignoring case. Empty collects all.")
+    azure_region_exclude = LinesField(label="Regions to skip", item_validator=regex,
+                                      help_text="Written the same way.")
+    azure_resource_group_include = LinesField(
+        label="Resource groups to collect", item_validator=regex,
+        help_text="Regular expressions, one per line, found in the group's name or in Subscription/group. They apply "
+                  "to VMs and virtual networks. Empty collects all.")
+    azure_resource_group_exclude = LinesField(
+        label="Resource groups to skip", item_validator=regex,
+        help_text="Written the same way, e.g. ^databricks-rg- for groups another service manages.")
+    azure_vm_include = LinesField(label="VM names to collect", item_validator=regex,
+                                  help_text="Regular expressions, one per line. Empty collects all.")
+    azure_vm_exclude = LinesField(label="VM names to skip", item_validator=regex,
+                                  help_text="Skipped VMs already in NetBox are left alone.")
+    # Comparing with NetBox
+    azure_size_units = forms.ChoiceField(
+        required=False, label="Memory and disk sizes", initial="decimal",
+        choices=(("decimal", "As Azure shows them"), ("exact", "Exact")),
+        widget=RadioList(option_help={
+            "decimal": "A VM Azure shows with 8 GiB is expected as 8000 MB in NetBox, the usual convention.",
+            "exact": "Compared in exact MiB: 8 GiB is expected as 8192 MB."}))
+    azure_status_preserve = forms.MultipleChoiceField(
+        required=False, widget=CheckboxList(grid=True), choices=VirtualMachineStatusChoices,
+        label="Statuses Drift leaves alone",
+        help_text="No changes are proposed for VMs in these statuses, for power state or for being gone from "
+                  "Azure. Typical: Planned, Staged, Decommissioning.")
+    azure_skip_powered_off = forms.BooleanField(
+        required=False, label="Don't propose adding stopped VMs",
+        help_text="Stopped and deallocated VMs already in NetBox are still compared.")
+    azure_cluster_type = DynamicModelChoiceField(
+        queryset=ClusterType.objects.all(), required=False, label="Type for new clusters",
+        help_text="Suggested when proposing to add a region as a cluster; you can change it before applying. Empty: "
+                  "Azure. A VM's site, tenant, role and platform come from the VM relation rules.")
+
     # IP addresses: which addresses, by whole prefixes or by IP ranges (the filter fields come from
     # PrefixFilterFields / RangeFilterFields)
     scope_by = forms.ChoiceField(
@@ -713,6 +772,14 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
         FieldSet("vcenter_size_units", "vcenter_dns_from_guest", name="vCenter: comparing with NetBox"),
         FieldSet("vcenter_status_preserve", "vcenter_skip_powered_off", "vcenter_cluster_type",
                  name="vCenter: proposed changes"),
+        FieldSet("azure_tenant_id", "azure_subscriptions", name="Azure connection"),
+        FieldSet("azure_collect_vms", "azure_collect_public_ips", "azure_include_scale_sets", "azure_collect_vnets",
+                 name="Azure: what to collect"),
+        FieldSet("azure_region_include", "azure_region_exclude", "azure_resource_group_include",
+                 "azure_resource_group_exclude", "azure_vm_include", "azure_vm_exclude", name="Azure: filters"),
+        FieldSet("azure_size_units", name="Azure: comparing with NetBox"),
+        FieldSet("azure_status_preserve", "azure_skip_powered_off", "azure_cluster_type",
+                 name="Azure: proposed changes"),
         FieldSet("token_allowed_networks", "expect_data_hours", name="External ingestion"),
     )
 
@@ -739,6 +806,11 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
         "idrac": {"verify_ssl": "idrac_verify_ssl", "collect_inventory": "idrac_collect_inventory",
                   "collect_neighbors": "idrac_collect_neighbors", "esxi_names": "idrac_esxi_names",
                   "name_style": "idrac_name_style"},
+        "azure": {"tenant_id": "azure_tenant_id", "cluster_type_id": "azure_cluster_type",
+                  **{key: f"azure_{key}" for key in (
+                      "subscriptions", "collect_vms", "collect_public_ips", "include_scale_sets", "collect_vnets",
+                      "region_include", "region_exclude", "resource_group_include", "resource_group_exclude",
+                      "vm_include", "vm_exclude", "size_units", "status_preserve", "skip_powered_off")}},
         "addresses": {"check_dns": "addresses_check_dns", "sweep": "addresses_sweep",
                       "servers": "dns_servers", "zones": "dns_zones", "use_axfr": "dns_use_axfr",
                       "default_domain": "dns_default_domain", "domain_skip": "dns_domain_skip",
@@ -842,6 +914,9 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
                 not params.get("cluster_type_id"):  # older sources stored the type's name
             match = ClusterType.objects.filter(name__iexact=params["cluster_type"]).first()
             self.fields["vcenter_cluster_type"].initial = match.pk if match else None
+        for name in ("azure_collect_public_ips", "azure_include_scale_sets", "azure_vm_include", "azure_vm_exclude",
+                     "azure_size_units", "azure_status_preserve", "azure_skip_powered_off", "azure_cluster_type"):
+            show_when(self.fields[name], "azure_collect_vms=on")
         builtin = "|".join(DataSourceTypeChoices.BUILT_IN)
         show_when(self.fields["schedule_type"], f"type={builtin}")
         show_when(self.fields["timeout"], "type=" + "|".join(
@@ -862,8 +937,10 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
         show_when(self.fields["expect_data_hours"], "type=external")
         redraw_on_change(self.fields["credential"])  # lists Meraki organisations / vCenter inventory for the account
         redraw_on_change(self.fields["vcenter_host"])
+        redraw_on_change(self.fields["azure_tenant_id"])
         self._meraki_organisations()
         self._vcenter_inventory()
+        self._azure_subscriptions()
         keep_cleared_values(self)
 
     def _type_help(self):
@@ -873,8 +950,8 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
             f"{T.DEVICES}|{T.IDRAC}|{T.EXTERNAL}": "Labels this data source in NetBox, like tags on any object. They "
                                                    "don't change which devices it covers: for that, see Device tags "
                                                    "below.",
-            f"{T.VCENTER}|{T.MERAKI}": "Labels this data source in NetBox, like tags on any object. They don't change "
-                                       "what's collected.",
+            f"{T.VCENTER}|{T.MERAKI}|{T.AZURE}": "Labels this data source in NetBox, like tags on any object. They "
+                                                 "don't change what's collected.",
             T.ADDRESSES: "Labels this data source in NetBox, like tags on any object. They don't change which "
                          "addresses are checked.",
         })
@@ -907,10 +984,13 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
                        "180 seconds per reply, or this if it's longer.",
             T.MERAKI: "Seconds to wait for each reply from the Meraki dashboard API. Raise it if collecting a large "
                       "organisation times out.",
+            T.AZURE: "Seconds to wait for each reply from Azure: at least 60, or this if it's longer.",
         })
         help_when(self.fields["credential"], "type", {
             T.VCENTER: "A vCenter account (user@vsphere.local) with read-only access to the whole inventory.",
             T.MERAKI: "A Meraki API key. Once chosen, the Organisation below lists the organisations it can see.",
+            T.AZURE: "An Azure service principal with the Reader role on each subscription. Leave empty to sign in as "
+                     "NetBox's own Azure identity (a managed identity or the AZURE_ settings, as for Key Vault).",
         })
         help_when(self.fields["exclude_prefixes"], "scope_by", {
             SCOPE_PREFIXES: "Left out even inside a covered prefix (e.g. a lab or storage block).",
@@ -990,11 +1070,11 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
         DataSourceEditView) and permission to change the credential.
         """
         chosen = DataSource(type=current_value(self, "type"), parameters=parameters,
-                            credential_id=int(current_value(self, "credential")))
+                            credential_id=int(current_value(self, "credential") or 0) or None)
         if self.instance.pk and source_destination(chosen) == source_destination(self.instance):
             return True, ""
         request = current_request.get()
-        if not may_aim(request_user(), chosen.credential_id):
+        if chosen.credential_id and not may_aim(request_user(), chosen.credential_id):
             return False, ("The lists aren't read for a new address or credential: that needs permission to change the "
                            "credential.")
         if request is None or request.method == "POST":
@@ -1075,6 +1155,59 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
         elif reason:
             host_field.help_text += f" {reason}"
 
+    def _azure_subscriptions(self):
+        """Fill the subscriptions list from Azure (cached), or say on the field why it's unavailable."""
+        from ..collectors.azure import list_subscriptions, tenant_error
+        from ..collectors.base import CollectorError
+
+        # As for vCenter: a list the browser never drew sends no picks, which must not read as "all removed".
+        marker = "azure_lists_drawn"
+        self.fields[marker] = forms.CharField(required=False, widget=forms.HiddenInput)
+        drawn = self.data.get(self.add_prefix(marker)) if self.is_bound else \
+            self.sent.get(marker, "0" if self.sent.get("redrawn") else None)
+        field, name = self.fields["azure_subscriptions"], "azure_subscriptions"
+        subscriptions, reason = None, ""
+        if current_value(self, "type") == DataSourceTypeChoices.AZURE:
+            tenant = str(current_value(self, "azure_tenant_id") or "").strip()
+            chosen = str(current_value(self, "credential") or "")
+            credentials = Credential.objects.all()
+            request = current_request.get()
+            if request is not None and getattr(request, "user", None) is not None:
+                credentials = credentials.restrict(request.user, "view")
+            credential = credentials.filter(pk=chosen).first() if chosen.isdigit() else None
+            if chosen and (credential is None or credential.type != CredentialTypeChoices.AZURE):
+                reason = "Choose an Azure service principal under Collection: Credential, or leave it empty."
+            elif credential is not None and tenant_error(tenant):
+                reason = "Enter the tenant to pick from a list."
+            else:
+                allowed, reason = self._may_look_up({"tenant_id": tenant})
+                if allowed and self.is_bound and drawn == "0":
+                    allowed, reason = False, f"The list isn't loaded. {LOAD_LISTS}"
+                if allowed:
+                    try:
+                        subscriptions = list_subscriptions(credential, tenant)
+                    except CollectorError as exc:
+                        reason = f"Couldn't list the subscriptions: {escape(exc)}"
+        self.initial[marker] = "0" if subscriptions is None else "1"
+        if self.is_bound:
+            self.data = self.data.copy()
+            self.data[self.add_prefix(marker)] = self.initial[marker]
+        if not self.is_bound and (subscriptions is None or drawn == "0"):
+            self.initial[name] = field.initial  # the saved picks
+        if subscriptions is None:
+            picked = [v for v in _as_list(self.get_initial_for_field(field, name)) if v]
+            field.disabled = True  # keeps what's picked
+        else:
+            picked = self._current_list(name)
+        known = dict(subscriptions or [])
+        missing = "" if subscriptions is None else " (not visible with this account)"
+        field.choices = [(i, f"{title} ({i})") for i, title in known.items()] + [
+            (p, f"{p}{missing}") for p in picked if p not in known]
+        if subscriptions == []:
+            reason = "This account can't see any subscriptions: give it the Reader role on them."
+        if reason:
+            field.help_text += f" {reason}"
+
     def _meraki_organisations(self):
         """Turn the organisation into a dropdown of what the chosen API key can see, or explain why not."""
         from ..collectors.base import CollectorError
@@ -1134,6 +1267,16 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
             self.add_error("meraki_base_url", error)
         if source_type == DataSourceTypeChoices.MERAKI and not data.get("meraki_organization_id"):
             self.add_error("meraki_organization_id", "Choose or enter the Meraki organisation.")
+        if source_type == DataSourceTypeChoices.AZURE:
+            from ..collectors.azure import tenant_error
+
+            credential, tenant = data.get("credential"), data.get("azure_tenant_id")
+            if credential is not None and credential.type != CredentialTypeChoices.AZURE:
+                self.add_error("credential", "Choose an Azure service principal, or leave it empty.")
+            if (credential is not None or tenant) and (error := tenant_error(tenant)):
+                self.add_error("azure_tenant_id", error)
+            if not (data.get("azure_collect_vms") or data.get("azure_collect_vnets")):
+                self.add_error("azure_collect_vms", "Tick at least one: virtual machines, virtual networks, or both.")
         if data.get("login_timeout") is None and "login_timeout" not in self.errors:
             data["login_timeout"] = self.instance.login_timeout or 30
         if source_type in DataSourceTypeChoices.TARGETED and data.get("target_mode") == TARGET_DEVICES and \
@@ -1273,6 +1416,9 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
             T.MERAKI: "Raise a 'not seen' deviation for a NetBox device of the Meraki hardware manufacturers, at a "
                       "site this organisation's networks are mapped to, that the dashboard no longer lists, after a "
                       "few complete collections in a row.",
+            T.AZURE: "Raise a 'not seen' deviation for a NetBox VM in the clusters of the regions collected, or a "
+                     "prefix this source matched before, that is no longer in Azure, after a few complete collections "
+                     "in a row.",
             T.EXTERNAL: "Raise a 'not seen' deviation for a NetBox device in this source's Coverage that a complete "
                         "snapshot no longer includes, after a few complete snapshots in a row.",
         })
@@ -1312,7 +1458,8 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
 
     def _update_errors(self, errors):
         # Model validation reports on the stored JSON; show it on the field the user fills in instead.
-        target = {"vcenter": "vcenter_host", "meraki": "meraki_organization_id"}.get(self.cleaned_data.get("type"))
+        target = {"vcenter": "vcenter_host", "meraki": "meraki_organization_id",
+                  "azure": "azure_tenant_id"}.get(self.cleaned_data.get("type"))
         mapping = {"parameters": target, "targets_filter": "target_extra"}
         if hasattr(errors, "error_dict"):
             for key, field in mapping.items():
@@ -1339,12 +1486,13 @@ class SiteMappingForm(NetBoxModelForm):
 class RelationRuleForm(NetBoxModelForm):
     """When <match_on> matches <pattern>, set <field> to <the chosen object>."""
 
-    data_source = DynamicModelChoiceField(queryset=DataSource.objects.filter(type=DataSourceTypeChoices.VCENTER),
-                                          query_params={"type": DataSourceTypeChoices.VCENTER},
-                                          label="vCenter data source")
+    data_source = DynamicModelChoiceField(
+        queryset=DataSource.objects.filter(type__in=DataSourceTypeChoices.VIRTUALISATION),
+        query_params={"type": list(DataSourceTypeChoices.VIRTUALISATION)}, label="vCenter or Azure data source")
     match_on = forms.ChoiceField(
         choices=RelationMatchChoices, label="When the VM's",
-        help_text="Folder and resource pool are matched as a path (Servers/Linux) and by their own name (Linux).")
+        help_text="Folder and resource pool are matched as a path (Servers/Linux) and by their own name (Linux). For "
+                  "Azure, the cluster is the region and the folder is Subscription/resource group.")
     pattern = forms.CharField(
         max_length=200, label="Matches",
         help_text="Regular expression, found anywhere in the value, ignoring case (e.g. ^prod- or Windows Server).")
@@ -1513,6 +1661,9 @@ class CredentialForm(RedrawnForm, NetBoxModelForm):
             "onepassword_item": "The item to use. Drift reads its username and password, and any fields labelled "
                                 "enable_secret, key_passphrase, community, auth_key, priv_key or api_key."})
         self.fields["vault_secret_version"].label = "Version"
+        help_when(self.fields["type"], "type", {
+            CredentialTypeChoices.AZURE: "An app registration. Username: its application (client) ID. Password: a "
+                                         "client secret's value."})
         redraw_on_change(self.fields["backend"], never_send=CredentialTypeChoices.ALL_SECRET_FIELDS)
         self.fields["vault_secret_version"].help_text = "Leave empty to always use the latest version."
         self._onepassword_lists()

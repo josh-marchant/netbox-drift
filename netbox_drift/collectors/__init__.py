@@ -13,6 +13,7 @@ _REGISTRY = {
     DataSourceTypeChoices.VCENTER: "netbox_drift.collectors.vcenter.VCenterCollector",
     DataSourceTypeChoices.MERAKI: "netbox_drift.collectors.meraki.MerakiCollector",
     DataSourceTypeChoices.IDRAC: "netbox_drift.collectors.idrac.IdracCollector",
+    DataSourceTypeChoices.AZURE: "netbox_drift.collectors.azure.AzureCollector",
     DataSourceTypeChoices.ADDRESSES: "netbox_drift.collectors.addresses.IpAddressCollector",
 }
 
