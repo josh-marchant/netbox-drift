@@ -1,27 +1,34 @@
 # Changelog
 
-## 2.1.0 (unreleased)
+## 2.1.0 (2026-12-30)
 
-Adds migration 0030.
+Adds migration 0030. After upgrading, expect a new low-severity deviation for each device with no contact assigned (see
+below).
+
+New:
 
 - **Microsoft Azure data source:** reports Azure VMs, virtual network address spaces and subnets that aren't in NetBox,
   with fixes that add them, compares the ones that are, and reports those gone from Azure. It signs in with a service
-  principal (new credential type) or NetBox's own Azure identity, and needs only the Reader role. Uses the existing
-  `azure` extra. See `docs/azure.md`. Subscriptions, regions and resource groups to collect or skip are picked from
-  lists read from Azure.
-  The credential form uses Azure's own field names, and catches a Secret ID entered instead of the secret's Value.
-- **Azure networks that use the same addresses:** the source's new **Virtual networks** tab can give each virtual
-  network its own VRF, so NetBox can hold the same prefixes and addresses more than once.
-- **New compliance rule, on by default:** *Device without a contact* reports devices with no contact assigned. If you
-  don't record contacts, turn it off under **Drift → Compliance Rules**.
-- **Changed:** credential pickers list only the types that can be used there: an Azure source offers Azure service
-  principals, a credential assignment offers SSH, SNMP and HTTP basic. Forms, imports and the REST API refuse the others,
-  which never worked. Saving a source or assignment that has one asks for another.
-- **Changed:** an IP address no longer raises *IP outside any documented prefix* when the same run already reports its
-  subnet as an *Undocumented prefix*.
-- Fixed: the fix for an undocumented prefix ignored the VRF an external source reported, and added the prefix without
-  one. If NetBox has no such VRF, the deviation now says so instead of offering a fix.
-- **Changed:** in *VM details differ*, the field *vCenter UUID (serial)* is now called *VM UUID (serial)*.
+  principal (new credential type) or NetBox's own Azure identity, and needs only the Reader role. Subscriptions, regions
+  and resource groups are picked from lists read from Azure. Uses the existing `azure` extra. See `docs/azure.md`.
+- **Azure networks that use the same addresses:** the source's **Virtual networks** tab can give each virtual network
+  its own VRF, so NetBox can hold the same prefixes and addresses more than once.
+- New compliance rule, on by default: **Device without a contact**. If you don't record contacts, turn it off under
+  **Drift → Compliance Rules**.
+
+Changed:
+
+- Credential pickers list only the types that can be used there: an Azure source offers Azure service principals, a
+  credential assignment offers SSH, SNMP and HTTP basic. Forms, imports and the REST API refuse the others, which never
+  worked. Saving a source or assignment that has one asks for another.
+- An IP address no longer raises *IP outside any documented prefix* when the same run already reports its subnet as an
+  *Undocumented prefix*.
+- In *VM details differ*, the field *vCenter UUID (serial)* is now called *VM UUID (serial)*.
+
+Fixed:
+
+- The fix for an undocumented prefix ignored the VRF an external source reported, and added the prefix without one. If
+  NetBox has no such VRF, the deviation now says so instead of offering a fix.
 
 ## 2.0.0 (2026-12-30)
 
