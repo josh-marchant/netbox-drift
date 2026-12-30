@@ -4,6 +4,7 @@ import uuid
 from types import SimpleNamespace
 from unittest import mock
 
+from django.db import connection
 from django.utils import timezone
 
 from core.models import Job, ObjectType
@@ -125,10 +126,21 @@ class LostSnapshotTests(TestCase):
         from ..engine import processing
 
         snapshot = self.snapshot("processing", minutes=1)
-        with mock.patch.object(processing, "advisory_lock") as lock:
-            lock.return_value.__enter__.return_value = False  # its worker is still at it
-            lock.return_value.__exit__.return_value = False
+        worker = connection.copy()  # its worker is still at it, on a connection of its own
+        try:
+            with worker.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_lock(%s, %s)", [processing.PROCESSING_LOCK, self.source.pk])
+            with processing.source_lock(self.source.pk, wait=False) as held:
+                self.assertFalse(held)
             self.assertEqual(self.recover()[0]["failed"], 0)
+        finally:
+            with worker.cursor() as cursor:  # closing isn't enough: a pooled connection stays open, with its lock
+                cursor.execute("SELECT pg_advisory_unlock_all()")
+        with processing.source_lock(self.source.pk) as held, worker.cursor() as cursor:
+            self.assertTrue(held)
+            cursor.execute("SELECT pg_try_advisory_lock(%s, %s)", [processing.PROCESSING_LOCK, self.source.pk])
+            self.assertFalse(cursor.fetchone()[0])
+        worker.close()
         self.assertEqual(self.recover()[0]["failed"], 1)
         snapshot.refresh_from_db()
         self.assertEqual(snapshot.status, "failed")

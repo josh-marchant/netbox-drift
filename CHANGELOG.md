@@ -17,7 +17,8 @@ New:
   assignee and latest note.
 - No alert emails about a new device or VM for its first 24 hours, while its fixes are reviewed
   (`new_object_quiet_hours`). That it isn't in NetBox is still reported.
-- Works on NetBox 4.7 as well as 4.5.
+- Works on NetBox 4.7 as well as 4.5. Applying fixes to a branch needs NetBox 4.6 or earlier for now, because
+  netbox-branching 1.1.3 doesn't load on 4.7.
 - **1Password:** credentials can be read from a 1Password vault item or Environment through a service account, picked
   from lists on the form. Read only. The username can come from 1Password too. Needs the new `onepassword` extra.
 - SSH private keys in PKCS#8 format ("BEGIN PRIVATE KEY") now work.

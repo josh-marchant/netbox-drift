@@ -5,10 +5,9 @@ import time
 from contextlib import contextmanager
 
 from django.contrib.contenttypes.models import ContentType
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 
-from django_pglocks import advisory_lock
 from rq.timeouts import JobTimeoutException
 
 from ..choices import DeviationKindChoices, ObservationTypeChoices, SnapshotStatusChoices
@@ -82,8 +81,15 @@ def source_lock(source_id, wait=True):
     Held while a snapshot of this source is processed, so two are never processed at once. A PostgreSQL advisory lock:
     it goes with the worker's connection, so a worker that dies never leaves it behind. Yields whether it is held.
     """
-    with advisory_lock((PROCESSING_LOCK, source_id), wait=wait) as held:
-        yield held
+    key = [PROCESSING_LOCK, source_id]
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT {'pg_advisory_lock' if wait else 'pg_try_advisory_lock'}(%s, %s)", key)
+        held = True if wait else cursor.fetchone()[0]
+        try:
+            yield held
+        finally:
+            if held:
+                cursor.execute("SELECT pg_advisory_unlock(%s, %s)", key)
 
 
 def _scope_key(snapshot):
