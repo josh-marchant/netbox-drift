@@ -92,7 +92,10 @@ class ComparatorTests(SimpleTestCase):
         ios = SimpleNamespace(slug="cisco-ios", name="Cisco IOS")
         for observed in ("cisco_nxos", "cisco_iosxr", "arista_eos", "juniper_junos"):
             self.assertFalse(comparators.compare("platform", observed, ios), observed)
-        self.assertFalse(comparators.compare("platform", "cisco_ios", SimpleNamespace(slug="ios-xr", name="IOS XR")))
+        for slug, name in (("ios-xr", "IOS XR"), ("cisco-ios-xr", "Cisco IOS-XR"), ("cisco_iosxr", "Cisco IOS XR 7.3")):
+            self.assertFalse(comparators.compare("platform", "cisco_ios", SimpleNamespace(slug=slug, name=name)), slug)
+        for slug in ("cisco-ios", "cisco-ios-xe", "cisco-ios-17-9"):
+            self.assertTrue(comparators.compare("platform", "cisco_ios", SimpleNamespace(slug=slug, name=slug)), slug)
         self.assertTrue(comparators.compare("power_state", "poweredOn", "active"))
         self.assertFalse(comparators.compare("power_state", "poweredOff", "active"))
         self.assertTrue(comparators.compare("power_state", "poweredOff", "offline"))

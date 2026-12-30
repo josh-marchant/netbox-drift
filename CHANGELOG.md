@@ -17,6 +17,7 @@
   `cisco_nxos` and `cisco_iosxr`, as over SSH, and other Cisco devices (such as an ASA) report no platform.
 - Fixed: Cisco IOS devices whose NetBox platform is named without the vendor ("ios", "IOS-XE") were reported as a
   platform mismatch.
+- Fixed: a Cisco IOS device documented with an IOS-XR platform ("cisco-ios-xr") wasn't reported as a mismatch.
 - **Removed:** the HashiCorp Vault and AWS Secrets Manager credential backends, their settings (`hashicorp_*`,
   `aws_region`) and the `aws` extra. Move any credential that uses them to another backend before upgrading.
 
