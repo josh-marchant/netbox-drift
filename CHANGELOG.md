@@ -12,6 +12,8 @@ Adds migration 0030.
   The credential form uses Azure's own field names, and catches a Secret ID entered instead of the secret's Value.
 - **Azure networks that use the same addresses:** the source's new **Virtual networks** tab can give each virtual
   network its own VRF, so NetBox can hold the same prefixes and addresses more than once.
+- **New compliance rule, on by default:** *Device without a contact* reports devices with no contact assigned. If you
+  don't record contacts, turn it off under **Drift → Compliance Rules**.
 - **Changed:** credential pickers list only the types that can be used there: an Azure source offers Azure service
   principals, a credential assignment offers SSH, SNMP and HTTP basic. Forms, imports and the REST API refuse the others,
   which never worked. Saving a source or assignment that has one asks for another.

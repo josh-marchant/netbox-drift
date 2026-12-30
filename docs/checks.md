@@ -136,11 +136,17 @@ The built-in rules (enable the ones you want):
 | --- | --- | --- | --- | --- |
 | Active device without primary IP | `dcim.device` | `device_no_primary_ip` | low | yes |
 | Device in rack without position | `dcim.device` | `rack_without_position` | low | yes |
+| Device without a contact | `dcim.device` | `no_contact` | low | yes |
 | Orphaned IP address | `ipam.ipaddress` | `orphaned_ip` | info | no |
 | IP address recorded more than once | `ipam.ipaddress` | `duplicate_ip` | low | yes |
 | Prefix over utilisation threshold | `ipam.prefix` | `prefix_utilisation` | medium | yes |
 | Device naming convention | `dcim.device` | `name_regex` | info | no |
 | Required custom fields empty | `dcim.device` | `required_custom_fields` | low | no |
+
+*Device without a contact* finds devices with no contact on their own **Contacts** tab, whatever the contact's role. A
+contact on the device's site or tenant doesn't count. It looks at every device; to narrow it, give the rule a filter
+such as `status=active`. If you don't record contacts, turn the rule off: untick **Enabled** on it, and its open deviations
+close the next time the rules run. You can add the same rule for virtual machines.
 
 *IP address recorded more than once* finds an address that NetBox itself holds twice in the same VRF, whatever the masks
 (`10.0.0.11/16` and `10.0.0.11/32`). It raises one deviation per address, on the copy that looks spare, and lists every

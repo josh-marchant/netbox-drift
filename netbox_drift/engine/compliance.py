@@ -30,6 +30,12 @@ def _rack_without_position(qs, params):
         yield obj, ""
 
 
+def _no_contact(qs, params):
+    # Contacts on the object itself: NetBox doesn't pass a site's or tenant's contacts on to its devices.
+    for obj in qs.filter(contacts__isnull=True):
+        yield obj, ""
+
+
 def _orphaned_ip(qs, params):
     for obj in qs.filter(assigned_object_id__isnull=True, nat_inside__isnull=True):
         yield obj, ""
@@ -119,6 +125,7 @@ RULE_LIBRARY = {
     "device_no_primary_ip": (_no_primary_ip, {"dcim.device", "virtualization.virtualmachine"},
                              "Object has no primary IPv4 or IPv6 address"),
     "rack_without_position": (_rack_without_position, {"dcim.device"}, "Device in a rack with no U position"),
+    "no_contact": (_no_contact, {"dcim.device", "virtualization.virtualmachine"}, "Object has no contact assigned"),
     "orphaned_ip": (_orphaned_ip, {"ipam.ipaddress"}, "IP address not assigned to an interface"),
     "duplicate_ip": (_duplicate_ip, {"ipam.ipaddress"}, "IP address recorded more than once in the same VRF"),
     "prefix_utilisation": (_prefix_utilisation, {"ipam.prefix"}, "Prefix utilisation at or above a threshold"),

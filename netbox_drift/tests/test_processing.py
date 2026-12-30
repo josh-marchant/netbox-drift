@@ -3,7 +3,7 @@ import datetime
 
 from django.utils import timezone
 
-from dcim.models import Cable, Device, Interface
+from dcim.models import Cable, Device, Interface, Site
 from extras.models import ConfigTemplate
 from utilities.testing import TestCase
 from virtualization.models import Cluster, ClusterType, VirtualMachine, VMInterface
@@ -462,6 +462,44 @@ class ProcessingTests(TestCase):
         self.run_envelope("cfg-ignore", mutate=config,
                           object_types=["device", "interface", "ip_address", "vlan", "config"])
         self.assertFalse(by_check("config-compliance").exists())
+
+    def test_device_without_a_contact(self):
+        from tenancy.models import Contact, ContactAssignment, ContactRole
+
+        rule = ComplianceRule.objects.get(rule="no_contact")
+        self.assertTrue(rule.enabled)
+        contact = Contact.objects.create(name="Network team")
+        role = ContactRole.objects.create(name="Owner", slug="owner")
+        ContactAssignment.objects.create(object=self.fx.sw1, contact=contact, role=role)
+        # A contact on the site doesn't count for its devices, even when the two share a primary key.
+        ContactAssignment.objects.create(object=self.fx.site, contact=contact, role=role)
+        ContactAssignment.objects.create(object=Site.objects.create(pk=self.fx.sw2.pk + 5000, name="S2", slug="s2"),
+                                         contact=contact, role=role)
+        same_pk = Device.objects.create(pk=self.fx.sw2.pk + 5000, name="sw8", site=self.fx.site, role=self.fx.role,
+                                        device_type=self.fx.device_type)
+
+        evaluate_all([rule.pk])
+        found = active(compliance_rule=rule)
+        self.assertEqual(set(found.values_list("netbox_object_id", flat=True)),
+                         set(Device.objects.exclude(pk=self.fx.sw1.pk).values_list("pk", flat=True)))
+        violation = found.get(netbox_object_id=self.fx.sw2.pk)
+        self.assertEqual(violation.message, f"{self.fx.sw2} has no contact assigned.")
+        self.assertEqual(violation.message_parts["headline"], "No contact assigned.")
+
+        # Assigning one, whatever its role, clears it.
+        ContactAssignment.objects.create(object=self.fx.sw2, contact=contact, role=role)
+        evaluate_all([rule.pk])
+        violation.refresh_from_db()
+        self.assertEqual(violation.status, S.RESOLVED)
+        self.assertTrue(active(compliance_rule=rule, netbox_object_id=same_pk.pk).exists())
+
+        # Turned off, it closes what it raised, and an upgrade doesn't turn it back on.
+        from ..engine.catalogue import sync_builtin_checks
+
+        ComplianceRule.objects.filter(pk=rule.pk).update(enabled=False)
+        sync_builtin_checks()
+        evaluate_all()
+        self.assertFalse(active(compliance_rule=rule).exists())
 
     def test_sync_refreshes_wording_and_keeps_choices(self):
         from ..engine.catalogue import sync_builtin_checks
