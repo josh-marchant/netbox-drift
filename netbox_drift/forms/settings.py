@@ -352,6 +352,11 @@ class DriftSettingsForm(forms.ModelForm):
                 initial=rule.fallback_id if rule else None)
             self.truth_rows.append((label, help_text, f"truth_primary_{area}", f"truth_fallback_{area}"))
 
+        # These are laid out in tables, where the column heading isn't tied to the input.
+        for name in (n for row in (*self.role_rows, *self.driver_rows, *self.truth_rows) for n in row
+                     if n in self.fields):
+            self.fields[name].widget.attrs["aria-label"] = self.fields[name].label
+
         for field in self.fields.values():
             widget = field.widget
             if isinstance(widget, forms.CheckboxSelectMultiple):

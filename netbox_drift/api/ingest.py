@@ -223,6 +223,8 @@ class ChunkedOpenView(IngestBaseView):
 
 
 class ChunkedObservationsView(IngestBaseView):
+    """POST: add a batch of observations to an open chunked snapshot."""
+
     def post(self, request, pk):
         snapshot = self.own_snapshot(pk)
         document = _read_json(request)
@@ -232,6 +234,8 @@ class ChunkedObservationsView(IngestBaseView):
 
 
 class ChunkedCommitView(IngestBaseView):
+    """POST: close a chunked snapshot and queue it for processing."""
+
     def post(self, request, pk):
         snapshot = self.own_snapshot(pk)
         with _NoChangeLog():
@@ -241,6 +245,8 @@ class ChunkedCommitView(IngestBaseView):
 
 
 class SnapshotStatusView(IngestBaseView):
+    """GET: a snapshot's status, counts, warnings and errors. DELETE: abort an open snapshot."""
+
     def get(self, request, pk):
         return Response(self.own_snapshot(pk).status_payload())
 

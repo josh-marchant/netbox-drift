@@ -1,4 +1,5 @@
 from django.urls import include, path
+from django.views.generic import RedirectView
 
 from utilities.urls import get_model_urls
 
@@ -16,7 +17,10 @@ def model_urls(prefix, model):
 
 
 urlpatterns = [
-    path("", operations.OverviewView.as_view(), name="overview"),
+    # NetBox highlights every menu link whose address the current one starts with, so no menu page may sit under
+    # another's address. The addresses that did still work.
+    path("", RedirectView.as_view(pattern_name="plugins:netbox_drift:overview", query_string=True)),
+    path("overview/", operations.OverviewView.as_view(), name="overview"),
     # Deviations and their actions
     path("deviations/review/", deviations.DeviationReviewView.as_view(), name="deviation_review"),
     path("deviations/bulk-suppress/", deviations.DeviationBulkSuppressView.as_view(), name="deviation_bulk_suppress"),
@@ -71,6 +75,7 @@ urlpatterns = [
     # Settings
     path("settings/", operations.DriftSettingsView.as_view(), name="settings"),
     path("settings/test-alert/<str:kind>/", operations.SystemAlertTestView.as_view(), name="settings_test_alert"),
-    path("settings/email/", operations.EmailSettingsView.as_view(), name="emailsettings"),
-    path("settings/email/test/", operations.EmailSettingsTestView.as_view(), name="emailsettings_test"),
+    path("settings/email/", RedirectView.as_view(pattern_name="plugins:netbox_drift:emailsettings", query_string=True)),
+    path("email-settings/", operations.EmailSettingsView.as_view(), name="emailsettings"),
+    path("email-settings/test/", operations.EmailSettingsTestView.as_view(), name="emailsettings_test"),
 ]

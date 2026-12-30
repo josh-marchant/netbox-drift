@@ -55,7 +55,7 @@
       <p class="text-muted small">When Drift proposes adding a device, the first pattern that matches its hostname
         pre-selects the role (you can still change it before applying). Patterns are regular expressions and ignore
         case.</p>
-      <table class="table table-sm align-middle mb-0">
+      <div class="table-responsive"><table class="table table-sm align-middle mb-0">
         <thead><tr><th>Hostname contains (pattern)</th><th>Role</th></tr></thead>
         {% for regex_name, role_name in form.role_rows %}
           {% with r=form|getfield:regex_name o=form|getfield:role_name %}
@@ -65,7 +65,7 @@
             </tr>
           {% endwith %}
         {% endfor %}
-      </table>
+      </table></div>
       <div class="form-text">Clear both cells to remove a rule. Save to get more empty rows.</div>
     </div>
   </div>
@@ -78,7 +78,7 @@
         objects the primary hasn't reported in its latest snapshot (or for longer than set below). Other sources' data is
         still collected but ignored for that kind of data. "Any source" keeps the default: every source is checked
         and, when they disagree on a value, the higher priority wins.</p>
-      <table class="table table-sm align-middle">
+      <div class="table-responsive"><table class="table table-sm align-middle">
         <thead><tr><th>Data</th><th>Primary</th><th>Fallback</th></tr></thead>
         {% for label, help_text, primary_name, fallback_name in form.truth_rows %}
           {% with p=form|getfield:primary_name f=form|getfield:fallback_name %}
@@ -89,7 +89,7 @@
             </tr>
           {% endwith %}
         {% endfor %}
-      </table>
+      </table></div>
       {% render_field form.source_stale_days %}
     </div>
   </div>
@@ -102,7 +102,7 @@
         order and the first match wins. This doesn't choose which devices are collected: each data source's scope and
         device filter do that. A device whose platform matches no rule is collected over SNMP only (if it has an SNMP
         credential).</p>
-      <table class="table table-sm align-middle">
+      <div class="table-responsive"><table class="table table-sm align-middle">
         <thead><tr><th>NetBox platform</th><th>or platform pattern</th><th>Collect with</th></tr></thead>
         {% for platform_name, pattern_name, driver_name in form.driver_rows %}
           {% with p=form|getfield:platform_name t=form|getfield:pattern_name d=form|getfield:driver_name %}
@@ -113,7 +113,7 @@
             </tr>
           {% endwith %}
         {% endfor %}
-      </table>
+      </table></div>
       <details>
         <summary>Which driver each NetBox platform gets now</summary>
         <table class="table table-sm mt-2 mb-0">

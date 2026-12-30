@@ -148,7 +148,7 @@
 <div class="row">
   <div class="col col-12">
     <div class="card">
-      <h2 class="card-header">Recent snapshots <a href="{% url 'plugins:netbox_drift:snapshot_list' %}?data_source_id={{ object.pk }}" class="btn btn-sm btn-outline-secondary float-end">All</a></h2>
+      <h2 class="card-header d-flex align-items-center gap-2">Recent snapshots <a href="{% url 'plugins:netbox_drift:snapshot_list' %}?data_source_id={{ object.pk }}" class="btn btn-sm btn-outline-secondary ms-auto">All</a></h2>
       <div class="table-responsive">{% render_table snapshots_table 'inc/table.html' %}</div>
     </div>
   </div>

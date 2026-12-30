@@ -365,7 +365,8 @@ def _snapshot_context(request, instance):
     table.configure(request)
     others = _visible(request, models.Snapshot.objects).filter(
         data_source=instance.data_source, status="completed").exclude(pk=instance.pk).order_by("-started")[:20]
-    context = {"observations_table": table, "type_counts": _type_counts(qs), "other_snapshots": others}
+    context = {"scope_rows": _labelled(instance.scope), "count_rows": _labelled(instance.counts),
+               "observations_table": table, "type_counts": _type_counts(qs), "other_snapshots": others}
     if request.user.has_perm("netbox_drift.view_sshsession"):
         sessions = models.SSHSession.objects.restrict(request.user, "view").filter(in_snapshot=instance)
         count = sessions.count()
@@ -374,6 +375,20 @@ def _snapshot_context(request, instance):
                 limited(sessions.select_related("device", "credential", "data_source"), 50), exclude=("snapshot",))
             context["ssh_session_count"] = count
     return context
+
+
+def _labelled(values):
+    """(label, text) for each entry of a stored JSON object, to show it without JSON."""
+    def text(value):
+        if isinstance(value, bool):
+            return "yes" if value else "no"
+        if isinstance(value, dict):
+            return ", ".join(f"{k}: {text(v)}" for k, v in value.items()) or "none"
+        if isinstance(value, (list, tuple)):
+            return ", ".join(text(v) for v in value) or "none"
+        return "none" if value in (None, "") else str(value)
+
+    return [(key.replace("_", " ").capitalize(), text(value)) for key, value in (values or {}).items()]
 
 
 def _type_counts(observations):

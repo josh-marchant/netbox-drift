@@ -59,8 +59,8 @@
       </div>
     {% endif %}
     <div class="card">
-      <h2 class="card-header">Recipients
-        {% if perms.netbox_drift.add_alertrecipient %}<a href="{% url 'plugins:netbox_drift:alertrecipient_add' %}?rule={{ object.pk }}&return_url={{ object.get_absolute_url }}" class="btn btn-sm btn-primary float-end">Add</a>{% endif %}</h2>
+      <h2 class="card-header d-flex align-items-center gap-2">Recipients
+        {% if perms.netbox_drift.add_alertrecipient %}<a href="{% url 'plugins:netbox_drift:alertrecipient_add' %}?rule={{ object.pk }}&return_url={{ object.get_absolute_url }}" class="btn btn-sm btn-primary ms-auto">Add</a>{% endif %}</h2>
       <div class="table-responsive">{% render_table recipients_table 'inc/table.html' %}</div>
     </div>
   </div>

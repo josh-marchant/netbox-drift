@@ -8,7 +8,7 @@
           <a href="{{ v.url }}" class="btn {% if v.selected %}btn-primary{% else %}btn-outline-secondary{% endif %}"{% if v.selected %} aria-current="page"{% endif %}>{{ v.label }}</a>
         {% endfor %}
       </div>
-      <div class="btn-group btn-group-sm" role="group" aria-label="Show">
+      <div class="btn-group btn-group-sm flex-wrap" role="group" aria-label="Show">
         {% for s in quick.states %}
           <a href="{{ s.url }}" class="btn {% if s.selected %}btn-primary{% else %}btn-outline-secondary{% endif %}"{% if s.selected %} aria-current="true"{% endif %}>
             {{ s.label }} <span class="badge {% if s.selected %}text-bg-light{% else %}text-bg-secondary{% endif %} ms-1">{{ s.count }}</span>
@@ -32,6 +32,8 @@
       {% if quick.view != "rows" %}
         <input type="search" name="q" value="{{ quick.values.q }}" class="form-control form-control-sm" style="max-width: 14rem"
                placeholder="Search objects or messages" aria-label="Search">
+        {# NetBox adds a text input to each select, and Enter only submits a form with several if it has a submit button. #}
+        <button type="submit" class="btn btn-sm btn-outline-primary">Search</button>
       {% elif quick.values.q %}
         <input type="hidden" name="q" value="{{ quick.values.q }}">
       {% endif %}

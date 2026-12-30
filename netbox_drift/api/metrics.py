@@ -49,6 +49,8 @@ def render_metrics(user=None):
 
 
 class MetricsView(APIView):
+    """Prometheus metrics, limited to what the user may view."""
+
     permission_classes = [IsAuthenticated]
 
     def get(self, request):

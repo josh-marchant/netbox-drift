@@ -1996,8 +1996,6 @@ class ComplianceRuleForm(NetBoxModelForm):
     def clean(self):
         super().clean()
         data = self.cleaned_data
-        if data.get("condition_type") == "library" and not data.get("rule"):
-            self.add_error("rule", "Choose a rule from the library.")
         if data.get("condition_type") != "library":
             data["rule"] = ""
         if data.get("rule") == "name_regex":

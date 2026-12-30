@@ -521,7 +521,7 @@ def send_rule_test(rule, user):
         raise ValueError("Your NetBox user has no valid email address.")
     now = timezone.now()
     if rule.mode == AlertModeChoices.DIGEST:
-        deviations = list(rule_queryset(rule).filter(status__in=OPEN_STATES)[:500])
+        deviations = list(rule_queryset(rule).filter(status__in=OPEN_STATES))
         context = digest_context(rule, deviations, rule.last_digest_at or now - datetime.timedelta(days=1), now)
         context.pop("_counts")
         kind = "digest"

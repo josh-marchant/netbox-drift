@@ -7,7 +7,7 @@
 <div class="row">
   <div class="col col-12 col-xl-4">
     <div class="card">
-      <h2 class="card-header">Active deviations by severity <span class="badge text-bg-secondary">{{ total_active }}</span></h2>
+      <h2 class="card-header d-flex align-items-center gap-2">Active deviations by severity <span class="badge text-bg-secondary">{{ total_active }}</span></h2>
       <ul class="list-group list-group-flush">
         {% for value, label, color, count in severity_rows %}
           <li class="list-group-item d-flex justify-content-between"><a href="{% url 'plugins:netbox_drift:deviation_list' %}?severity={{ value }}&active=true">{% badge label bg_color=color %}</a><strong>{{ count }}</strong></li>

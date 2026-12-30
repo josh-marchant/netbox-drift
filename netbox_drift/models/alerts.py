@@ -231,7 +231,9 @@ class AlertRecipient(NetBoxModel):
             RecipientTypeChoices.CONTACT: "contact",
             RecipientTypeChoices.CONTACT_ROLE: "contact_role",
             RecipientTypeChoices.EMAIL: "email",
-        }[self.type]
+        }.get(self.type)
+        if required is None:
+            return  # no type, or an unknown one: the type field has the error
         if not getattr(self, required if required == "email" else f"{required}_id"):
             raise ValidationError({required: "Required for this recipient type."})
         if self.type == RecipientTypeChoices.EMAIL:

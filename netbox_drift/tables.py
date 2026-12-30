@@ -9,7 +9,8 @@ from django.utils.safestring import mark_safe
 from django.utils.text import Truncator
 from django.utils.timesince import timesince, timeuntil
 
-from netbox.tables import NetBoxTable, columns
+from netbox.tables import NetBoxTable as BaseNetBoxTable
+from netbox.tables import columns
 from utilities.query import count_related
 
 from .models import (
@@ -20,6 +21,21 @@ from .models import (
 )
 
 NOTE_PREVIEW = 300  # characters of a deviation's note shown on hover in the list
+
+
+class NetBoxTable(BaseNetBoxTable):
+    """
+    NetBox makes the heading of the row menu column a sort link, though no model has an `actions` field to sort by. It
+    saves the sort for the user before trying it, so following the link once breaks that list for them until cleared.
+    """
+
+    class Meta(BaseNetBoxTable.Meta):
+        pass
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "actions" in self.columns:
+            self.columns["actions"].column.orderable = False
 
 
 class DataSourceTable(NetBoxTable):
@@ -638,7 +654,7 @@ class SSHSessionTable(NetBoxTable):
     data_source = tables.Column(linkify=True)
     device = tables.Column(empty_values=(), order_by=("device_name",))
     credential = tables.Column(empty_values=(), order_by=("credential_name",))
-    snapshot = tables.Column(linkify=True)
+    snapshot = tables.Column(linkify=True, accessor="in_snapshot")
     status = columns.ChoiceFieldColumn()
     purpose = columns.ChoiceFieldColumn()
     command_count = tables.Column(verbose_name="Commands")

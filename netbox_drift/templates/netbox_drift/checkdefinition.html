@@ -117,7 +117,7 @@
 
 <div class="row"><div class="col col-12">
   <div class="card">
-    <h2 class="card-header">Active deviations ({{ open_total }}) <a href="{% url 'plugins:netbox_drift:deviation_list' %}?check_id={{ object.pk }}" class="btn btn-sm btn-outline-secondary float-end">All</a></h2>
+    <h2 class="card-header d-flex align-items-center gap-2">Active deviations ({{ open_total }}) <a href="{% url 'plugins:netbox_drift:deviation_list' %}?check_id={{ object.pk }}" class="btn btn-sm btn-outline-secondary ms-auto">All</a></h2>
     <div class="table-responsive">{% render_table deviations_table 'inc/table.html' %}</div>
   </div>
 </div></div>

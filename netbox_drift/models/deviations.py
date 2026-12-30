@@ -207,6 +207,8 @@ class ComplianceRule(NetBoxModel):
 
         if self.condition_type == ComplianceConditionChoices.LIBRARY:
             if self.rule not in RULE_LIBRARY:
+                if not self.rule:
+                    raise ValidationError({"rule": "Choose a rule from the library."})
                 raise ValidationError({"rule": f"Choose one of: {', '.join(sorted(RULE_LIBRARY))}."})
         elif not self.filter:
             raise ValidationError({"filter": "Filter conditions need at least one filter parameter."})
