@@ -20,14 +20,14 @@ NetBox are compared, and reported when they are gone from Azure. Drift only read
    HTTPS access to `management.azure.com` and `login.microsoftonline.com`, directly or through NetBox's `HTTP_PROXIES`.
 2. Choose how Drift signs in:
    - **A service principal.** In Entra ID, create an app registration with a client secret. In NetBox, add an *Azure
-     service principal* [credential](credentials.md): the username is the *Application (client) ID* and the password is
-     the client secret's **value** (not its ID).
+     service principal* [credential](credentials.md) with the app's *Application (client) ID* and the client secret's
+     **Value** (not its *Secret ID*). Azure only shows the value when you create the secret.
    - **NetBox's own Azure identity.** The managed identity or `AZURE_` settings used for
      [Key Vault](credentials.md#backends). Leave the data source's credential empty.
 3. In Azure, give that account the **Reader** role on each subscription to collect, or on a management group above them.
    It needs no other role.
-4. **Drift → Data Sources → Add**, type *Microsoft Azure*. Pick the credential, enter the tenant (its ID, or a domain
-   such as `example.onmicrosoft.com`), then save. To pick subscriptions from a list, click **Load lists** first.
+4. **Drift → Data Sources → Add**, type *Microsoft Azure*. Pick the credential, enter the *Directory (tenant) ID* (or a
+   domain such as `example.onmicrosoft.com`), then save. To pick subscriptions from a list, click **Load lists** first.
 5. **Test connection** lists the subscriptions it will collect. Then **Run now**.
 
 ## How Azure maps to NetBox

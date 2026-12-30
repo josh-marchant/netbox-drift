@@ -1,4 +1,6 @@
+import json
 import logging
+import re
 import zoneinfo
 
 from django import forms
@@ -8,6 +10,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.urls import NoReverseMatch, reverse
 from django.utils.html import escape, format_html
+from django.utils.safestring import mark_safe
 
 from core.models import ObjectType
 from dcim.models import Device, DeviceRole, Manufacturer, Platform, Region, Site
@@ -50,6 +53,7 @@ from .fields import (
 User = get_user_model()
 logger = logging.getLogger(__name__)
 
+GUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 SECRET_LABELS = {
     "password": "Password",
     "enable_secret": "Enable secret",
@@ -82,6 +86,23 @@ def help_when(field, control, texts):
     field.help_text = "".join(f'<span data-help-when="{control}={values}">{text}</span>'
                               for values, text in texts.items())
     return field
+
+
+def label_when(field, control, labels):
+    """
+    A label that depends on another field's value: label_when(f, "type", {"azure_sp": "Client secret value"}). Any other
+    value has the field's usual label. It changes in the browser (generic/object_edit.html) without redrawing the form,
+    which would empty the secret fields.
+    """
+    rule = {"control": control, "labels": labels, "other": str(field.label)}
+    field.widget.attrs["data-label-when"] = json.dumps(rule)
+    return field
+
+
+def own_labels(field, name, suffix=""):
+    """Label a credential field as each type's own service does (CredentialTypeChoices.OWN_LABELS)."""
+    labels = {t: own[name] + suffix for t, own in CredentialTypeChoices.OWN_LABELS.items() if name in own}
+    return label_when(field, "type", labels) if labels else field
 
 
 def advanced(field):
@@ -582,9 +603,9 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
 
     # Azure: connection
     azure_tenant_id = forms.CharField(
-        required=False, label="Tenant",
-        help_text="The Entra tenant ID (or a domain name such as example.onmicrosoft.com) the service principal "
-                  "belongs to. Not needed when NetBox signs in as itself.")
+        required=False, label="Directory (tenant) ID",
+        help_text="From the app's Overview page in Entra ID, next to its Application (client) ID. A domain name such as "
+                  "example.onmicrosoft.com works too. Not needed when NetBox signs in as itself.")
     azure_subscriptions = forms.MultipleChoiceField(
         required=False, label="Subscriptions",
         help_text="Empty collects every subscription the account can see, including ones added later.")
@@ -1621,9 +1642,14 @@ class CredentialForm(RedrawnForm, NetBoxModelForm):
                 SecretBackendChoices.AZURE_REFERENCE:
                     "Leave blank if it is already in the vault. Anything entered here is written to the vault; "
                     "NetBox keeps no copy."})
+            own_labels(self.fields[name], name)
             types = [t for t, fields in CredentialTypeChoices.SECRET_FIELDS.items() if name in fields]
             writable = [b for b in SecretBackendChoices.values() if b not in SecretBackendChoices.READ_ONLY]
             show_when(self.fields[name], f"type={'|'.join(types)};backend={'|'.join(writable)}")
+        self.fields["password"].help_text = format_html(
+            '<span data-help-when="type={}">From the app\'s Certificates &amp; secrets page: the secret\'s Value, not '
+            "its Secret ID. Azure only shows it when you create the secret. </span>{}",
+            CredentialTypeChoices.AZURE, mark_safe(self.fields["password"].help_text))
         options = self.instance.options or {}
         for key, field_name in self.OPTION_FIELDS.items():
             if key in options:
@@ -1644,9 +1670,11 @@ class CredentialForm(RedrawnForm, NetBoxModelForm):
                              "administrator sets the key in NetBox's configuration.",
             "onepassword_item": "Kept only in a 1Password vault and read when needed. Change it in 1Password.",
             "onepassword_env": "Kept only in a 1Password Environment and read when needed. Change it in 1Password."})
+        own_labels(self.fields["username"], "username")
         self.fields["username"].help_text = format_html(
-            '<span data-help-when="backend={}">Leave empty to use the one in 1Password.</span>',
-            "|".join(SecretBackendChoices.READ_ONLY))
+            '<span data-help-when="type={}">From the app\'s Overview page in Entra ID, under App registrations. Not '
+            'its Object ID. </span><span data-help-when="backend={}">Leave empty to use the one in 1Password.</span>',
+            CredentialTypeChoices.AZURE, "|".join(SecretBackendChoices.READ_ONLY))
         # Choosing a backend redraws the form, so each has its own labels.
         labels = {"onepassword_item": ("Vault", "Item"), "onepassword_env": ("Environment", "Variable")}
         self.fields["vault_name"].label, self.fields["vault_secret_name"].label = labels.get(
@@ -1660,10 +1688,14 @@ class CredentialForm(RedrawnForm, NetBoxModelForm):
                                '{"password": "...", "enable_secret": "..."}.',
             "onepassword_item": "The item to use. Drift reads its username and password, and any fields labelled "
                                 "enable_secret, key_passphrase, community, auth_key, priv_key or api_key."})
+        self.fields["vault_secret_name"].help_text += format_html(
+            '<span data-help-when="type={}"> For Azure, the {} is the client secret value.</span>',
+            CredentialTypeChoices.AZURE, "item's username is the application (client) ID and its password"
+            if current_value(self, "backend") == SecretBackendChoices.ONEPASSWORD_ITEM else "secret in the vault")
         self.fields["vault_secret_version"].label = "Version"
         help_when(self.fields["type"], "type", {
-            CredentialTypeChoices.AZURE: "An app registration. Username: its application (client) ID. Password: a "
-                                         "client secret's value."})
+            CredentialTypeChoices.AZURE: "An app registration in Entra ID with the Reader role on your subscriptions. "
+                                         "Its Directory (tenant) ID goes on the data source, not here."})
         redraw_on_change(self.fields["backend"], never_send=CredentialTypeChoices.ALL_SECRET_FIELDS)
         self.fields["vault_secret_version"].help_text = "Leave empty to always use the latest version."
         self._onepassword_lists()
@@ -1683,6 +1715,7 @@ class CredentialForm(RedrawnForm, NetBoxModelForm):
                 help_text = "Required." if required else "Optional."
             field = self.fields[f"variable_{name}"] = forms.CharField(
                 required=False, label=f"{label} variable", help_text=help_text, initial=saved.get(name, ""))
+            own_labels(field, name, " variable")
             show_when(field, f"type={'|'.join(types)};backend={SecretBackendChoices.ONEPASSWORD_ENVIRONMENT}")
 
     def _onepassword_lists(self):
@@ -1787,6 +1820,16 @@ class CredentialForm(RedrawnForm, NetBoxModelForm):
             for name in (*CredentialTypeChoices.ALL_SECRET_FIELDS, "clear_secrets"):
                 self.cleaned_data[name] = None
         cred_type = self.cleaned_data.get("type")
+        if cred_type == CredentialTypeChoices.AZURE:
+            # Azure shows these IDs side by side, so the wrong one is easily copied.
+            username, password = self.cleaned_data.get("username"), self.cleaned_data.get("password")
+            if username and not GUID.fullmatch(username.strip()):
+                self.add_error("username", "The application (client) ID looks like "
+                                           "00000000-0000-0000-0000-000000000000. "
+                                           "Copy it from the app's Overview page.")
+            if password and GUID.fullmatch(password.strip()):
+                self.add_error("password", "This looks like the Secret ID. Enter the secret's Value instead. If you no "
+                                           "longer have it, create a new client secret in Azure.")
         allowed = set(CredentialTypeChoices.SECRET_FIELDS.get(cred_type, ()))
         supplied = {n for n in CredentialTypeChoices.ALL_SECRET_FIELDS if self.cleaned_data.get(n)}
         extra = supplied - allowed

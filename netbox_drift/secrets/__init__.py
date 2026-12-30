@@ -120,16 +120,19 @@ def test_access(credential):
         return False, str(exc)  # our own wording, never the vault's
     except Exception as exc:  # pragma: no cover - defensive
         return False, f"Unexpected error: {type(exc).__name__}"
-    missing = [f for f in credential.secret_field_names[:1] if not values.get(f)]
+    def named(field):
+        return CredentialTypeChoices.own_label(credential.type, field, field)
+
+    missing = [named(f) for f in credential.secret_field_names[:1] if not values.get(f)]
     if missing:
         return False, f"Secret readable but missing field(s): {', '.join(missing)}"
-    message = f"Secret readable. Fields present: {', '.join(sorted(k for k, v in values.items() if v))}."
+    message = f"Secret readable. Fields present: {', '.join(sorted(named(k) for k, v in values.items() if v))}."
     expires = getattr(credential, "vault_expires_on", None)
     if expires and expires <= timezone.now():
         message += f" It passed its expiry date in the vault on {expires:%Y-%m-%d}, so it may no longer work."
     if credential.backend in SecretBackendChoices.READ_ONLY:
         if credential.type in CredentialTypeChoices.NEEDS_USERNAME:
-            message += " The username comes from " + (
+            message += f" The {credential.username_label[0].lower()}{credential.username_label[1:]} comes from " + (
                 "NetBox." if credential.username else "1Password." if credential.login_username else
                 "neither: enter one in NetBox or add it in 1Password.")
     return True, message

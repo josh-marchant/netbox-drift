@@ -220,7 +220,7 @@ def azure_settings(instance):
         ("Connection", [
             ("Signs in as", {"text": str(instance.credential) if instance.credential_id
                              else "NetBox's own Azure identity"}),
-            ("Tenant", {"text": params.get("tenant_id") or "—"}),
+            ("Directory (tenant) ID", {"text": params.get("tenant_id") or "—"}),
             ("Subscriptions", {"names": [names.get(s, s) for s in params.get("subscriptions") or []],
                                "empty": "All the account can see"}),
         ]),

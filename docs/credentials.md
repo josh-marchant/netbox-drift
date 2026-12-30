@@ -35,7 +35,7 @@ lives (the NetBox database, encrypted, or a vault). Secrets are write-only in th
 | SNMPv2c | community |
 | SNMPv3 auth/priv | auth key, privacy key; *Connection*: authentication protocol (MD5, SHA-1, SHA-256), privacy protocol (AES-128, AES-256, DES), port |
 | Meraki API key / API token | API key |
-| Azure service principal | password: the client secret (the username is the application's client ID) |
+| Azure service principal | client secret value, with the *Application (client) ID* in place of a username. The REST API and imports call them `password` and `username` |
 | vCenter account / HTTP basic | password; HTTP basic *Connection*: port (for a Dell iDRAC's Redfish API, default 443) |
 
 ## Where each credential is used

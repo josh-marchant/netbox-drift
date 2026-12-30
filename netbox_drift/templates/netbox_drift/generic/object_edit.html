@@ -37,6 +37,14 @@
           const values = current(name);
           el.classList.toggle("d-none", !wanted.split("|").some(function (w) { return values.indexOf(w) >= 0; }));
         });
+        // Labels that follow another field's value (forms.models.label_when()).
+        form.querySelectorAll("[data-label-when]").forEach(function (el) {
+          const row = el.closest(".row.mb-3");
+          const label = row && row.querySelector("label");
+          if (!label) return;
+          const rule = JSON.parse(el.dataset.labelWhen);
+          label.textContent = rule.labels[current(rule.control)[0]] || rule.other;
+        });
         form.querySelectorAll(".field-group").forEach(function (group) {
           const rows = group.querySelectorAll(".row.mb-3:not(.drift-advanced-toggle)");
           if (!rows.length) return;

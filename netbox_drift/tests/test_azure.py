@@ -579,6 +579,34 @@ class AzureFormTests(AzureSourceMixin, TestCase):
         self.source.refresh_from_db()
         self.assertEqual(self.source.parameters["subscriptions"], [TEST])
 
+    def test_credential_form_uses_azures_names(self):
+        import json
+
+        add = reverse("plugins:netbox_drift:credential_add")
+        form = self.client.get(add).context["form"]
+        for name, own, usual in (("username", "Application (client) ID", "Username"),
+                                 ("password", "Client secret value", "Password"),
+                                 ("variable_username", "Application (client) ID variable", "Username variable"),
+                                 ("variable_password", "Client secret value variable", "Password variable")):
+            rule = json.loads(form.fields[name].widget.attrs["data-label-when"])
+            self.assertEqual((rule["control"], rule["labels"], rule["other"]), ("type", {"azure_sp": own}, usual))
+        page = self.client.get(self.credential.get_absolute_url())
+        self.assertContains(page, "Application (client) ID")
+        self.assertContains(page, "(Client secret value)")
+        self.assertNotContains(page, ">Username<")
+
+    def test_credential_form_catches_the_wrong_id(self):
+        add = reverse("plugins:netbox_drift:credential_add")
+        base = {"name": "az-new", "type": "azure_sp", "backend": "local", "username": PROD, "password": SECRET}
+        for wrong, field in (({"username": "NetBox Drift Reader"}, "username"), ({"password": TEST}, "password")):
+            response = self.client.post(add, {**base, **wrong})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(list(response.context["form"].errors), [field])
+        self.assertEqual(self.client.post(add, base).status_code, 302)
+        # Other types take any username and password.
+        self.assertEqual(self.client.post(add, {**base, "name": "vc-new", "type": "vcenter", "username": "reader",
+                                                "password": TEST}).status_code, 302)
+
     def test_opening_a_link_never_reads_azure(self):
         add = reverse("plugins:netbox_drift:datasource_add")
         for query in ({"type": "azure"}, {"type": "azure", "credential": self.credential.pk,

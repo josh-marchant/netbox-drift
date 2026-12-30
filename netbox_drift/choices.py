@@ -106,6 +106,12 @@ class CredentialTypeChoices(ChoiceSet):
     NEEDS_USERNAME = (SSH_PASSWORD, SSH_KEY, SNMP_V3, VCENTER, HTTP_BASIC, AZURE)
     ALL_SECRET_FIELDS = ("password", "enable_secret", "private_key", "key_passphrase", "community", "auth_key",
                          "priv_key", "api_key")
+    # What the service itself calls a field, where that isn't what NetBox calls it.
+    OWN_LABELS = {AZURE: {"username": "Application (client) ID", "password": "Client secret value"}}
+
+    @classmethod
+    def own_label(cls, credential_type, field, default):
+        return cls.OWN_LABELS.get(credential_type, {}).get(field, default)
 
 
 class SecretBackendChoices(ChoiceSet):

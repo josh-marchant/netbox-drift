@@ -185,8 +185,7 @@ def sign_in(credential, tenant):
     except Exception as exc:
         raise CollectorError(sanitise(f"Could not read the credential: {exc}")[:300]) from None
     if not (credential.login_username and secret):
-        raise CollectorError("The credential needs the app registration's client ID (username) and client secret "
-                             "(password).")
+        raise CollectorError("The credential needs the app's Application (client) ID and its client secret value.")
     proxies = getattr(settings, "HTTP_PROXIES", None)
     try:
         return ClientSecretCredential(str(tenant), credential.login_username, secret,

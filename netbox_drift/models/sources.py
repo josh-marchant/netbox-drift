@@ -404,6 +404,14 @@ class Credential(NetBoxModel):
         return CredentialTypeChoices.SECRET_FIELDS.get(self.type, ())
 
     @property
+    def username_label(self):
+        return CredentialTypeChoices.own_label(self.type, "username", "Username")
+
+    @property
+    def secret_labels_set(self):
+        return [CredentialTypeChoices.own_label(self.type, name, name) for name in self.secret_fields_set or []]
+
+    @property
     def login_username(self):
         """The username to log in with: NetBox's, or else the one read from the vault with the secret."""
         return self.username or getattr(self, "vault_username", "")
@@ -436,7 +444,8 @@ class Credential(NetBoxModel):
 
     @property
     def vault_variable_rows(self):
-        return [(field.replace("_", " ").capitalize(), name) for field, name in self.vault_variables.items()]
+        return [(CredentialTypeChoices.own_label(self.type, field, field.replace("_", " ").capitalize()), name)
+                for field, name in self.vault_variables.items()]
 
     @property
     def in_vault(self):

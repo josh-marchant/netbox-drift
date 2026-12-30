@@ -8,6 +8,7 @@ No migrations.
   with fixes that add them, compares the ones that are, and reports those gone from Azure. It signs in with a service
   principal (new credential type) or NetBox's own Azure identity, and needs only the Reader role. Uses the existing
   `azure` extra. Tested against simulated Azure replies, not yet a live subscription: see `docs/azure.md`.
+  The credential form uses Azure's own field names, and catches a Secret ID entered instead of the secret's Value.
 - **Changed:** an IP address no longer raises *IP outside any documented prefix* when the same run already reports its
   subnet as an *Undocumented prefix*.
 - **Changed:** in *VM details differ*, the field *vCenter UUID (serial)* is now called *VM UUID (serial)*.
