@@ -152,6 +152,7 @@ def _lower_first(text):
 
 
 def no_fix(text):
+    """Why there's no fix. Its first letter changes case with where it's shown, so don't start it with a name."""
     return {"kind": "no_fix", "text": _cap(text)} if text else None
 
 

@@ -258,6 +258,34 @@ class ScanTests(TestCase):
         ingest_and_process(self.source, envelope)
         self.assertFalse(active("scan-not-responding").exists())
 
+    def test_address_recorded_twice_answers_for_both(self):
+        """The sweep finds addresses, not NetBox records: an address that answers isn't "not responding"."""
+        from ipam.models import VRF
+
+        self.source.parameters = {**self.source.parameters, "missed_scans": 1}
+        self.source.save()
+        vrf = VRF.objects.create(name="Lab")
+        twice = [IPAddress.objects.create(address="10.90.0.4/29", status="active"),
+                 IPAddress.objects.create(address="10.90.0.4/32", status="active"),
+                 IPAddress.objects.create(address="10.90.0.4/29", status="active", vrf=vrf)]
+        # The record that is matched needn't be an active one.
+        IPAddress.objects.create(address="10.90.0.6/32", status="reserved")
+        other = IPAddress.objects.create(address="10.90.0.6/29", status="active", vrf=vrf)
+
+        def missing():
+            return {d.netbox_object for d in active("scan-not-responding")}
+
+        _, envelope = self.scan(pings={"10.90.0.1", "10.90.0.3", "10.90.0.4", "10.90.0.6"})
+        ingest_and_process(self.source, envelope)
+        self.assertEqual(missing(), set())
+        # It stops answering: every active record of it is reported, and resolved when it answers again.
+        _, envelope = self.scan(pings={"10.90.0.1", "10.90.0.3"})
+        ingest_and_process(self.source, envelope)
+        self.assertEqual(missing(), {*twice, other})
+        _, envelope = self.scan(pings={"10.90.0.1", "10.90.0.3", "10.90.0.4", "10.90.0.6"})
+        ingest_and_process(self.source, envelope)
+        self.assertEqual(missing(), set())
+
     def test_by_ip_range(self):
         from .test_dns import ip_range
 

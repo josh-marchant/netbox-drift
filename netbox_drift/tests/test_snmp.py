@@ -230,7 +230,7 @@ class OS10Tests(SimpleTestCase):
                          ("dell_os10", "SVC1234", "S4148F-ON", "10.6.0.6"))
 
     def test_interfaces(self):
-        self.assertNotIn("vlan4094", self.ifs)  # VLT interconnect VLAN
+        self.assertEqual(self.ifs["vlan4094"], {"present": False})  # VLT interconnect VLAN: not compared
         self.assertEqual(self.ifs["ethernet1/1/1"]["mac"], "e8:b2:65:00:00:0f")
         self.assertEqual(self.ifs["ethernet1/1/1"]["mtu"], 1500)
         self.assertFalse(self.ifs["ethernet1/1/2"]["enabled"])

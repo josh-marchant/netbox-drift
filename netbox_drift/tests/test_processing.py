@@ -196,6 +196,23 @@ class ProcessingTests(TestCase):
         self.assertEqual({d.netbox_object for d in missing}, {self.fx.iface(self.fx.sw1, "ethernet1/1/3")})
         self.assertEqual(missing.get().proposed_change["fields"], {"enabled": False})
 
+    def test_documented_vlt_vlan_is_not_missing(self):
+        """OS10's VLAN 4094 interface isn't compared, but it is there: the fix would have disabled it in NetBox."""
+        from ..collectors.parsers import dell
+
+        Interface.objects.create(device=self.fx.sw1, name="vlan4094", type="virtual")
+        data = dell.parse_os10({"interfaces": "Vlan 4094 is up, line protocol is up\nMTU 9216 bytes\n"})
+
+        def vlt(obs):
+            name, info = next(iter(data["interfaces"].items()), (None, None))
+            if name:
+                device = find(obs, "device", serial=self.fx.sw1.serial)
+                obs.append({"type": "interface", "parent": device["ref"], "key": {"name": name}, "data": info})
+
+        self.run_envelope("vlt", mutate=vlt)
+        self.assertFalse(by_check("interface-missing").exists())
+        self.assertFalse(by_check("interface-undocumented").exists())
+
     # Identity -------------------------------------------------------------------------------------------------------
     def test_ambiguous_identity(self):
         Device.objects.create(name="sw1-clone", site=self.fx.site, device_type=self.fx.device_type,
@@ -590,7 +607,7 @@ class ProcessingTests(TestCase):
         unknown = one(netbox_object_id=fx.iface(fx.sw2, "ethernet1/1/2").pk)
         self.assertIsNone(unknown.proposed_change)  # the advertised name wins over sw1's management IP
         self.assertIn("LLDP sees: nowhere-sw", unknown.message)
-        self.assertIn(" · no fix: nowhere-sw isn't in NetBox: add it first", unknown.message)
+        self.assertIn(" · no fix: there's no nowhere-sw in NetBox: add it first", unknown.message)
         self.assertEqual(unknown.message_parts["headline"], "No cable in NetBox")
         mac_only = one(netbox_object_id=fx.iface(fx.sw2, "vlan10").pk).message
         self.assertIn("LLDP sees: only a MAC address (", mac_only)
@@ -602,8 +619,8 @@ class ProcessingTests(TestCase):
                         "data": {"protocol": "lldp", "remote_system": "sw2", "remote_port": "ethernet9/9/9"}})
 
         self.run_envelope("nbr2", mutate=bad_port)
-        self.assertIn(f"LLDP sees: {fx.sw2} ethernet9/9/9 · no fix: {fx.sw2} has no port called ethernet9/9/9 in "
-                      f"NetBox",
+        self.assertIn(f"LLDP sees: {fx.sw2} ethernet9/9/9 · no fix: there's no port called "
+                      f"ethernet9/9/9 on {fx.sw2} in NetBox",
                       by_check("cable-missing").get(netbox_object_id=e3.pk, status__in=S.ACTIVE).message)
 
     def test_config_compliance(self):

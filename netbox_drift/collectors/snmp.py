@@ -380,7 +380,9 @@ def to_device_data(raw):
     present = {n: e for n, e in data["interfaces"].items() if e.get("present") is not False}
     switchports_partial = _switchports(raw, platform, names, present)
     _lags(raw, platform, names, present)
-    data["ips"] = [ip for ip in _ips(raw, names) if ip["interface"] in data["interfaces"]]  # not on dropped ones
+    reserved = f"vlan{OS10_RESERVED_VLAN}" if platform == DELL_OS10_PLATFORM else None
+    data["ips"] = [ip for ip in _ips(raw, names)  # not on interfaces that are left out or not compared
+                   if ip["interface"] in data["interfaces"] and ip["interface"] != reserved]
     data["arp"] = _arp(raw, names)
     data["vlans"] = _vlans(raw, platform)
     data["neighbors"] = _lldp(raw, names, platform)
@@ -455,7 +457,8 @@ def _interfaces(raw, platform, names):
         if platform == CISCO_PLATFORM and _CISCO_HIDDEN.match(name):
             continue
         if platform == DELL_OS10_PLATFORM and name == f"vlan{OS10_RESERVED_VLAN}":
-            continue  # the VLT interconnect VLAN, never documented (the CLI collector drops it too)
+            interfaces[name] = {"present": False}  # the VLT interconnect VLAN: not compared, as in the CLI collector
+            continue
         if _int(oper.get(index)) == OPER_NOT_PRESENT:
             # Unused stacking/breakout ports and empty slots: listed so a documented port isn't reported missing,
             # never reported as undocumented (as the CLI collectors record detached ports).

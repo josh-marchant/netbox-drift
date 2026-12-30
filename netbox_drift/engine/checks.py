@@ -2457,7 +2457,7 @@ class Evaluator:
             remote_port = data.get("remote_port")
             if system:
                 return NeighborMatch(sees=" ".join(str(x) for x in (system, remote_port) if x),
-                                     no_fix=f"{system} isn't in NetBox: add it first")
+                                     no_fix=f"there's no {system} in NetBox: add it first")
             macs = ", ".join(dict.fromkeys(str(x) for x in (data.get("remote_chassis_id"), remote_port) if x))
             return NeighborMatch(sees=f"only a MAC address ({macs})" if macs else "a neighbour with no name",
                                  no_fix="it matches nothing in NetBox")
@@ -2479,8 +2479,8 @@ class Evaluator:
             iface = _only_wired_port(self.matcher.device_interfaces(device).values())
         if iface is None:
             return NeighborMatch(device, sees=f"{device} {port or '(no port name)'}",
-                                 no_fix=f"{device} has no port called {port or '(none)'} in NetBox: add or rename "
-                                        f"the port")
+                                 no_fix=f"there's no port called {port or '(none)'} on {device} in NetBox: add or "
+                                        f"rename the port")
         return NeighborMatch(device, iface)
 
     def _neighbor_device(self, **fields):
@@ -2975,12 +2975,19 @@ class Evaluator:
             return  # without ping, hosts that only answer ping would all look offline
         swept = from_snapshot(scope)
         seen = self.seen("ipam.ipaddress")
-        for ip in documented_ips(self.source, swept, [IPAddressStatusChoices.STATUS_ACTIVE]):
-            if ip.address.version != 4:
+        # A sweep finds addresses, but an answer is matched to one NetBox record. The same address can be recorded
+        # more than once (with another mask or in another VRF), so an answer counts for every record of it.
+        documented = documented_ips(self.source, swept)
+        records = {}
+        for ip in documented:
+            records.setdefault(ip.address.ip, []).append(ip.pk)
+        for ip in documented:
+            if ip.address.version != 4 or ip.status != IPAddressStatusChoices.STATUS_ACTIVE:
                 continue
             key = nb_key(ip)
             self.evaluated_keys.add(key)
-            if ip.pk in seen or not confirmed("ipam.ipaddress", ip.pk):
+            same = records[ip.address.ip]
+            if not seen.isdisjoint(same) or not all(confirmed("ipam.ipaddress", pk) for pk in same):
                 continue
             self.add(Detection(
                 kind=check.kind, object_type="scan_host", key_str=key, name=str(ip), check=check,

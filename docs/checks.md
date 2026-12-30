@@ -174,8 +174,8 @@ When both ends resolve and are free, the deviation carries a **create cable** fi
 one deviation (keyed on the port pair). A neighbour on the same device or stack is reported as a **loop** with no
 fix, also once per pair of ports (`Loop on sw2` / `LLDP links: ethernet1/1/1 ↔ ethernet1/1/2`). Otherwise the
 message says what LLDP/CDP sees, then why there's no fix and what to do first:
-`LLDP sees: sw9 Gi1/0/1` / `No fix: sw9 isn't in NetBox: add it first`; `No fix: sw2 has no port called
-ethernet9/9/9 in NetBox: add or rename the port`; `No fix: that port already has a cable in NetBox: check which
+`LLDP sees: sw9 Gi1/0/1` / `No fix: There's no sw9 in NetBox: add it first`; `No fix: There's no port
+called ethernet9/9/9 on sw2 in NetBox: add or rename the port`; `No fix: that port already has a cable in NetBox: check which
 cable is right`; `LLDP sees: only a MAC address (...)` / `No fix: it matches nothing in NetBox`; or for a server NIC
 that sends LLDP itself, `LLDP sees: ESX-02 adapter vmnic7 (MAC ...)` / `No fix: that adapter isn't tied to a
 NetBox port yet…` (resolve its *Server NIC not tied to a NetBox port* deviation first).

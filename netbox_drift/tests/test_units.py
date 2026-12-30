@@ -580,12 +580,14 @@ Te4/0/1                   N/A     N/A  Detach  N/A
 
     def test_os10_breakout_settings_and_reserved_vlan(self):
         """'interface breakout 1/1/25 map 100g-1x' isn't an interface; VLAN 4094 is OS10's VLT interconnect VLAN."""
-        config = OS10_CONFIG + "\ninterface breakout 1/1/25 map 100g-1x\n!\ninterface vlan4094\n no shutdown\n!\n"
+        config = OS10_CONFIG + "\ninterface breakout 1/1/25 map 100g-1x\n!\ninterface vlan4094\n no shutdown\n ip address 192.0.2.1/30\n!\n"
         data = dell.parse_os10({"version": OS10_VERSION, "inventory": OS10_INVENTORY, "config": config,
                                 "status": OS10_STATUS, "lldp": OS10_LLDP, "arp": OS10_ARP})
         self.assertFalse([n for n in data["interfaces"] if "breakout" in n.lower()])
         self.assertNotIn(4094, data["vlans"])
-        self.assertNotIn("vlan4094", data["interfaces"])
+        self.assertNotIn("vlan4094", [ip["interface"] for ip in data["ips"]])
+        # Listed as there but not compared, so that one documented in NetBox isn't reported as not seen.
+        self.assertEqual(data["interfaces"]["vlan4094"], {"present": False})
         self.assertTrue(data["interfaces"])  # the real interfaces are still there
 
     def test_stack_unit_one_name(self):

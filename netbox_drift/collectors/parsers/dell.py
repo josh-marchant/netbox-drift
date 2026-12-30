@@ -257,7 +257,8 @@ def parse_os10_show_interface(text):
     return interfaces
 
 
-# OS10 reserves VLAN 4094 for the VLT interconnect: it appears on VLT peers but is never documented in NetBox.
+# OS10 reserves VLAN 4094 for the VLT interconnect: it appears on VLT peers and is rarely documented, so it is never
+# compared or reported. Its interface is still listed as there: NetBox may have it, and it isn't missing.
 OS10_RESERVED_VLAN = 4094
 
 
@@ -352,7 +353,10 @@ def parse_os10(outputs):
             elif record["untagged"] is not None:
                 entry.update(mode="access", untagged_vlan=record["untagged"], tagged_vlans=[])
     data["vlans"].pop(OS10_RESERVED_VLAN, None)
-    data["interfaces"].pop(f"vlan{OS10_RESERVED_VLAN}", None)
+    reserved = f"vlan{OS10_RESERVED_VLAN}"
+    if reserved in data["interfaces"]:
+        data["interfaces"][reserved] = {"present": False}
+        data["ips"] = [ip for ip in data["ips"] if ip["interface"] != reserved]
     # Interface coverage is complete only when every interface (including VLAN and management interfaces) was listed.
     data["facts"]["interfaces_complete"] = bool(config) or bool(detail)
 
