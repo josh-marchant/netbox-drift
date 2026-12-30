@@ -137,9 +137,17 @@ The built-in rules (enable the ones you want):
 | Active device without primary IP | `dcim.device` | `device_no_primary_ip` | low | yes |
 | Device in rack without position | `dcim.device` | `rack_without_position` | low | yes |
 | Orphaned IP address | `ipam.ipaddress` | `orphaned_ip` | info | no |
+| IP address recorded more than once | `ipam.ipaddress` | `duplicate_ip` | low | yes |
 | Prefix over utilisation threshold | `ipam.prefix` | `prefix_utilisation` | medium | yes |
 | Device naming convention | `dcim.device` | `name_regex` | info | no |
 | Required custom fields empty | `dcim.device` | `required_custom_fields` | low | no |
+
+*IP address recorded more than once* finds an address that NetBox itself holds twice in the same VRF, whatever the masks
+(`10.0.0.11/16` and `10.0.0.11/32`). It raises one deviation per address, on the copy that looks spare, and lists every
+copy with where it's assigned and whether it's a primary or out-of-band IP. Addresses whose copies all have a shared
+role (VIP, VRRP, anycast and so on) are left out. There is no fix: delete the copy you don't need in NetBox. To stop
+new ones, turn on `ENFORCE_GLOBAL_UNIQUE`, or *Enforce unique space* on the VRF. The *Duplicate IP observed* check is
+different: it finds one address in use on several devices.
 
 Compliance rules use either a vetted rule library (no user Python is ever executed) or a NetBox filter set where
 matching objects are violations. The filter is written the way it appears after `?` in the NetBox list URL (or the

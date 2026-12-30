@@ -635,6 +635,10 @@ BUILTIN_COMPLIANCE_RULES = [
       message="{object} is not assigned to any interface.", enabled=False,
       short="Not assigned to any interface.",
       description="An IP address isn't assigned to any interface."),
+    F(name="IP address recorded more than once", model="ipam.ipaddress", rule="duplicate_ip", severity="low",
+      message="{object} is recorded more than once: {detail}.", short="Recorded more than once: {detail}",
+      description="NetBox has the same IP address more than once in one VRF, for example with different masks. "
+                  "Delete the copies that aren't needed."),
     F(name="Prefix over utilisation threshold", model="ipam.prefix", rule="prefix_utilisation", severity="medium",
       parameters={"threshold": 90}, message="{object} is {detail}% utilised.",
       short="{detail}% utilised (threshold {threshold}%).", emphasis="{detail}%",

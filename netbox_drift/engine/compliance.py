@@ -35,6 +35,55 @@ def _orphaned_ip(qs, params):
         yield obj, ""
 
 
+def _duplicate_ip(qs, params):
+    """
+    The same host address held more than once in one VRF (or in none), whatever the masks. One result per address, on
+    the copy that looks spare. Roles that share an address (VIP, VRRP, anycast...) are left out, as NetBox does.
+    """
+    from django.contrib.contenttypes.prefetch import GenericPrefetch
+    from django.db.models import Count, TextField
+    from django.db.models.functions import Cast
+
+    from dcim.models import Device, Interface
+    from ipam.constants import IPADDRESS_ROLES_NONUNIQUE
+    from ipam.lookups import Host
+    from ipam.models import IPAddress
+    from virtualization.models import VirtualMachine, VMInterface
+
+    # By primary key: the rule's filter may join other tables, which would count an address more than once.
+    addresses = IPAddress.objects.filter(pk__in=qs.order_by().values("pk")).annotate(
+        host_text=Cast(Host("address"), TextField()))
+    repeated = {(row["vrf"], row["host_text"]) for row in addresses.order_by().values("vrf", "host_text")
+                .annotate(copies=Count("pk")).filter(copies__gt=1)}
+    if not repeated:
+        return
+    groups = {}
+    owners = [model.objects.select_related(*(f"{root}{path}" for path in ("", "__site", "__tenant", "__role")))
+              for model, root in ((Interface, "device"), (VMInterface, "virtual_machine"))]
+    for ip in addresses.filter(host_text__in={host for _, host in repeated}).select_related("vrf").prefetch_related(
+            GenericPrefetch("assigned_object", owners)):
+        if (ip.vrf_id, ip.host_text) in repeated:
+            groups.setdefault((ip.vrf_id, ip.host_text), []).append(ip)
+    groups = [ips for ips in groups.values() if any(ip.role not in IPADDRESS_ROLES_NONUNIQUE for ip in ips)]
+
+    ids = [ip.pk for ips in groups for ip in ips]
+    used = {}
+    for model, field, label in ((Device, "primary_ip4", "primary IP"), (Device, "primary_ip6", "primary IP"),
+                                (Device, "oob_ip", "out-of-band IP"), (VirtualMachine, "primary_ip4", "primary IP"),
+                                (VirtualMachine, "primary_ip6", "primary IP")):
+        used.update(dict.fromkeys(model.objects.filter(**{f"{field}__in": ids}).values_list(field, flat=True), label))
+
+    def describe(ip):
+        owner = ip.assigned_object
+        root = getattr(owner, "device", None) or getattr(owner, "virtual_machine", None)
+        where = " ".join(str(x) for x in (root, owner) if x is not None) or "not assigned"
+        return f"{ip} ({where}{', ' + used[ip.pk] if ip.pk in used else ''})"
+
+    for ips in groups:
+        spare = min(ips, key=lambda ip: (ip.pk in used, ip.assigned_object is not None, -ip.pk))
+        yield spare, ", ".join(describe(ip) for ip in sorted(ips, key=lambda ip: (ip.address.prefixlen, ip.pk)))
+
+
 def _prefix_utilisation(qs, params):
     threshold = float(params.get("threshold", 90))
     for obj in qs.exclude(status="container") if params.get("exclude_containers", True) else qs:
@@ -71,6 +120,7 @@ RULE_LIBRARY = {
                              "Object has no primary IPv4 or IPv6 address"),
     "rack_without_position": (_rack_without_position, {"dcim.device"}, "Device in a rack with no U position"),
     "orphaned_ip": (_orphaned_ip, {"ipam.ipaddress"}, "IP address not assigned to an interface"),
+    "duplicate_ip": (_duplicate_ip, {"ipam.ipaddress"}, "IP address recorded more than once in the same VRF"),
     "prefix_utilisation": (_prefix_utilisation, {"ipam.prefix"}, "Prefix utilisation at or above a threshold"),
     "name_regex": (_name_regex, None, "Name does not match a regular expression"),
     "required_custom_fields": (_required_custom_fields, None, "Required custom fields are empty"),

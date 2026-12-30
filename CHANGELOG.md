@@ -15,6 +15,8 @@ New:
   by address** is there too. It replaces the Onboarding menu.
 - **Deviations list:** opens on *Needs attention*, which leaves out acknowledged deviations, and shows the status,
   assignee and latest note.
+- New compliance rule, on by default: **IP address recorded more than once** in the same VRF, for example as both a /16
+  and a /32.
 - No alert emails about a new device or VM for its first 24 hours, while its fixes are reviewed
   (`new_object_quiet_hours`). That it isn't in NetBox is still reported.
 - Works on NetBox 4.6 and 4.7 as well as 4.5. To apply fixes to a branch, use netbox-branching 1.1.3 on NetBox 4.5 and

@@ -7,17 +7,20 @@ from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from core.models import ObjectType
 from dcim.models import Device, Interface, Manufacturer, ModuleBay, ModuleType, Site
-from ipam.models import VRF, IPAddress
+from ipam.models import VRF, FHRPGroup, IPAddress
 from utilities.testing import TestCase
 from virtualization.models import Cluster, ClusterGroup, ClusterType, VirtualMachine, VMInterface
 
 from ..choices import DeviationStatusChoices as S
 from ..engine import coverage
+from ..engine.catalogue import sync_builtin_checks
 from ..engine.checks import Evaluator, InvalidFilter, strict_filter
-from ..engine.compliance import evaluate_all, render_message
+from ..engine.compliance import evaluate_all, evaluate_rule, render_message
 from ..engine.matching import Matcher
 from ..models import CheckDefinition, ComplianceRule, Deviation, Observation
 from .utils import Fixtures, device_envelope, drift_settings, find, ingest_and_process, make_source
@@ -99,6 +102,93 @@ class ComplianceSafetyTests(TestCase):
         for params in ({"cf_removed": ["x"]}, {"filter_id": ["999999"]}, {"site": ["gone"]}):
             with self.assertRaises(InvalidFilter, msg=params):
                 run(params)
+
+
+@drift_settings()
+class DuplicateRecordTests(TestCase):
+    """The rule for an address that NetBox holds more than once."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.fx = Fixtures()  # sw1's primary IP is 10.10.0.1/24, on vlan10
+        cls.port = cls.fx.iface(cls.fx.sw1, "vlan10")
+        sync_builtin_checks()
+        cls.rule = ComplianceRule.objects.get(rule="duplicate_ip")
+
+    def add(self, address, **kwargs):
+        return IPAddress.objects.create(address=address, status="active", **kwargs)
+
+    def found(self):
+        evaluate_all([self.rule.pk])
+        return list(active(compliance_rule=self.rule))
+
+    def test_same_address_with_another_mask(self):
+        self.assertEqual(self.found(), [])
+        spare = self.add("10.10.0.1/32", assigned_object=self.port)
+        deviation, = self.found()
+        self.assertEqual(deviation.netbox_object, spare)
+        self.assertEqual(deviation.device, self.fx.sw1)
+        self.assertIsNone(deviation.proposed_change)  # which one goes is a person's decision
+        detail = "10.10.0.1/24 (sw1 vlan10, primary IP), 10.10.0.1/32 (sw1 vlan10)"
+        self.assertEqual(deviation.message, f"10.10.0.1/32 is recorded more than once: {detail}.")
+        self.assertEqual(deviation.message_parts["headline"], f"Recorded more than once: {detail}")
+        IPAddress.objects.get(pk=spare.pk).delete()
+        self.assertEqual(self.found(), [])
+
+    def test_one_deviation_per_address_on_the_copy_least_used(self):
+        self.fx.sw2.oob_ip = self.add("10.10.0.1/32", assigned_object=self.fx.iface(self.fx.sw2, "vlan10"))
+        self.fx.sw2.save()
+        self.add("10.10.0.1/25", assigned_object=self.port)
+        unassigned = self.add("10.10.0.1/26")
+        deviation, = self.found()
+        self.assertEqual(deviation.netbox_object, unassigned)
+        self.assertIn("10.10.0.1/26 (not assigned)", deviation.message)
+        self.assertIn("10.10.0.1/32 (sw2 vlan10, out-of-band IP)", deviation.message)
+
+    def test_each_vrf_is_separate(self):
+        vrf, other = VRF.objects.create(name="Lab"), VRF.objects.create(name="Guest")
+        self.add("10.10.0.1/24", vrf=vrf)
+        self.add("10.10.0.1/24", vrf=other)
+        self.assertEqual(self.found(), [])
+        again = self.add("10.10.0.1/32", vrf=vrf)
+        self.assertEqual([d.netbox_object for d in self.found()], [again])
+
+    def test_shared_roles(self):
+        self.add("10.10.0.9/24", role="vip")
+        self.add("10.10.0.9/32", role="vrrp")
+        self.assertEqual(self.found(), [])
+        self.add("10.10.0.9/25")
+        self.assertEqual(len(self.found()), 1)
+
+    def test_owners_without_a_device(self):
+        cluster = Cluster.objects.create(name="Lab", type=ClusterType.objects.create(name="Lab", slug="lab"))
+        vm = VirtualMachine.objects.create(name="app-01", cluster=cluster)
+        self.add("10.10.0.7/24", assigned_object=VMInterface.objects.create(virtual_machine=vm, name="eth0"))
+        self.add("10.10.0.7/32", assigned_object=FHRPGroup.objects.create(protocol="vrrp2", group_id=7))
+        deviation, = self.found()
+        self.assertIn("10.10.0.7/24 (app-01 eth0)", deviation.message)
+        self.assertIn("10.10.0.7/32 (VRRPv2: 7", deviation.message)
+
+    def test_the_rules_filter_applies(self):
+        self.add("10.10.0.1/32", dns_name="spare.example.com")
+        self.rule.filter = {"mask_length": ["24"]}
+        self.rule.save()
+        self.assertEqual(self.found(), [])
+
+    def test_queries_do_not_grow_with_the_duplicates(self):
+        def queries():
+            with CaptureQueriesContext(connection) as captured:
+                found = len(list(evaluate_rule(self.rule)))
+            return found, len(captured)
+
+        self.add("10.10.0.1/32", assigned_object=self.port)
+        one = queries()
+        for n in range(20, 30):
+            self.add(f"10.10.0.{n}/24", assigned_object=self.port)
+            self.add(f"10.10.0.{n}/32", assigned_object=self.fx.iface(self.fx.sw2, "vlan10"))
+        many = queries()
+        self.assertEqual((one[0], many[0]), (1, 11))
+        self.assertLessEqual(many[1], one[1] + 2)
 
 
 @drift_settings()
