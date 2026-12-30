@@ -9,6 +9,7 @@ app_name = "netbox_drift-api"
 router = NetBoxRouter()
 router.register("data-sources", views.DataSourceViewSet)
 router.register("site-mappings", views.SiteMappingViewSet)
+router.register("virtual-networks", views.VNetMappingViewSet)
 router.register("relation-rules", views.RelationRuleViewSet)
 router.register("dns-domain-rules", views.DnsDomainRuleViewSet)
 router.register("identities", views.ObjectIdentityViewSet)

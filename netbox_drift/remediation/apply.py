@@ -784,7 +784,11 @@ def _create_children(vm, children, primary, user):
         for ip_spec in spec.get("children") or []:
             fields = dict(ip_spec.get("fields") or {})
             address = fields.pop("address")
-            existing = list(IPAddress.objects.filter(address__net_host=address.split("/")[0])[:2])
+            existing = IPAddress.objects.filter(address__net_host=address.split("/")[0])
+            if "vrf" in fields:  # the same address in another VRF is a different one; an unused one can be put in it
+                existing = existing.filter(vrf=fields["vrf"]) if existing.filter(vrf=fields["vrf"]).exists() else \
+                    existing.filter(vrf__isnull=True, assigned_object_id__isnull=True)
+            existing = list(existing[:2])
             if len(existing) > 1:
                 skipped.append(f"{address} (several in NetBox)")
                 continue

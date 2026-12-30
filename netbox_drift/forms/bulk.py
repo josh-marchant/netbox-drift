@@ -3,16 +3,17 @@ from django import forms
 from django.core.exceptions import NON_FIELD_ERRORS
 
 from dcim.models import Site
+from ipam.models import VRF
 from netbox.forms import NetBoxModelBulkEditForm, NetBoxModelImportForm
 from utilities.forms import add_blank_choice
-from utilities.forms.fields import CSVChoiceField, CSVModelChoiceField
+from utilities.forms.fields import CSVChoiceField, CSVModelChoiceField, DynamicModelChoiceField
 from utilities.forms.rendering import FieldSet
 
 from ..choices import (
     AlertModeChoices, DataSourceTypeChoices, DeviationKindChoices, ObservationTypeChoices, ScheduleTypeChoices,
     SeverityChoices,
 )
-from ..models import AlertRule, CheckDefinition, ComplianceRule, DataSource, SiteMapping, Suppression
+from ..models import AlertRule, CheckDefinition, ComplianceRule, DataSource, SiteMapping, Suppression, VNetMapping
 from ..secrets.targets import check_data_source
 from .models import check_credential_target
 
@@ -102,6 +103,13 @@ class DataSourceBulkEditForm(NetBoxModelBulkEditForm):
     timeout = forms.IntegerField(required=False, min_value=5, max_value=900, label="Command timeout (s)")
     fieldsets = (FieldSet("enabled", "priority", "authoritative"), FieldSet("login_timeout", "timeout", name="Timeouts"))
     nullable_fields = ()
+
+
+class VNetMappingBulkEditForm(NetBoxModelBulkEditForm):
+    model = VNetMapping
+    vrf = DynamicModelChoiceField(queryset=VRF.objects.all(), required=False, label="VRF")
+    fieldsets = (FieldSet("vrf"),)
+    nullable_fields = ("vrf",)
 
 
 class SuppressionBulkEditForm(NetBoxModelBulkEditForm):

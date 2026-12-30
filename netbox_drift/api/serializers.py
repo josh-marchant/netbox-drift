@@ -15,7 +15,7 @@ from ..models import (
     Deviation, DeviationEvent, DriftSettings, EmailSettings, NotificationLog, Observation, RemediationRun,
     DnsDomainRule, ObjectIdentity,
     RelationRule, SiteMapping, Snapshot, SourceOfTruth, SSHCommand, SSHSession, Suppression,
-    SystemAlertIssue,
+    SystemAlertIssue, VNetMapping,
 )
 from ..secrets import targets
 
@@ -122,6 +122,17 @@ class SiteMappingSerializer(NetBoxModelSerializer):
         fields = ("id", "url", "display", "data_source", "external_id", "external_name", "site", "tags",
                   "custom_fields", "created", "last_updated")
         brief_fields = ("id", "url", "display", "external_id", "site")
+
+
+class VNetMappingSerializer(NetBoxModelSerializer):
+    url = _url("vnetmapping")
+
+    class Meta:
+        model = VNetMapping
+        fields = ("id", "url", "display", "data_source", "external_id", "external_name", "address_spaces", "vrf",
+                  "tags", "custom_fields", "created", "last_updated")
+        read_only_fields = ("external_name", "address_spaces")  # from Azure
+        brief_fields = ("id", "url", "display", "external_id", "vrf")
 
 
 class RelationRuleSerializer(NetBoxModelSerializer):

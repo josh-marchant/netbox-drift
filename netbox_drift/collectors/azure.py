@@ -7,7 +7,7 @@ or, without a credential, as NetBox's own Azure identity: the one used for Key V
 
 In NetBox terms each Azure region is a cluster, named as Azure shows it ("UK South"). VMs are identified by their vmId,
 NICs are VM interfaces, managed disks are virtual disks, a VNet's address spaces are container prefixes and its subnets
-are active prefixes.
+are active prefixes. They, and the VMs' private addresses, are in the VRF chosen for the VNet (models.VNetMapping).
 
 Something that couldn't be read is never reported as gone. Without a subscription's VMs or VNets, or with a
 subscription missing that an earlier run read, the run fails. Other gaps (NICs, disks, public IPs, sizes) leave those
@@ -300,6 +300,12 @@ def networks_in(values):
     return found
 
 
+def vnet_networks(vnet):
+    """(address spaces, [(subnet name, its networks)]) of a virtual network."""
+    return networks_in((props(vnet).get("addressSpace") or {}).get("addressPrefixes")), \
+        [(str(s.get("name") or ""), subnet_networks(s)) for s in props(vnet).get("subnets") or []]
+
+
 def subnet_networks(subnet):
     """A subnet's networks: one, or (dual stack) a list."""
     return networks_in(props(subnet).get("addressPrefixes") or [props(subnet).get("addressPrefix")])
@@ -350,6 +356,8 @@ class AzureCollector(Collector):
         self.clusters = []
         self.excluded_vms, self.excluded_prefixes, self.excluded_ips = set(), set(), set()
         self.partial_types = set()
+        self.vrfs = {}  # virtual network's resource ID -> name of the VRF it's mapped to
+        self.mapped_networks = set()  # the ranges of those virtual networks
 
     @staticmethod
     def time_limit(source):
@@ -500,7 +508,42 @@ class AzureCollector(Collector):
                                                    "Microsoft.Compute/virtualMachines", COMPUTE_API) or []
             raw["other_vnets"] += self._optional(sub, "virtual networks", effect,
                                                  "Microsoft.Network/virtualNetworks", NETWORK_API) or []
+        self._keep_mappings(raw)
         return raw
+
+    def _keep_mappings(self, raw):
+        """List the virtual networks on the source's page, where each can be given a VRF (plugin data only)."""
+        from ..models import VNetMapping
+
+        known = {m.external_id: m for m in VNetMapping.objects.filter(data_source=self.source)}
+        for sub, vnet in raw["vnets"]:
+            values = {"external_name": f"{self.subscriptions[sub]}/{vnet.get('name') or ''}"[:200],
+                      "address_spaces": vnet_networks(vnet)[0]}
+            mapping = known.get(lower_id(vnet.get("id")))
+            if mapping is None:
+                VNetMapping.objects.create(data_source=self.source, external_id=lower_id(vnet.get("id")), **values)
+            elif any(getattr(mapping, name) != value for name, value in values.items()):
+                for name, value in values.items():
+                    setattr(mapping, name, value)
+                mapping.save(update_fields=list(values))
+
+    def _read_mappings(self, raw):
+        from ..models import VNetMapping
+
+        self.vrfs = {m.external_id: m.vrf.name for m in VNetMapping.objects.filter(
+            data_source=self.source, vrf__isnull=False).select_related("vrf")}
+        self.mapped_networks = set()
+        for _, vnet in raw["vnets"]:
+            if lower_id(vnet.get("id")) in self.vrfs:
+                space, inside = vnet_networks(vnet)
+                self.mapped_networks.update(map(ipaddress.ip_network, [*space, *(n for _, f in inside for n in f)]))
+
+    def _vrf_key(self, vrf, clash):
+        """
+        The VRF part of an observation's key. Without a VRF nothing is said, and a record in any VRF will do; unless a
+        virtual network with a VRF uses the same range (`clash`), whose records must not be taken for this one's.
+        """
+        return {"vrf": vrf} if vrf or clash else {}
 
     def _regions(self, subscription):
         try:
@@ -549,6 +592,7 @@ class AzureCollector(Collector):
     def to_observations(self, raw):
         self.excluded_vms, self.excluded_prefixes, self.excluded_ips = set(), set(), set()
         self.partial_types = set()
+        self._read_mappings(raw)
         prefixes = self._prefixes(raw)  # always: it works out what the filters leave out
         observations = prefixes if self.collect_vnets else []
         if self.collect_vms:
@@ -556,44 +600,46 @@ class AzureCollector(Collector):
         return observations
 
     def _prefixes(self, raw):
-        spaces, subnets, networks_of = {}, {}, {}
+        spaces, subnets, networks_of = {}, {}, {}  # by (VRF name or "", network)
         for sub, vnet in raw["vnets"]:
             name = str(vnet.get("name") or "")
-            inside = [(str(s.get("name") or ""), subnet_networks(s)) for s in props(vnet).get("subnets") or []]
-            space = networks_in((props(vnet).get("addressSpace") or {}).get("addressPrefixes"))
+            space, inside = vnet_networks(vnet)
+            vrf = self.vrfs.get(lower_id(vnet.get("id")), "")
             if not self._place_passes(vnet, raw["regions"], self.subscriptions[sub]):
                 self.excluded_prefixes.update(space, *(n for _, n in inside))
                 continue
             for network in space:
-                spaces.setdefault(network, []).append(name)
+                spaces.setdefault((vrf, network), []).append(name)
             for subnet, found in inside:
                 for network in found:
-                    subnets.setdefault(network, []).append(f"{name} / {subnet}")
+                    subnets.setdefault((vrf, network), []).append(f"{name} / {subnet}")
             for network in {*space, *(n for _, found in inside for n in found)}:
-                networks_of.setdefault(network, []).append(name)
+                networks_of.setdefault((vrf, network), []).append(name)
         for vnet in raw["other_vnets"]:
-            self.excluded_prefixes.update(networks_in((props(vnet).get("addressSpace") or {}).get("addressPrefixes")),
-                                          *(subnet_networks(s) for s in props(vnet).get("subnets") or []))
-        self.excluded_prefixes -= set(networks_of)
+            space, inside = vnet_networks(vnet)
+            self.excluded_prefixes.update(space, *(n for _, n in inside))
+        self.excluded_prefixes -= {network for _, network in networks_of}
         shared = {n: names for n, names in networks_of.items() if len(names) > 1}
         if shared and self.collect_vnets:
-            ranges = [f"{n} ({', '.join(sorted(names)[:5])}{', ...' if len(names) > 5 else ''})"
-                      for n, names in sorted(shared.items())]
+            ranges = [f"{n}{f' in VRF {vrf}' if vrf else ''} ({', '.join(sorted(names)[:5])}{', ...' if len(names) > 5 else ''})"
+                      for (vrf, n), names in sorted(shared.items())]
             shown = ranges[:1]
             for text in ranges[1:]:
-                if len("; ".join([*shown, text])) > 400:  # a warning holds 500 characters
+                if len("; ".join([*shown, text])) > 280:  # a warning holds 500 characters
                     break
                 shown.append(text)
             more = f"; and {len(ranges) - len(shown)} more" if len(ranges) > len(shown) else ""
-            self._warn(f"Used by more than one virtual network, and reported once: {'; '.join(shown)}{more}")
+            self._warn(f"Used by more than one virtual network, and reported once: {'; '.join(shown)}{more}. To tell "
+                       f"them apart, give them different VRFs on the data source's Virtual networks tab.")
         observations = []
-        for network in sorted({*spaces, *subnets}, key=lambda n: (ipaddress.ip_network(n).version,
-                                                                  ipaddress.ip_network(n))):
+        for vrf, network in sorted({*spaces, *subnets}, key=lambda n: (ipaddress.ip_network(n[1]).version,
+                                                                       ipaddress.ip_network(n[1]), n[0])):
             # A subnet that takes up a whole address space is the more useful of the two.
-            where = subnets.get(network)
+            where = subnets.get((vrf, network))
             description = ", ".join(sorted(where)) if where else \
-                f"VNet {', '.join(sorted(spaces[network]))}"
-            observations.append({"type": "prefix", "key": {"prefix": network},
+                f"VNet {', '.join(sorted(spaces[vrf, network]))}"
+            clash = ipaddress.ip_network(network) in self.mapped_networks
+            observations.append({"type": "prefix", "key": {"prefix": network, **self._vrf_key(vrf, clash)},
                                  "data": {"status": "active" if where else "container",
                                           "description": description[:200]}})
         return observations
@@ -717,14 +763,17 @@ class AzureCollector(Collector):
                 unread["ips"].append(f"{vm_name} ({name})")
                 self.partial_types.add("ip_address")
                 continue
-            observations += [{"type": "ip_address", "parent": nref, "key": {"address": a}, "data": {}}
+            observations += [{"type": "ip_address", "parent": nref, "key": a, "data": {}}
                              for a in addresses]
             if main and (is_primary or len(attached) == 1):
                 primary = main
         return observations, primary
 
     def _addresses(self, configs, public_ips, subnets):
-        """(addresses, the main private one) of an adapter, or (None, "") when one of them isn't fully known."""
+        """
+        (addresses as observation keys, the main private one) of an adapter, or (None, "") when one of them isn't fully
+        known. Public addresses are the same everywhere, so they have no VRF.
+        """
         addresses, main = [], ""
         for config in configs:
             details = props(config)
@@ -739,7 +788,9 @@ class AzureCollector(Collector):
                 if network is None:
                     return None, ""  # a VNet the account can't read: the mask isn't known
                 address = f"{host}/{network.prefixlen}"
-                addresses.append(address)
+                vrf = self.vrfs.get(ref_id(details.get("subnet")).partition("/subnets/")[0], "")
+                clash = any(n.version == host.version and host in n for n in self.mapped_networks)
+                addresses.append({"address": address, **self._vrf_key(vrf, clash)})
                 if host.version == 4 and (details.get("primary") or not main):
                     main = address
             public = ref_id(details.get("publicIPAddress"))
@@ -750,10 +801,10 @@ class AzureCollector(Collector):
                 if value:
                     host = ipaddress.ip_address(str(value))
                     if self.params.get("collect_public_ips", True):
-                        addresses.append(f"{host}/{host.max_prefixlen}")
+                        addresses.append({"address": f"{host}/{host.max_prefixlen}"})
                     else:
                         self.excluded_ips.add(str(host))
-        return list(dict.fromkeys(addresses)), main
+        return [a for i, a in enumerate(addresses) if a not in addresses[:i]], main
 
     def scope(self):
         types = (["cluster", "virtual_machine", "vm_interface", "virtual_disk", "ip_address"]

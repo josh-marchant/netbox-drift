@@ -15,7 +15,7 @@ from ..models import (
     Deviation, DeviationEvent, DriftSettings, EmailSettings, NotificationLog, Observation, RemediationRun,
     DnsDomainRule, ObjectIdentity,
     RelationRule, SiteMapping, Snapshot, SourceOfTruth, SSHSession, Suppression,
-    SystemAlertIssue,
+    SystemAlertIssue, VNetMapping,
 )
 from . import serializers as s
 
@@ -72,6 +72,12 @@ class SiteMappingViewSet(NetBoxModelViewSet):
     queryset = SiteMapping.objects.select_related("data_source", "site")
     serializer_class = s.SiteMappingSerializer
     filterset_class = filtersets.SiteMappingFilterSet
+
+
+class VNetMappingViewSet(NetBoxModelViewSet):
+    queryset = VNetMapping.objects.select_related("data_source", "vrf")
+    serializer_class = s.VNetMappingSerializer
+    filterset_class = filtersets.VNetMappingFilterSet
 
 
 class RelationRuleViewSet(NetBoxModelViewSet):

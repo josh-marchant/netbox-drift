@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 
+from ..choices import DataSourceTypeChoices
 from . import identity, normalise
 
 
@@ -128,6 +129,9 @@ class Matcher:
 
     def __init__(self, data_source, exclude_snapshot=None):
         self.data_source = data_source
+        # Azure's VNets are separate networks: the same address in another VRF, or in none, on another VM is a different
+        # one. Reported without a VRF ("vrf": ""), it's one in the global table.
+        self.vrfs_apart = getattr(data_source, "type", None) == DataSourceTypeChoices.AZURE
         self.exclude_snapshot = exclude_snapshot
         self._previous = None
         self._previous_objects = {}
@@ -465,16 +469,18 @@ class Matcher:
                 return MatchResult()
             qs = IPAddress.objects.filter(address__net_host=host).select_related("vrf")
             vrf = _field(obs, "vrf")
+            apart = self.vrfs_apart
             if "vrf" in (obs.natural_key or {}):
                 scoped = qs.filter(vrf__name__iexact=vrf) if vrf else qs.filter(vrf__isnull=True)
                 if scoped.exists():
                     qs = scoped
-                elif vrf:
+                elif vrf or apart:
                     # Not recorded in that VRF: the address may be recorded without one, on nothing, or on this
                     # device. The same address on another device in another VRF is a different one.
                     known = list(qs)
-                    qs = [ip for ip in known if ip.vrf_id is None or ip.assigned_object is None
-                          or _same_owner(_owner(ip.assigned_object), device or vm)]
+                    qs = [ip for ip in known if _same_owner(_owner(ip.assigned_object), device or vm) or (
+                        (ip.vrf_id is None and ip.assigned_object is None) if apart else
+                        (ip.vrf_id is None or ip.assigned_object is None))]
                     if not qs:
                         return MatchResult(passed_over=known)
             items = list(qs)
@@ -533,7 +539,10 @@ class Matcher:
                 return MatchResult()
             qs = Prefix.objects.filter(prefix=prefix)
             vrf = _field(obs, "vrf")
-            qs = qs.filter(vrf__name__iexact=vrf) if vrf else qs
+            if vrf:
+                qs = qs.filter(vrf__name__iexact=vrf)
+            elif self.vrfs_apart and "vrf" in (obs.natural_key or {}):
+                qs = qs.filter(vrf__isnull=True)
             site = _field(obs, "site")
             if site and qs.count() > 1:  # the same subnet at several sites: the one at the reported site
                 at_site = qs.filter(_site__slug=site)

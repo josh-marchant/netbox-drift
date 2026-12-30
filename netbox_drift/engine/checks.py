@@ -1794,6 +1794,13 @@ class Evaluator:
                           name=f"VLAN {vid}")
 
     def eval_prefix(self, obs, obj, parent):
+        from ipam.models import Prefix
+
+        key = obs.natural_key or {}
+        if self.matcher.vrfs_apart and "vrf" in key:
+            # The same prefix elsewhere isn't this one (any more: the VRF may just have been chosen). Unless another
+            # observation is about it, what's open on it is settled.
+            self.evaluated_keys.update(nb_key(p) for p in Prefix.objects.filter(prefix=key.get("prefix")))
         if obj is not None:
             self.run_fields("prefix-fields", obs, obj, parent, skip=("site",))
             self.check_prefix_site(obs, obj)
@@ -1808,14 +1815,36 @@ class Evaluator:
                                  required=False),
                   required_input("confirm", None, "I have confirmed this prefix is correct", choices=["yes"])]
         status = "container" if (obs.data or {}).get("status") == "container" else "active"
+        vrf, vrf_problem = self.vrf_in_key(obs)
         if self.check("prefix-undocumented") is not None:
             self.undocumented_networks.add(str(network))
         fields = {"prefix": str(network), "status": status,
-                  "description": str((obs.data or {}).get("description") or "")[:200]}
-        proposal = proposals.create("ipam.prefix", fields, f"Add prefix {network}", required_inputs=inputs,
-                                    unique={"model": "ipam.prefix", "filter": {"prefix": str(network)}})
-        self.undocumented("prefix-undocumented", obs, parent, proposal, name=str(network),
-                          parts=msg.not_in_netbox("prefix", network))
+                  "description": str((obs.data or {}).get("description") or "")[:200], **vrf}
+        where = str(obs.natural_key.get("vrf") or "")
+        name = f"{network} in VRF {where}" if where else str(network)
+        proposal = None if vrf_problem else proposals.create(
+            "ipam.prefix", fields, f"Add prefix {name}", required_inputs=inputs,
+            unique={"model": "ipam.prefix", "filter": {"prefix": str(network), **self.vrf_filter(vrf)}})
+        parts = msg.not_in_netbox("prefix", name, no_fix_text=vrf_problem)
+        if where and Prefix.objects.filter(prefix=str(network), vrf__isnull=True).exists():
+            parts["lines"].append(msg.line("Also in NetBox", f"{network} without a VRF",
+                                           hint="if it's this one, set its VRF instead of adding another"))
+        self.undocumented("prefix-undocumented", obs, parent, proposal, name=name, parts=parts)
+
+    def vrf_in_key(self, obs):
+        """({"vrf": ID, or None for the global table} for a fix, why there can't be one). {} when it isn't said."""
+        key = obs.natural_key or {}
+        if not key.get("vrf"):
+            return ({"vrf": None} if "vrf" in key and self.matcher.vrfs_apart else {}), ""
+        vrf, problem = self.vrf_named(key["vrf"], passed_over=True)
+        return ({"vrf": vrf.pk} if vrf else {}), problem
+
+    @staticmethod
+    def vrf_filter(fields):
+        """vrf_in_key()'s fields as a filter. A proposal's filter can't have None: that means "not chosen yet"."""
+        if "vrf" not in fields:
+            return {}
+        return {"vrf": fields["vrf"]} if fields["vrf"] else {"vrf__isnull": True}
 
     def eval_wireless_lan(self, obs, obj, parent):
         """An SSID broadcast at a site (Meraki): its NetBox Wireless LAN, with its VLAN and security."""
@@ -1949,7 +1978,11 @@ class Evaluator:
             if dns:
                 fields["dns_name"] = str(dns)[:255]
             where = f"{self.where(interface)}: " if interface is not None else ""
-            unique = {"address__net_host": host, **({"vrf": vrf.pk} if vrf and obs._passed_over else {})}
+            unique = {"address__net_host": host}
+            if self.matcher.vrfs_apart:  # another fix of the same run may add the same address in another VRF
+                unique.update(self.vrf_filter(self.vrf_in_key(obs)[0]))
+            elif vrf and obs._passed_over:
+                unique["vrf"] = vrf.pk
             proposal = None if vrf_problem else proposals.create(
                 "ipam.ipaddress", fields, f"{where}add IP {address}",
                 unique={"model": "ipam.ipaddress", "filter": unique}, post=post)
@@ -2007,7 +2040,7 @@ class Evaluator:
     @staticmethod
     def passed_over_lines(obs):
         """The same address recorded in other VRFs, on other devices: a different address, so it wasn't matched."""
-        return [msg.line("Also in NetBox", f"{ip} in VRF {ip.vrf}", hint=f"on {root_of(ip) or ip.assigned_object}")
+        return [msg.line("Also in NetBox", f"{ip} in VRF {ip.vrf}" if ip.vrf_id else f"{ip} without a VRF", hint=f"on {root_of(ip) or ip.assigned_object}")
                 for ip in obs._passed_over[:3]]
 
     def ip_on_new_interface(self, obs, interface, address, host):
@@ -2709,13 +2742,20 @@ class Evaluator:
                     address = normalise.ip_interface((ip_obs.natural_key or {}).get("address"))
                     if ip_obs.obs_type != "ip_address" or not address:
                         continue
-                    ip_fields = {"address": address, "status": "active"}
+                    ip_fields, vrf_name = {"address": address, "status": "active"}, ""
+                    if self.matcher.vrfs_apart:
+                        vrf, vrf_problem = self.vrf_in_key(ip_obs)
+                        if vrf_problem:
+                            continue  # reported on the next run, with the reason
+                        ip_fields.update(vrf)
+                        vrf_name = str((ip_obs.natural_key or {}).get("vrf") or "")
                     if address == primary:
                         found_primary = address
                     dns_name = normalise.dns_name((ip_obs.data or {}).get("dns_name"))
                     if dns_name:
                         ip_fields["dns_name"] = dns_name
-                    spec["children"].append({"model": "ipam.ipaddress", "fields": ip_fields})
+                    spec["children"].append({"model": "ipam.ipaddress", "fields": ip_fields,
+                                             **({"vrf_name": vrf_name} if vrf_name else {})})
                     counts["IP address"] += 1
                 children.append(spec)
                 counts["adapter"] += 1

@@ -17,7 +17,7 @@ from .models import (
     AlertRecipient, AlertRule, CheckDefinition, ComplianceRule, Credential, CredentialAssignment, DataSource,
     Deviation, DeviationEvent, DnsDomainRule, NotificationLog, ObjectIdentity, Observation,
     RelationRule, RemediationRun,
-    SiteMapping, Snapshot, SSHSession, Suppression, SystemAlertIssue,
+    SiteMapping, Snapshot, SSHSession, Suppression, SystemAlertIssue, VNetMapping,
 )
 
 NOTE_PREVIEW = 300  # characters of a deviation's note shown on hover in the list
@@ -84,6 +84,33 @@ class SiteMappingTable(NetBoxTable):
         model = SiteMapping
         fields = ("pk", "id", "data_source", "external_id", "external_name", "site", "tags")
         default_columns = ("external_name", "external_id", "data_source", "site")
+
+
+class VNetMappingTable(NetBoxTable):
+    external_name = tables.Column(linkify=True)
+    data_source = tables.Column(linkify=True)
+    address_spaces = tables.Column(orderable=False, verbose_name="Address spaces")
+    overlaps = tables.Column(empty_values=(), orderable=False, verbose_name="Overlaps, in the same VRF")
+    vrf = tables.Column(linkify=True, default="Global")
+    tags = columns.TagColumn(url_name="plugins:netbox_drift:vnetmapping_list")
+
+    class Meta(NetBoxTable.Meta):
+        model = VNetMapping
+        fields = ("pk", "id", "data_source", "external_name", "external_id", "address_spaces", "overlaps", "vrf",
+                  "tags", "created", "last_updated")
+        default_columns = ("external_name", "address_spaces", "overlaps", "vrf", "data_source")
+
+    def value_address_spaces(self, value):
+        return ", ".join(value or [])
+
+    render_address_spaces = value_address_spaces
+
+    def render_overlaps(self, record):
+        found = self.__dict__.setdefault("_overlaps", {})
+        if record.data_source_id not in found:
+            found[record.data_source_id] = VNetMapping.overlaps(record.data_source_id)
+        names = found[record.data_source_id].get(record.pk) or []
+        return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "") or "—"
 
 
 class DnsDomainRuleTable(NetBoxTable):

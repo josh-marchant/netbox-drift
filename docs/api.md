@@ -3,8 +3,8 @@
 ## REST
 
 Every model has standard NetBox endpoints under `/api/plugins/drift/` with filtering, brief mode, tags and custom
-fields: `data-sources`, `site-mappings`, `credentials`, `credential-assignments`, `snapshots` (read-only),
-`observations` (read-only), `checks`, `compliance-rules`, `deviations`, `deviation-events` (read-only),
+fields: `data-sources`, `site-mappings`, `virtual-networks`, `credentials`, `credential-assignments`, `snapshots`
+(read-only), `observations` (read-only), `checks`, `compliance-rules`, `deviations`, `deviation-events` (read-only),
 `suppressions`, `alert-rules`, `alert-recipients`, `notifications` (read-only), `remediation-runs` (read-only),
 `email-settings`, `settings`.
 

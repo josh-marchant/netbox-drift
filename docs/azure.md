@@ -7,6 +7,7 @@ NetBox are compared, and reported when they are gone from Azure. Drift only read
 * [Set up a source](#set-up-a-source)
 * [How Azure maps to NetBox](#how-azure-maps-to-netbox)
 * [Adding new VMs and networks](#adding-new-vms-and-networks)
+* [Virtual networks that use the same addresses](#virtual-networks-that-use-the-same-addresses)
 * [Filters and settings](#filters-and-settings)
 * [When something can't be read](#when-something-cant-be-read)
 * [Not covered](#not-covered)
@@ -46,8 +47,8 @@ NetBox are compared, and reported when they are gone from Azure. Drift only read
 
 - Memory and disk sizes follow NetBox's usual convention: 8 GiB in Azure is 8000 MB in NetBox. Choose *Exact* to compare
   8192 MB instead.
-- Prefixes are matched in, and added to, the global table (no VRF). If two virtual networks use the same range, it is
-  reported once and the snapshot has a warning that names them.
+- Prefixes and addresses are added to the global table, unless you
+  [choose a VRF](#virtual-networks-that-use-the-same-addresses) for their virtual network.
 - The status of a prefix already in NetBox isn't compared, so an address space recorded as *Active* is left alone.
 - A subnet that takes up a whole address space is one prefix, with status *Active*.
 
@@ -62,6 +63,27 @@ address space or subnet once you confirm it.
 To fill in a VM's site, tenant, role or platform, use the source's **VM relation rules**. For Azure, the *cluster* is the
 region and the *folder* is `Subscription/resource-group`. For example, *folder* matching `rg-web$` can set the tenant to
 *Web team*. See [VM relation rules](vcenter.md#vm-relation-rules).
+
+## Virtual networks that use the same addresses
+
+Azure lets separate virtual networks use the same ranges. NetBox can only hold both if they are in different VRFs. Until
+you choose VRFs, a shared range is reported once, and the snapshot has a warning that names the networks. Two VMs with
+the same private address then keep *Duplicate IP observed* open, because NetBox can give the address to only one of
+them.
+
+1. Run the source once. Its **Virtual networks** tab lists what it found, and which ones overlap in the same VRF.
+2. In NetBox, add a VRF for each network that overlaps another. Give each VRF a unique name: Drift goes by the name.
+3. On the tab, edit each network and choose its VRF. To put several in one VRF, select them and use **Edit Selected**.
+   One of the overlapping networks can stay without a VRF, in the global table.
+4. Run the source again. Prefixes and private addresses are now matched in, and added to, those VRFs.
+
+Networks that don't overlap don't need a VRF. Public IP addresses never get one.
+
+If you already added the prefixes or VMs before choosing a VRF:
+
+- A VM's address that isn't in the VRF is reported as *IP in wrong VRF*, with a fix.
+- A prefix is reported as not in the VRF, with a note that it exists without one. Either set the VRF on the existing
+  prefix, or apply the fix to add another.
 
 ## Filters and settings
 
@@ -110,6 +132,3 @@ Something Drift couldn't read is never reported as gone:
 - Azure SQL, App Service and Arc machines.
 - Rules based on Azure tags.
 - The Azure Government and China clouds.
-- Two VMs with the same private address in separate virtual networks. Without VRFs, NetBox can give the address to only
-  one of them, so *Duplicate IP observed* stays open. Don't apply the *IP on a different interface* fix that moves the address: the next
-  run would ask to move it back. Suppress these deviations, or leave one of the VMs out with a filter.

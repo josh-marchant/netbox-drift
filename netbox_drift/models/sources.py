@@ -19,7 +19,8 @@ from ..choices import (
 )
 from ..constants import TOKEN_PREFIX
 
-__all__ = ("Credential", "CredentialAssignment", "DataSource", "DnsDomainRule", "RelationRule", "SiteMapping")
+__all__ = ("Credential", "CredentialAssignment", "DataSource", "DnsDomainRule", "RelationRule", "SiteMapping",
+           "VNetMapping")
 
 
 def _validate_networks(value):
@@ -264,13 +265,52 @@ class SiteMapping(NetBoxModel):
         return reverse("plugins:netbox_drift:sitemapping", args=[self.pk])
 
 
+class VNetMapping(NetBoxModel):
+    """
+    An Azure virtual network and the VRF its prefixes and addresses are in, or none for the global table. Virtual
+    networks may use the same ranges, which NetBox can only tell apart by VRF. Each run adds the ones it finds.
+    """
+
+    data_source = models.ForeignKey(DataSource, on_delete=models.CASCADE, related_name="vnet_mappings")
+    external_id = models.CharField(max_length=400, verbose_name="Resource ID")
+    external_name = models.CharField(max_length=200, blank=True, verbose_name="Virtual network")
+    address_spaces = models.JSONField(default=list, blank=True, editable=False, validators=[_validate_networks])
+    vrf = models.ForeignKey("ipam.VRF", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+                            verbose_name="VRF")
+
+    class Meta:
+        ordering = ("data_source", "external_name")
+        verbose_name = "virtual network"
+        constraints = [models.UniqueConstraint(fields=("data_source", "external_id"), name="drift_vnetmapping_unique")]
+
+    def __str__(self):
+        return self.external_name or self.external_id
+
+    def get_absolute_url(self):
+        return reverse("plugins:netbox_drift:vnetmapping", args=[self.pk])
+
+    def clean(self):
+        super().clean()
+        self.external_id = str(self.external_id or "").strip().lower()  # Azure's replies differ in case
+        if self.vrf_id and type(self.vrf).objects.filter(name__iexact=self.vrf.name).exclude(pk=self.vrf_id).exists():
+            raise ValidationError({"vrf": f"Several VRFs are called {self.vrf.name}. Drift goes by the name, so give "
+                                          f"this one its own."})
+
+    @classmethod
+    def overlaps(cls, data_source_id):
+        """{pk: names of the source's other virtual networks in the same VRF whose address spaces overlap its own}."""
+        rows = [(m, [ipaddress.ip_network(n) for n in m.address_spaces or []])
+                for m in cls.objects.filter(data_source=data_source_id)]
+        return {m.pk: [str(o) for o, others in rows if o.pk != m.pk and o.vrf_id == m.vrf_id and
+                       any(a.version == b.version and a.overlaps(b) for a in own for b in others)] for m, own in rows}
+
+
 class RelationRule(NetBoxModel):
     """
     A vCenter or Azure source rule: VMs whose cluster, name, folder (Azure: resource group), resource pool or guest OS
     matches `pattern` get this site, tenant, role or platform in NetBox. Rules pre-fill the fix that adds a VM, and the
-    matched VM is compared with
-    them afterwards. For each of site/tenant/role/platform the first matching rule (lowest weight) wins. Site rules on
-    the cluster name also suggest the site of new clusters.
+    matched VM is compared with them afterwards. For each of site/tenant/role/platform the first matching rule (lowest
+    weight) wins. Site rules on the cluster name also suggest the site of new clusters.
     """
 
     TARGETS = ("site", "tenant", "role", "platform")

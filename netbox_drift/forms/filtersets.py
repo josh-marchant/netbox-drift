@@ -2,6 +2,7 @@ from django import forms
 from django.contrib.auth import get_user_model
 
 from dcim.models import Device, DeviceRole, Region, Site
+from ipam.models import VRF
 from netbox.forms import NetBoxModelFilterSetForm
 from tenancy.models import Tenant
 from utilities.forms import BOOLEAN_WITH_BLANK_CHOICES
@@ -23,7 +24,7 @@ from ..models import (
     AlertRecipient, AlertRule, CheckDefinition, ComplianceRule, Credential, CredentialAssignment, DataSource,
     Deviation, DnsDomainRule, NotificationLog, ObjectIdentity, Observation, RelationRule,
     RemediationRun, SiteMapping, Snapshot,
-    SSHSession, Suppression, SystemAlertIssue,
+    SSHSession, Suppression, SystemAlertIssue, VNetMapping,
 )
 
 User = get_user_model()
@@ -49,6 +50,15 @@ class SiteMappingFilterForm(NetBoxModelFilterSetForm):
     site_id = DynamicModelMultipleChoiceField(queryset=Site.objects.all(), required=False, label="Site")
     mapped = _bool()
     fieldsets = (FieldSet("q", "filter_id"), FieldSet("data_source_id", "site_id", "mapped"))
+
+
+class VNetMappingFilterForm(NetBoxModelFilterSetForm):
+    model = VNetMapping
+    data_source_id = DynamicModelMultipleChoiceField(queryset=DataSource.objects.all(), required=False,
+                                                     label="Data source")
+    vrf_id = DynamicModelMultipleChoiceField(queryset=VRF.objects.all(), required=False, label="VRF")
+    mapped = _bool()
+    fieldsets = (FieldSet("q", "filter_id"), FieldSet("data_source_id", "vrf_id", "mapped"))
 
 
 class DnsDomainRuleFilterForm(NetBoxModelFilterSetForm):

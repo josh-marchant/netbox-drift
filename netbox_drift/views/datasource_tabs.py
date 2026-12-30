@@ -5,7 +5,7 @@ across sources) but are only reached from here.
 """
 from django.urls import reverse
 
-from netbox.object_actions import BulkDelete
+from netbox.object_actions import BulkDelete, BulkEdit
 from netbox.views import generic
 from utilities.views import ViewTab, register_model_view
 
@@ -57,6 +57,21 @@ class DataSourceSiteMappingsView(_SourceChildrenView):
     tab = ViewTab(label="Site mappings", permission="netbox_drift.view_sitemapping", weight=500,
                   visible=_visible_for(("meraki", "vcenter"), "site_mappings"),
                   badge=lambda obj: obj.site_mappings.filter(site__isnull=True).count() or None)
+
+
+@register_model_view(models.DataSource, name="vnetmappings", path="virtual-networks")
+class DataSourceVNetMappingsView(_SourceChildrenView):
+    child_model = models.VNetMapping
+    table = tables.VNetMappingTable
+    filterset = filtersets.VNetMappingFilterSet
+    actions = (BulkEdit, BulkDelete)
+    related = "vnet_mappings"
+    select = ("vrf",)
+    help_text = ("Each run lists the virtual networks it finds. They don't need a VRF unless two of them use the same "
+                 "addresses. Then give each its own VRF, and NetBox can hold both. Prefixes and private IP addresses "
+                 "are matched in, and added to, that VRF from the next run.")
+    tab = ViewTab(label="Virtual networks", permission="netbox_drift.view_vnetmapping", weight=505,
+                  visible=_visible_for(("azure",), "vnet_mappings"))
 
 
 @register_model_view(models.DataSource, name="relationrules", path="relation-rules")

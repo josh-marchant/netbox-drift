@@ -40,6 +40,7 @@ from ..choices import (
 from ..models import (
     AlertRecipient, AlertRule, CheckDefinition, ComplianceRule, Credential, CredentialAssignment, DataSource,
     DnsDomainRule, EmailSettings, RelationRule, SiteMapping, Suppression,
+    VNetMapping,
 )
 from ..secrets.targets import (
     check_assignment, check_data_source, check_email_settings, may_aim, meraki_url_error, source_destination,
@@ -1548,6 +1549,26 @@ class SiteMappingForm(NetBoxModelForm):
         fields = ("data_source", "external_id", "external_name", "site", "tags")
 
 
+class VNetMappingForm(NetBoxModelForm):
+    data_source = DynamicModelChoiceField(queryset=DataSource.objects.filter(type=DataSourceTypeChoices.AZURE),
+                                          query_params={"type": DataSourceTypeChoices.AZURE})
+    vrf = DynamicModelChoiceField(
+        queryset=VRF.objects.all(), required=False, label="VRF",
+        help_text="Where this virtual network's prefixes and private IP addresses are in NetBox. Only needed when "
+                  "virtual networks use the same addresses: give each its own. Empty: the global table.")
+
+    fieldsets = (FieldSet("data_source", "external_id", "vrf", "tags"),)
+
+    class Meta:
+        model = VNetMapping
+        fields = ("data_source", "external_id", "vrf", "tags")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk:  # found by a run: only its VRF is chosen here
+            self.fields["data_source"].disabled = self.fields["external_id"].disabled = True
+
+
 class RelationRuleForm(NetBoxModelForm):
     """When <match_on> matches <pattern>, set <field> to <the chosen object>."""
 
@@ -2635,6 +2656,6 @@ class EmailSettingsForm(NetBoxModelForm):
 __all__ = (
     "AlertRecipientForm", "AlertRuleForm", "CheckDefinitionForm", "ComplianceRuleForm", "CredentialAssignmentForm",
     "CredentialForm", "DataSourceForm", "DnsDomainRuleForm", "EmailSettingsForm", "RelationRuleForm",
-    "SiteMappingForm",
+    "SiteMappingForm", "VNetMappingForm",
     "SuppressionForm",
 )

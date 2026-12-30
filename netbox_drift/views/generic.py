@@ -531,6 +531,12 @@ VIEWS = {
                                 list_annotations=tables.DataSourceTable.annotations()),
     "sitemapping": register_crud(models.SiteMapping, tables.SiteMappingTable, filtersets.SiteMappingFilterSet,
                                  forms.SiteMappingFilterForm, forms.SiteMappingForm, forms.SiteMappingImportForm),
+    # Added by each run: no add button or import.
+    "vnetmapping": register_crud(models.VNetMapping, tables.VNetMappingTable, filtersets.VNetMappingFilterSet,
+                                 forms.VNetMappingFilterForm, forms.VNetMappingForm,
+                                 bulk_edit_form=forms.VNetMappingBulkEditForm,
+                                 list_actions=[BulkExport, BulkEdit, BulkDelete],
+                                 queryset=models.VNetMapping.objects.select_related("data_source", "vrf")),
     "relationrule": register_crud(models.RelationRule, tables.RelationRuleTable, filtersets.RelationRuleFilterSet,
                                   forms.RelationRuleFilterForm, forms.RelationRuleForm,
                                   queryset=models.RelationRule.objects.select_related(

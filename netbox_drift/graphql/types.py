@@ -15,7 +15,7 @@ from .. import models
 
 if TYPE_CHECKING:
     from dcim.graphql.types import DeviceRoleType, DeviceType, PlatformType, SiteType
-    from ipam.graphql.types import IPRangeType, PrefixType
+    from ipam.graphql.types import IPRangeType, PrefixType, VRFType
     from netbox.graphql.types import ContentTypeType
     from tenancy.graphql.types import ContactRoleType, ContactType, TenantType
     from virtualization.graphql.types import VirtualMachineType
@@ -39,6 +39,7 @@ class DriftDataSourceType(NetBoxObjectType):
     credential: Annotated["DriftCredentialType", strawberry.lazy(L)] | None
     snapshots: list[Annotated["DriftSnapshotType", strawberry.lazy(L)]]
     site_mappings: list[Annotated["DriftSiteMappingType", strawberry.lazy(L)]]
+    vnet_mappings: list[Annotated["DriftVNetMappingType", strawberry.lazy(L)]]
     relation_rules: list[Annotated["DriftRelationRuleType", strawberry.lazy(L)]]
     dns_domain_rules: list[Annotated["DriftDnsDomainRuleType", strawberry.lazy(L)]]
 
@@ -48,6 +49,13 @@ class DriftDataSourceType(NetBoxObjectType):
 class DriftSiteMappingType(NetBoxObjectType):
     data_source: Annotated["DriftDataSourceType", strawberry.lazy(L)]
     site: Annotated["SiteType", strawberry.lazy("dcim.graphql.types")] | None
+
+
+@strawberry_django.type(models.VNetMapping, fields=["id", "external_id", "external_name", "address_spaces"],
+                        filters=_filter(models.VNetMapping, ["external_id", "external_name"]), pagination=True)
+class DriftVNetMappingType(NetBoxObjectType):
+    data_source: Annotated["DriftDataSourceType", strawberry.lazy(L)]
+    vrf: Annotated["VRFType", strawberry.lazy("ipam.graphql.types")] | None
 
 
 @strawberry_django.type(models.ObjectIdentity,

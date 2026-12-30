@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from django.urls import reverse
-from ipam.models import IPAddress, Prefix
+from ipam.models import VRF, IPAddress, Prefix
 from utilities.testing import TestCase
 from virtualization.models import Cluster, ClusterType, VirtualMachine
 
@@ -13,7 +13,7 @@ from ..collectors import run_collector, test_connection
 from ..collectors.azure import API_HOST, AzureClient, ApiError, list_inventory, power_state, size_of, tenant_error
 from ..collectors.base import AuthenticationFailed, CollectorError
 from ..engine.processing import process_snapshot
-from ..models import Credential, DataSource, Deviation, RelationRule
+from ..models import Credential, DataSource, Deviation, RelationRule, VNetMapping
 from ..secrets import store_secrets
 from .utils import drift_settings, no_alert_jobs
 
@@ -288,7 +288,7 @@ class AzureCollectorTests(AzureSourceMixin, TestCase):
             vnet(f"vnet-with-a-long-name-{i}", ranges, ()) for i in range(8))
         text = next(w["message"] for w in self.collect(process=False).warnings if "more than one" in w["message"])
         self.assertLess(len(text), 500)
-        self.assertRegex(text, r"\); and \d+ more$")
+        self.assertRegex(text, r"\); and \d+ more\. To tell them apart")
 
     def test_region_names_are_read_once(self):
         self.azure.lists["/subscriptions"].append({"subscriptionId": TEST, "displayName": "Testing"})
@@ -373,8 +373,7 @@ class AzureCollectorTests(AzureSourceMixin, TestCase):
             sign_in(self.credential, "")
 
 
-@drift_settings()
-class AzurePipelineTests(AzureSourceMixin, TestCase):
+class PipelineMixin(AzureSourceMixin):
     def setUp(self):
         super().setUp()
         self.type = ClusterType.objects.create(name="Azure", slug="azure")
@@ -401,6 +400,9 @@ class AzurePipelineTests(AzureSourceMixin, TestCase):
     def left(self):
         return list(active().values_list("check_definition__slug", "name", "field", "message"))
 
+
+@drift_settings()
+class AzurePipelineTests(PipelineMixin, TestCase):
     def test_missing_region_is_a_cluster_to_add(self):
         self.cluster.delete()
         self.collect()
@@ -540,6 +542,170 @@ class AzurePipelineTests(AzureSourceMixin, TestCase):
 
 
 @drift_settings()
+class VNetVrfTests(PipelineMixin, TestCase):
+    """Virtual networks that use the same addresses, each with its own VRF."""
+
+    def setUp(self):
+        super().setUp()
+        self.vrfs = {name: VRF.objects.create(name=name) for name in ("prod", "test")}
+
+    def second_network(self):
+        """A second subscription with the same ranges, and a VM with app-01's address."""
+        self.azure.lists["/subscriptions"].append({"subscriptionId": TEST, "displayName": "Testing"})
+        self.azure.subscription(TEST)
+        self.azure.of("Microsoft.Network/virtualNetworks", TEST).append(vnet(sub=TEST))
+        self.azure.add_vm("lab-01", 4, sub=TEST)
+
+    def map(self, **vrfs):
+        """map(Production="prod"): put that subscription's VNet in the VRF. The first run lists the VNets."""
+        for subscription, vrf in vrfs.items():
+            mapping = VNetMapping.objects.get(data_source=self.source, external_name=f"{subscription}/vnet-prod")
+            mapping.vrf = self.vrfs[vrf] if vrf else None
+            mapping.full_clean()
+            mapping.save()
+
+    def fix_all(self):
+        self.collect()
+        for deviation in [*by_check("prefix-undocumented"), *by_check("vm-undocumented")]:
+            self.fix(deviation, confirm="yes")
+
+    def assertBothRecorded(self, prod, test):
+        self.assertEqual(self.left(), [])
+        for name, vrf in (("app-01", prod), ("lab-01", test)):
+            vm = VirtualMachine.objects.get(name=name)
+            self.assertEqual((str(vm.primary_ip4), vm.primary_ip4.vrf), ("10.60.1.4/24", vrf), name)
+        for prefix in ("10.60.0.0/16", "10.60.1.0/24"):
+            self.assertEqual({p.vrf for p in Prefix.objects.filter(prefix=prefix)}, {prod, test})
+
+    def test_each_run_lists_the_virtual_networks(self):
+        self.collect()
+        mapping = VNetMapping.objects.get()
+        self.assertEqual((mapping.external_name, mapping.address_spaces, mapping.vrf),
+                         ("Production/vnet-prod", ["10.60.0.0/16"], None))
+        self.map(Production="prod")
+        self.azure.of("Microsoft.Network/virtualNetworks")[0]["properties"]["addressSpace"]["addressPrefixes"] = [
+            "10.60.0.0/16", "10.61.0.0/16"]
+        self.azure.of("Microsoft.Network/virtualNetworks")[0]["id"] = mapping.external_id.upper()
+        self.collect()
+        mapping = VNetMapping.objects.get()
+        self.assertEqual((mapping.address_spaces, mapping.vrf), (["10.60.0.0/16", "10.61.0.0/16"], self.vrfs["prod"]))
+
+    def test_same_addresses_in_two_vrfs(self):
+        self.second_network()
+        self.assertIn("different VRFs", self.warnings(self.collect()))
+        self.assertEqual(by_check("prefix-undocumented").count(), 2)  # told apart by nothing: reported once
+        self.map(Production="prod", Testing="test")
+        self.assertNotIn("more than one", self.warnings(self.collect()))
+        self.assertEqual(set(by_check("prefix-undocumented").values_list("name", flat=True)), {
+            f"{prefix} in VRF {vrf}" for prefix in ("10.60.0.0/16", "10.60.1.0/24") for vrf in self.vrfs})
+        self.fix_all()
+        self.collect()
+        self.assertBothRecorded(self.vrfs["prod"], self.vrfs["test"])
+        # A public address is the same everywhere, so it has no VRF.
+        self.assertIsNone(IPAddress.objects.get(address="203.0.113.10/32").vrf)
+
+    def test_one_vrf_and_the_global_table(self):
+        self.second_network()
+        self.collect(process=False)
+        self.map(Testing="test")
+        self.fix_all()
+        self.collect()
+        self.assertBothRecorded(None, self.vrfs["test"])
+
+    def test_the_other_networks_records_are_not_taken_for_its_own(self):
+        """With one VM and its networks recorded, the other's are still missing: whichever of them has the VRF."""
+        self.second_network()
+        self.collect(process=False)
+        for vrf_of in ("Production", "Testing"):
+            VirtualMachine.objects.all().delete()
+            IPAddress.objects.all().delete()
+            Prefix.objects.all().delete()
+            self.map(**{"Production": None, "Testing": None, vrf_of: "prod"})
+            self.collect()
+            self.fix(by_check("vm-undocumented", name="app-01").get())
+            for deviation in by_check("prefix-undocumented"):
+                if ("VRF" in deviation.name) == (vrf_of == "Production"):
+                    self.fix(deviation, confirm="yes")
+            self.collect()
+            self.assertEqual(set(active().values_list("check_definition__slug", flat=True)),
+                             {"vm-undocumented", "prefix-undocumented"}, self.left())
+            self.fix(by_check("vm-undocumented").get())
+            for deviation in by_check("prefix-undocumented"):
+                self.fix(deviation, confirm="yes")
+            self.collect()
+            self.assertEqual(self.left(), [])
+
+    def test_choosing_a_vrf_later_moves_the_addresses(self):
+        self.fix_everything()
+        self.collect()
+        self.assertEqual(self.left(), [])
+        Prefix.objects.filter(prefix="10.60.1.0/24").update(description="Web servers")
+        self.collect()
+        self.assertEqual(by_check("prefix-fields").count(), 1)
+        self.map(Production="prod")
+        self.collect()
+        self.assertEqual(by_check("prefix-fields").count(), 0)  # that prefix isn't this network's any more
+        moved = by_check("ip-vrf").get()
+        self.fix(moved)
+        self.assertEqual(IPAddress.objects.get(address="10.60.1.4/24").vrf, self.vrfs["prod"])
+        self.assertEqual(IPAddress.objects.count(), 2)
+        # The prefixes can be moved by hand, or added to the VRF by the fix.
+        self.assertEqual(["without a VRF" in str(d.message) for d in by_check("prefix-undocumented")], [True, True])
+        Prefix.objects.update(vrf=self.vrfs["prod"])
+        self.collect()
+        self.assertEqual(set(active().values_list("check_definition__slug", flat=True)), {"prefix-fields"})
+
+    def test_a_new_adapter_address_goes_in_the_vrf(self):
+        self.collect(process=False)
+        self.map(Production="prod")
+        self.fix_all()
+        config = self.azure.of("Microsoft.Network/networkInterfaces")[0]["properties"]["ipConfigurations"]
+        config.append(copy.deepcopy(config[0]))
+        config[1]["properties"] = {**config[1]["properties"], "primary": False, "privateIPAddress": "10.60.1.40"}
+        config[1]["properties"].pop("publicIPAddress")
+        IPAddress.objects.create(address="10.60.1.40/24")  # unused, without a VRF: this could be it
+        self.collect()
+        for deviation in active():
+            self.fix(deviation)
+        self.assertEqual(IPAddress.objects.get(address="10.60.1.40/24").vrf, self.vrfs["prod"])
+        self.collect()
+        self.assertEqual(self.left(), [])
+
+    def test_vrf_names_must_be_unique(self):
+        from django.core.exceptions import ValidationError
+
+        VRF.objects.create(name="PROD", rd="65000:1")
+        self.collect()
+        with self.assertRaisesMessage(ValidationError, "Several VRFs are called prod"):
+            self.map(Production="prod")
+        VNetMapping.objects.update(vrf=self.vrfs["prod"])  # made ambiguous after it was chosen
+        self.collect()
+        self.assertEqual([d.proposed_change for d in by_check("prefix-undocumented") if d.proposed_change], [])
+
+    def test_pages(self):
+        self.second_network()
+        self.collect()
+        self.user.is_superuser = True
+        self.user.save()
+        self.client.force_login(self.user)
+        tab = reverse("plugins:netbox_drift:datasource_vnetmappings", args=[self.source.pk])
+        self.assertContains(self.client.get(self.source.get_absolute_url()), tab)
+        page = self.client.get(tab)
+        self.assertContains(page, "10.60.0.0/16", count=2)
+        self.assertEqual(VNetMapping.overlaps(self.source.pk)[VNetMapping.objects.first().pk], ["Testing/vnet-prod"])
+        mapping = VNetMapping.objects.get(external_name="Testing/vnet-prod")
+        edit = reverse("plugins:netbox_drift:vnetmapping_edit", args=[mapping.pk])
+        self.assertEqual(self.client.get(edit).status_code, 200)
+        response = self.client.post(edit, {"vrf": self.vrfs["test"].pk, "external_id": "changed"})
+        self.assertEqual(response.status_code, 302)
+        before, mapping = mapping, VNetMapping.objects.get(pk=mapping.pk)
+        self.assertEqual((mapping.vrf, mapping.external_id), (self.vrfs["test"], before.external_id))
+        self.assertEqual(set(map(tuple, VNetMapping.overlaps(self.source.pk).values())), {()})
+        bulk = reverse("plugins:netbox_drift:vnetmapping_bulk_edit")
+        self.client.post(bulk, {"pk": [mapping.pk], "_nullify": ["vrf"], "_apply": "1"})
+        self.assertIsNone(VNetMapping.objects.get(pk=mapping.pk).vrf)
+
+
 class AzureFormTests(AzureSourceMixin, TestCase):
     def setUp(self):
         super().setUp()

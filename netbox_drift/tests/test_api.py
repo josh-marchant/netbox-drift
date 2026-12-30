@@ -189,7 +189,7 @@ class RestAPITests(TestCase):
         self.deviation = Deviation.objects.get(field="mtu")
 
     def test_list_endpoints(self):
-        for name in ("datasource", "sitemapping", "credential", "credentialassignment", "snapshot", "observation",
+        for name in ("datasource", "sitemapping", "vnetmapping", "credential", "credentialassignment", "snapshot", "observation",
                      "checkdefinition", "compliancerule", "deviation", "deviationevent", "suppression", "alertrule",
                      "alertrecipient", "notificationlog", "remediationrun", "emailsettings", "driftsettings"):
             response = self.api.get(reverse(f"{API}:{name}-list"))

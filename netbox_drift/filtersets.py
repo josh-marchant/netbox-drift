@@ -6,6 +6,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from dcim.models import Device, DeviceRole, Region, Site
+from ipam.models import VRF
 from netbox.filtersets import NetBoxModelFilterSet
 from tenancy.models import Tenant
 from virtualization.models import VirtualMachine
@@ -22,7 +23,7 @@ from .models import (
     AlertRecipient, AlertRule, CheckDefinition, ComplianceRule, Credential, CredentialAssignment, DataSource,
     Deviation, DeviationEvent, DnsDomainRule, NotificationLog, ObjectIdentity, Observation,
     RelationRule, RemediationRun,
-    SiteMapping, Snapshot, SSHSession, Suppression, SystemAlertIssue,
+    SiteMapping, Snapshot, SSHSession, Suppression, SystemAlertIssue, VNetMapping,
 )
 
 User = get_user_model()
@@ -64,6 +65,20 @@ class SiteMappingFilterSet(NetBoxModelFilterSet):
 
     def search(self, queryset, name, value):
         return queryset.filter(Q(external_name__icontains=value) | Q(external_id__icontains=value))
+
+
+class VNetMappingFilterSet(NetBoxModelFilterSet):
+    data_source_id = django_filters.ModelMultipleChoiceFilter(queryset=DataSource.objects.all())
+    vrf_id = django_filters.ModelMultipleChoiceFilter(queryset=VRF.objects.all())
+    mapped = django_filters.BooleanFilter(field_name="vrf", lookup_expr="isnull", exclude=True)
+
+    class Meta:
+        model = VNetMapping
+        fields = ("id", "external_id", "external_name")
+
+    def search(self, queryset, name, value):
+        return queryset.filter(Q(external_name__icontains=value) | Q(external_id__icontains=value) |
+                               Q(vrf__name__icontains=value))
 
 
 class DnsDomainRuleFilterSet(NetBoxModelFilterSet):

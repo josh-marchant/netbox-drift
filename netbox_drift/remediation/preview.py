@@ -291,7 +291,8 @@ def _children_lines(post):
             facts = [f"MAC {post_mac}" for post_mac in [(spec.get("post") or {}).get("create_mac")] if post_mac]
             if spec.get("vlan"):
                 facts.append(f"VLAN {spec['vlan'].get('vid')}")
-            facts += [str((ip.get("fields") or {}).get("address")) for ip in spec.get("children") or []]
+            facts += [str((ip.get("fields") or {}).get("address")) +
+                      (f" in VRF {ip['vrf_name']}" if ip.get("vrf_name") else "") for ip in spec.get("children") or []]
             lines.append({"field": f"Adapter {fields.get('name')}", "before": "—",
                           "after": ", ".join(facts) or "no MAC or addresses"})
         elif spec.get("model") == "virtualization.virtualdisk":

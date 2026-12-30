@@ -41,6 +41,7 @@ urlpatterns = [
     path("data-sources/<int:pk>/token/", operations.DataSourceTokenView.as_view(), name="datasource_token"),
     *model_urls("data-sources", "datasource"),
     *model_urls("site-mappings", "sitemapping"),
+    *model_urls("virtual-networks", "vnetmapping"),
     *model_urls("relation-rules", "relationrule"),
     *model_urls("dns-domain-rules", "dnsdomainrule"),
     *model_urls("identities", "objectidentity"),

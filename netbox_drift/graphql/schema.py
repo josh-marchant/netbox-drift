@@ -7,7 +7,7 @@ from .types import (
     DriftDeviationType, DriftEmailSettingsType, DriftNotificationLogType, DriftObservationType,
     DriftDnsDomainRuleType, DriftObjectIdentityType, DriftRelationRuleType, DriftRemediationRunType, DriftSettingsType,
     DriftSiteMappingType, DriftSnapshotType,
-    DriftSuppressionType, DriftSystemAlertIssueType,
+    DriftSuppressionType, DriftSystemAlertIssueType, DriftVNetMappingType,
 )
 
 
@@ -17,6 +17,8 @@ class DriftQuery:
     drift_data_source_list: list[DriftDataSourceType] = strawberry_django.field()
     drift_site_mapping: DriftSiteMappingType = strawberry_django.field()
     drift_site_mapping_list: list[DriftSiteMappingType] = strawberry_django.field()
+    drift_vnet_mapping: DriftVNetMappingType = strawberry_django.field()
+    drift_vnet_mapping_list: list[DriftVNetMappingType] = strawberry_django.field()
     drift_relation_rule: DriftRelationRuleType = strawberry_django.field()
     drift_relation_rule_list: list[DriftRelationRuleType] = strawberry_django.field()
     drift_dns_domain_rule: DriftDnsDomainRuleType = strawberry_django.field()
