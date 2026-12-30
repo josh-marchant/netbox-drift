@@ -1,7 +1,7 @@
 """netbox-drift: compare observed network state with NetBox and review the differences."""
 from netbox.plugins import PluginConfig
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"
 
 
 class DriftConfig(PluginConfig):

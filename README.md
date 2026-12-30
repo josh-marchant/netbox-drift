@@ -41,7 +41,7 @@ NetBox without a person approving it: every fix is previewed first and recorded 
 The plugin uses NetBox background jobs, so the NetBox RQ worker must be running. Built-in collectors run on their own
 queue, `netbox_drift.collect`, which needs one more worker (see [setup step 5](docs/setup.md#5-run-the-collector-worker)).
 
-> **Status:** 1.0.0. Try it on a non-production NetBox first, and back up the database before upgrading.
+> **Status:** 2.0.0. Try it on a non-production NetBox first, and back up the database before upgrading.
 
 ## Quick start
 

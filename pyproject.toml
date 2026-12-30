@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netbox-drift"
-version = "1.0.0"
+version = "2.0.0"
 description = "Detect drift between the network and NetBox, alert on it and apply approved fixes"
 readme = "README.md"
 license = { text = "Apache-2.0" }

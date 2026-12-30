@@ -1,10 +1,32 @@
 # Changelog
 
-## Unreleased
+## 2.0.0 (2026-12-30)
 
+A major version because it removes features and changes the permissions some actions need: read **Before upgrading**
+first. It adds migrations 0024 to 0028.
+
+New:
+
+- **Collect now:** a Drift card on every device and VM page shows which sources collect it and what is open, collects it
+  on request, and reviews and applies its fixes. After an apply, Drift can collect the object again to check the result.
+- **New devices in one go:** one collection lists every fix for a new device (its interfaces, LAGs, IP addresses, cables
+  and modules), and one review applies them in the right order. The Deviations list shows them under the device's fix.
+- **Discovered page:** what the sources found that isn't in NetBox, in tabs with search, filters and bulk actions. **Add
+  by address** is there too. It replaces the Onboarding menu.
+- **Deviations list:** opens on *Needs attention*, which leaves out acknowledged deviations, and shows the status,
+  assignee and latest note.
+- No alert emails about a new device or VM for its first 24 hours, while its fixes are reviewed
+  (`new_object_quiet_hours`). That it isn't in NetBox is still reported.
+- Works on NetBox 4.7 as well as 4.5.
 - **1Password:** credentials can be read from a 1Password vault item or Environment through a service account, picked
   from lists on the form. Read only. The username can come from 1Password too. Needs the new `onepassword` extra.
 - SSH private keys in PKCS#8 format ("BEGIN PRIVATE KEY") now work.
+
+Credentials and platforms:
+
+- Fixed: Azure Key Vault key-wrap didn't work with real keys. Secrets now also stay readable after the key is rotated.
+- Fixed: changing one field of an Azure Key Vault secret lost its other fields. Vault, secret and version names are now
+  checked, as a crafted vault name could point NetBox at another host.
 - Fixed: SSH private key credentials never logged in to network devices, over NAPALM (Cisco, Juniper) or
   Netmiko (Dell).
 - Fixed: the Junos driver also tried SSH keys from the worker's own `~/.ssh`, and a refused Junos login did not move on
@@ -18,11 +40,16 @@
 - Fixed: Cisco IOS devices whose NetBox platform is named without the vendor ("ios", "IOS-XE") were reported as a
   platform mismatch.
 - Fixed: a Cisco IOS device documented with an IOS-XR platform ("cisco-ios-xr") wasn't reported as a mismatch.
-- **Removed:** the HashiCorp Vault and AWS Secrets Manager credential backends, their settings (`hashicorp_*`,
-  `aws_region`) and the `aws` extra. Move any credential that uses them to another backend before upgrading.
 
 **Before upgrading**, check these changes of behaviour:
 
+- **Removed:** the HashiCorp Vault and AWS Secrets Manager credential backends, their settings (`hashicorp_*`,
+  `aws_region`) and the `aws` extra. Move any credential that uses them to another backend before upgrading.
+- **Removed:** onboarding sessions, with `/api/plugins/drift/onboarding/` and the GraphQL `drift_onboarding` fields.
+  Existing sessions are deleted. The setting `onboarding_alert_hold_hours` is now `new_object_quiet_hours`: a value
+  saved in Drift settings carries over, but one in configuration.py must be renamed.
+- **Changed:** Azure Key Vault only signs in with a managed identity or a service principal, no longer with a developer
+  sign-in on the server (`az login`, PowerShell).
 - **Changed:** `/metrics` only counts what the account may view. A monitoring account now needs `view` on data
   sources, snapshots and notification logs as well as deviations, or those metrics disappear.
 - **Changed:** choosing or changing where a stored credential is sent (a data source's address or credential, the mail
@@ -39,7 +66,7 @@
   one, its open "not seen" VM deviations close at its next complete run, and the snapshot has a warning.
 - **Changed:** what a source last reported stops outweighing other sources after `source_stale_days` (7 by default,
   under Sources of truth in Drift settings). A higher priority used to win however old its data was. Set it longer
-  than the gap between runs of your least frequent source. Adds a migration.
+  than the gap between runs of your least frequent source.
 - **Changed:** with several `kek` versions and no `kek_current`, the highest version by number is used (10 before 9).
   Set `kek_current` to choose another.
 - **Re-enter** any credentials that were created several at a time over the REST API: each one was saved with the last
@@ -81,6 +108,7 @@ Detection:
   clusters, platforms, roles or module types share a name, none is picked.
 - Fixed: a blank or null value could clear a NetBox field, and loopback, link-local and other-VRF addresses were
   reported as duplicates.
+- Fixed: a yes/no filter under a source's *Other filters* failed its runs and broke device pages.
 - Fixed: external observations could name any data area and so avoid its source of truth.
 - A trunk known to have no untagged VLAN is now compared with NetBox; one that couldn't be read is left alone.
 
