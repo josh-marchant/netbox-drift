@@ -2,7 +2,7 @@
 
 ## Local stack
 
-The development stack runs NetBox 4.5.5 with netbox-drift and netbox-branching 1.1.3 against a **copy** of the
+The development stack runs NetBox 4.7.8 with netbox-drift and netbox-branching 1.2.5 against a **copy** of the
 existing local development database, so drift testing never changes the original.
 
 ```powershell
