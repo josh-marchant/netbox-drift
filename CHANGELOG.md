@@ -1,25 +1,9 @@
 # Changelog
 
-## Unreleased
-
-Adds migration 0029. Found by testing every page on NetBox 4.7.8: see `development/ui-testing-2026-12-30.md`.
-
-- Fixed: NetBox's API schema and API docs page returned a server error while Drift was installed.
-- Fixed: upgrading NetBox stopped at `remove_stale_contenttypes` with a `ProtectedError` if onboarding had ever been
-  used. Migration 0029 deletes the change log entries of the removed onboarding sessions.
-- Fixed: server errors when sorting the SSH session log by Snapshot, following the empty heading of a list's row menu
-  column, and adding an alert recipient without a type.
-- Fixed: pressing Enter in the Deviations search box did nothing. There is now a Search button too.
-- Fixed: "Send test to me" on a digest rule counted at most 500 deviations.
-- The menu highlights only the page you are on. For this the overview moved to `/plugins/drift/overview/` and Email
-  Settings to `/plugins/drift/email-settings/`; the old addresses redirect.
-- Deviations and Drift settings fit on a phone, card headings no longer run into their counts and buttons, a snapshot's
-  scope and counts are readable, and the selects in Drift settings are labelled for screen readers.
-
 ## 2.0.0 (2026-12-30)
 
 A major version because it removes features and changes the permissions some actions need: read **Before upgrading**
-first. It adds migrations 0024 to 0028.
+first. It adds migrations 0024 to 0029.
 
 New:
 
@@ -114,6 +98,20 @@ Applying fixes:
 - Fixed: applied and resolved deviations could be dismissed, and deviations assigned to any user ID. Bulk actions skip
   the ones they can't change and say how many.
 
+Pages and upgrading (found by testing every page on NetBox 4.7.8: see `development/ui-testing-2026-12-30.md`):
+
+- Fixed: NetBox's API schema and API docs page returned a server error while Drift was installed.
+- Fixed: upgrading NetBox stopped at `remove_stale_contenttypes` with a `ProtectedError` if onboarding had ever been
+  used. Migration 0029 deletes the change log entries of the removed onboarding sessions.
+- Fixed: server errors when sorting the SSH session log by Snapshot, following the empty heading of a list's row menu
+  column, and adding an alert recipient without a type.
+- Fixed: pressing Enter in the Deviations search box did nothing. There is now a Search button too.
+- Fixed: "Send test to me" on a digest rule counted at most 500 deviations.
+- The menu highlights only the page you are on. For this the overview moved to `/plugins/drift/overview/` and Email
+  Settings to `/plugins/drift/email-settings/`; the old addresses redirect.
+- Deviations and Drift settings fit on a phone, card headings no longer run into their counts and buttons, a snapshot's
+  scope and counts are readable, and the selects in Drift settings are labelled for screen readers.
+
 Detection:
 
 - Fixed: open deviations were resolved when their device was unreachable, their check failed, their match was ambiguous
@@ -128,9 +126,13 @@ Detection:
 - Fixed: a yes/no filter under a source's *Other filters* failed its runs and broke device pages.
 - Fixed: external observations could name any data area and so avoid its source of truth.
 - A trunk known to have no untagged VLAN is now compared with NetBox; one that couldn't be read is left alone.
+- Fixed: an address recorded twice in NetBox, with another mask or in another VRF, was reported as not responding
+  although it had answered the sweep.
 
 Collectors:
 
+- Fixed: on Dell OS10, a documented `vlan4094` (which OS10 reserves for VLT) was reported as not seen, and the fix
+  would have disabled it.
 - Fixed: a failed Meraki API call was read as an empty answer, which reported everything as missing.
 - Fixed: vCenter objects without details were reported with no disk or the wrong UUID, and VMs on hidden hosts as
   missing. Connections now time out.

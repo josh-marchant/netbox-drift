@@ -16,7 +16,7 @@
 - All pages with a branch active, and as a user with only view permission.
 - Every REST API endpoint and the API schema.
 
-Not tested: collecting from real devices, vCenter, Meraki or iDRAC, and browsers other than Chromium.
+Not tested: browsers other than Chromium. Collection from real devices was tested afterwards: see the end.
 
 ## Findings
 
@@ -38,3 +38,35 @@ Tests are in `netbox_drift/tests/test_ui_pages.py`, except for 9 and 10, which w
 | 11 | Low | A compliance rule with no library rule chosen shows a second error that lists internal names. |
 | 12 | Low | The tables of selects in Drift settings, and "Compare with" on a snapshot, have no labels for screen readers. |
 | 13 | Low | A snapshot shows its scope as raw Python, and an empty grey box before errors and warnings that have no pointer. |
+
+## Collection from real devices
+
+Run from the browser on a disposable copy of the database, against real equipment. Drift only reads from devices.
+
+| Source | What was read | Result |
+|---|---|---|
+| Network devices | 7 Dell switches (OS10 and OS6) over SSH | Read without errors |
+| Dell iDRAC | 13 servers over SNMP; 1 also over Redfish, by Add by address | Read without errors |
+| vCenter | vCenter 8.0.3 | Read without errors |
+| Meraki | One organisation | Read without errors |
+| IP addresses | 6 ranges swept, with DNS checks | Read without errors |
+
+- Test connection and Run now on every source. After the fixes below, running again changed nothing that hadn't changed
+  on the network.
+- Collect now from the page of a switch, an ESXi host and a VM.
+- Add by address: a switch over SSH, and iDRACs over SNMP and Redfish. One switch was deleted from the copy and added
+  back: its 40 fixes were applied in one review, and collecting it again closed them all.
+- Applying fixes with "Check the result after applying": the switch was collected again and the deviations closed.
+
+Not tested, for want of equipment: Cisco, Juniper and Arista devices, network devices over SNMP, and DNS zone transfers.
+
+Three problems were found. All are fixed, with tests:
+
+| # | Severity | Problem |
+|---|---|---|
+| 14 | Medium | On OS10, a documented `vlan4094` (reserved for VLT) is reported as not seen although it is up, and the fix would disable it in NetBox. |
+| 15 | Medium | An address recorded twice in NetBox, with different masks, is reported as not responding although it answers: only one of the records was counted as seen. |
+| 16 | Low | A "no fix" note that starts with a device's name changes the case of its first letter ("dell EMC ..."). |
+
+Slow, but not a fault: Test connection on a network devices source reads one switch in full, which takes from half a
+minute to over a minute on a large one.
