@@ -447,13 +447,17 @@ class AzureCollector(Collector):
         raw = {"regions": {}, "vms": [], "power": {}, "nics": {}, "disks": {}, "public_ips": {}, "vnets": [],
                "sizes": {}, "other_vms": [], "other_vnets": [], "unread": set()}
         for sub in self.subscriptions:
-            for region in self._regions(sub):
-                raw["regions"][region_key(region.get("name"))] = str(region.get("displayName") or region["name"])
             # The VNets are needed for the VMs too: an address's mask is its subnet's.
             raw["vnets"] += [(sub, v) for v in self._required(
                 sub, "virtual networks", "Microsoft.Network/virtualNetworks", NETWORK_API)]
             if self.collect_vms:
                 self._collect_vms(sub, raw)
+        # Region names are the same in every subscription and slow to read: only ask while one in use isn't known.
+        for sub in self.subscriptions:
+            used = {region_key(r.get("location")) for owner, r in raw["vms"] + raw["vnets"] if owner == sub}
+            if used - set(raw["regions"]):
+                for region in self._regions(sub):
+                    raw["regions"][region_key(region.get("name"))] = str(region.get("displayName") or region["name"])
         # The other subscriptions' VMs share the region clusters: they aren't collected, and aren't gone either.
         for sub in self.visible:
             if sub in self.subscriptions:
@@ -541,9 +545,15 @@ class AzureCollector(Collector):
         self.excluded_prefixes -= set(networks_of)
         shared = {n: names for n, names in networks_of.items() if len(names) > 1}
         if shared and self.collect_vnets:
-            shown = "; ".join(f"{n} ({', '.join(sorted(names))})" for n, names in sorted(shared.items())[:10])
-            more = f"; and {len(shared) - 10} more" if len(shared) > 10 else ""
-            self._warn(f"Used by more than one virtual network, and reported once: {shown}{more}")
+            ranges = [f"{n} ({', '.join(sorted(names)[:5])}{', ...' if len(names) > 5 else ''})"
+                      for n, names in sorted(shared.items())]
+            shown = ranges[:1]
+            for text in ranges[1:]:
+                if len("; ".join([*shown, text])) > 400:  # a warning holds 500 characters
+                    break
+                shown.append(text)
+            more = f"; and {len(ranges) - len(shown)} more" if len(ranges) > len(shown) else ""
+            self._warn(f"Used by more than one virtual network, and reported once: {'; '.join(shown)}{more}")
         observations = []
         for network in sorted({*spaces, *subnets}, key=lambda n: (ipaddress.ip_network(n).version,
                                                                   ipaddress.ip_network(n))):

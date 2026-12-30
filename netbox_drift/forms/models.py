@@ -618,7 +618,9 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
         help_text="Recorded on the VM's adapter as single addresses (/32). A VM's primary IP is always a private one.")
     azure_include_scale_sets = forms.BooleanField(
         required=False, label="VMs in scale sets",
-        help_text="Scale sets add and remove VMs by themselves, so each change would be reported.")
+        help_text="Scale sets add and remove VMs by themselves, so each change would be reported. Only for scale sets "
+                  "with Flexible orchestration: Azure doesn't list the instances of the others (such as AKS nodes) as "
+                  "VMs.")
     azure_collect_vnets = forms.BooleanField(
         required=False, initial=True, label="Virtual networks",
         help_text="Each address space is a prefix with status Container, and each subnet an active prefix.")

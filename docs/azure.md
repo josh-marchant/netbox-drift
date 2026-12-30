@@ -11,9 +11,6 @@ NetBox are compared, and reported when they are gone from Azure. Drift only read
 * [When something can't be read](#when-something-cant-be-read)
 * [Not covered](#not-covered)
 
-> This source has been tested against simulated Azure replies, not yet against a live subscription. Check its first
-> results against the Azure portal before you apply many fixes.
-
 ## Set up a source
 
 1. Install the `azure` extra and run the [collector worker](setup.md#5-run-the-collector-worker). The worker needs
@@ -72,7 +69,7 @@ region and the *folder* is `Subscription/resource-group`. For example, *folder* 
 | Subscriptions | The ones to collect. Empty collects every subscription the account can see, including later ones |
 | Virtual machines, Virtual networks | Turn either off to leave it out |
 | Public IP addresses of VMs | On by default |
-| VMs in scale sets | Off by default: scale sets add and remove VMs by themselves |
+| VMs in scale sets | Off by default: scale sets add and remove VMs by themselves. Only for scale sets with *Flexible* orchestration |
 | Regions to collect / skip | Matched against *UK South* and `uksouth` |
 | Resource groups to collect / skip | Matched against the group's name and `Subscription/group`. For VMs and virtual networks |
 | VM names to collect / skip | Matched against the VM's name |
@@ -101,5 +98,11 @@ Something Drift couldn't read is never reported as gone:
 
 ## Not covered
 
-Peerings, network security groups, route tables, load balancers, gateways, Azure SQL and App Service, Arc machines, rules
-based on Azure tags, and the Azure Government and China clouds.
+- Instances of scale sets with *Uniform* orchestration, such as many AKS nodes.
+- Peerings, network security groups, route tables, load balancers and gateways.
+- Azure SQL, App Service and Arc machines.
+- Rules based on Azure tags.
+- The Azure Government and China clouds.
+- Two VMs with the same private address in separate virtual networks. Without VRFs, NetBox can give the address to only
+  one of them, so *Duplicate IP observed* stays open. Don't apply the *IP on a different interface* fix that moves the address: the next
+  run would ask to move it back. Suppress these deviations, or leave one of the VMs out with a filter.

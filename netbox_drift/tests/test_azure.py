@@ -278,6 +278,22 @@ class AzureCollectorTests(AzureSourceMixin, TestCase):
         self.assertEqual(prefixes["10.60.1.0/24"].data["description"], "vnet-prod / snet-web, vnet-test / snet-web")
         self.assertIn("more than one virtual network", self.warnings(snapshot))
 
+    def test_a_long_overlap_warning_is_not_cut_off(self):
+        ranges = [f"10.{i}.0.0/16" for i in range(70, 95)]
+        self.azure.of("Microsoft.Network/virtualNetworks").extend(
+            vnet(f"vnet-with-a-long-name-{i}", ranges, ()) for i in range(8))
+        text = next(w["message"] for w in self.collect(process=False).warnings if "more than one" in w["message"])
+        self.assertLess(len(text), 500)
+        self.assertRegex(text, r"\); and \d+ more$")
+
+    def test_region_names_are_read_once(self):
+        self.azure.lists["/subscriptions"].append({"subscriptionId": TEST, "displayName": "Testing"})
+        self.azure.subscription(TEST)
+        self.azure.add_vm("lab-01", 9, sub=TEST)
+        snapshot = self.collect(process=False)
+        self.assertEqual(sum("/locations" in url for url, _, _ in self.azure.calls), 1)
+        self.assertEqual(snapshot.scope["clusters"], ["UK South"])
+
     def test_public_addresses_can_be_left_out(self):
         self.set(collect_public_ips=False)
         snapshot = self.collect(process=False)
