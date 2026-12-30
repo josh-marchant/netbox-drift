@@ -3,6 +3,7 @@ import datetime
 from unittest import mock
 
 from django.core import mail
+from django.core.exceptions import ValidationError
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -1431,6 +1432,71 @@ class ViewTests(TestCase):
             field = self.get(edit).context["form"].fields["meraki_organization_id"]
         self.assertIsInstance(field.widget, __import__("django").forms.TextInput)
         self.assertIn("HTTP 401", field.help_text)
+
+    def test_credential_pickers_offer_only_usable_types(self):
+        from django.contrib.contenttypes.models import ContentType
+
+        from ..choices import CredentialTypeChoices as C
+        from ..forms.by_address import AddressProbeForm
+        from ..models import EmailSettings
+
+        made = {t: Credential.objects.create(name=f"pick-{t}", type=t, username="u") for t in C.values()}
+        api = reverse("plugins-api:netbox_drift-api:credential-list")
+
+        def offered(**params):
+            results = self.client.get(api, {"limit": 100, **params}).json()["results"]
+            return {r["name"].removeprefix("pick-") for r in results if r["name"].startswith("pick-")}
+
+        # The API filters behind the pickers.
+        self.assertEqual(offered(for_source_type="azure"), {"azure_sp"})
+        self.assertEqual(offered(for_source_type="vcenter"), {"vcenter", "http_basic"})
+        self.assertEqual(offered(for_source_type="meraki"), {"meraki_api_key", "api_token"})
+        self.assertEqual(offered(for_source_type="external"), set())
+        self.assertEqual(offered(for_source_id=self.source.pk, type=list(C.FOR_DEVICES)),
+                         set(C.FOR_SOURCE.get(self.source.type, ())))
+        self.assertEqual(offered(), set(C.values()))
+
+        # The pickers use them. The data source's follows the Type field in the browser.
+        def params(field):
+            attrs = field.widget.attrs
+            return attrs.get("data-dynamic-params", "") + attrs.get("data-static-params", "")
+
+        def form(name):
+            return self.get(reverse(f"plugins:netbox_drift:{name}")).context["form"]
+
+        field = form("datasource_add")["credential"]
+        self.assertIn("for_source_type", params(field.field))
+        self.assertIn('"fieldName":"type"', params(field.field).replace(" ", ""))
+        self.assertNotIn("azure_sp", params(form("credentialassignment_add")["credential"].field))
+        self.assertIn("snmp_v3", params(form("credentialassignment_add")["credential"].field))
+        self.assertIn("http_basic", params(form("emailsettings")["password_credential"].field))
+        self.assertIn("for_source_id", params(AddressProbeForm()["credential"].field))
+
+        # Anything else is refused, whichever way it's sent.
+        sources = reverse("plugins-api:netbox_drift-api:datasource-list")
+        for kind, parameters, wrong, right in (
+                ("azure", {"tenant_id": "example.com"}, "vcenter", "azure_sp"),
+                ("vcenter", {"host": "vc.example.com"}, "azure_sp", "http_basic"),
+                ("meraki", {"organization_id": "1"}, "http_basic", "api_token")):
+            data = {"name": f"pick-{kind}", "type": kind, "parameters": parameters}
+            response = self.client.post(sources, {**data, "credential": made[wrong].pk}, "application/json")
+            self.assertEqual((response.status_code, list(response.json())), (400, ["credential"]), response.content)
+            response = self.client.post(sources, {**data, "credential": made[right].pk}, "application/json")
+            self.assertEqual(response.status_code, 201, response.content)
+        site_type = ContentType.objects.get_for_model(self.fx.site)
+        response = self.client.post(reverse("plugins:netbox_drift:credentialassignment_add"), {
+            "credential": made["azure_sp"].pk, "scope_type": site_type.pk, "scope": [self.fx.site.pk],
+            "scope_drawn_for": site_type.pk, "priority": 50})
+        self.assertEqual(list(response.context["form"].errors), ["credential"])
+        email = EmailSettings.load()
+        for wrong in ("snmp_v3", "ssh_key"):
+            email.password_credential = made[wrong]
+            with self.assertRaisesMessage(ValidationError, "with a password"):
+                email.full_clean()
+        # A credential that can't be assigned to devices has no Assign button.
+        for kind, shown in (("ssh_key", True), ("azure_sp", False)):
+            page = self.get(made[kind].get_absolute_url()).content.decode()
+            self.assertEqual(f"credential={made[kind].pk}&" in page, shown)
 
     def test_assign_credential_to_many_devices(self):
         from django.contrib.contenttypes.models import ContentType

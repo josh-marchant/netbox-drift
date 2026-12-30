@@ -354,7 +354,7 @@ class EmailSettings(NetBoxModel):
             raise ValidationError({"host": "Enter the SMTP server."})
         if self.from_address:
             validate_email(self.from_address)
-        if self.password_credential and not self.password_credential.secret_field_names:
+        if self.password_credential and not {"password", "api_key"} & set(self.password_credential.secret_field_names):
             raise ValidationError({"password_credential": "Choose a credential with a password."})
         if self.pk is None and EmailSettings.objects.exists():
             raise ValidationError("Email settings already exist; edit the existing record.")

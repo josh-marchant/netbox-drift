@@ -16,7 +16,7 @@ from .fields import ip_address
 
 
 # Credentials a probe can use: SSH and SNMP (network devices), HTTP basic (iDRAC Redfish) and SNMP.
-PROBE_CREDENTIAL_TYPES = [C.SSH_PASSWORD, C.SSH_KEY, C.SNMP_V2C, C.SNMP_V3, C.HTTP_BASIC]
+PROBE_CREDENTIAL_TYPES = list(C.FOR_DEVICES)
 
 
 class AddressProbeForm(forms.Form):
@@ -30,7 +30,7 @@ class AddressProbeForm(forms.Form):
                   "servers. Its settings (timeouts, what to collect) are used, and it collects the device from now on.")
     credential = DynamicModelChoiceField(
         queryset=Credential.objects.filter(type__in=PROBE_CREDENTIAL_TYPES),
-        query_params={"type": PROBE_CREDENTIAL_TYPES},
+        query_params={"type": PROBE_CREDENTIAL_TYPES, "for_source_id": "$source"},
         help_text="Tried only against this address. SSH or SNMP for a network device; HTTP basic (Redfish) or SNMP "
                   "for an iDRAC.")
     platform = DynamicModelChoiceField(

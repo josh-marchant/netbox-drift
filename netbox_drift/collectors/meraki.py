@@ -104,7 +104,7 @@ def list_organisations(credential, base_url=None, timeout=10):
     cached = cache.get(cache_key)
     if cached is not None:
         return cached
-    if credential.type not in (C.MERAKI, C.API_TOKEN):
+    if credential.type not in C.FOR_SOURCE["meraki"]:
         raise CollectorError("The credential is not a Meraki API key.")
     with secret_scope():
         try:
@@ -178,7 +178,7 @@ class MerakiCollector(Collector):
     def connect(self):
         meraki = self.require("meraki", "meraki")
         credential = self.source.credential
-        if credential is None or credential.type not in (C.MERAKI, C.API_TOKEN):
+        if credential is None or credential.type not in C.FOR_SOURCE["meraki"]:
             raise CollectorError("Assign a Meraki API key credential to this data source.")
         params = self.source.parameters or {}
         base_url = api_base_url(params.get("base_url"))

@@ -187,7 +187,7 @@ def list_inventory(host, credential, port=443, verify_ssl=True, timeout=10):
 
     if not host:
         raise CollectorError("Enter the vCenter address.")
-    if credential is None or credential.type not in (C.VCENTER, C.HTTP_BASIC):
+    if credential is None or credential.type not in C.FOR_SOURCE["vcenter"]:
         raise CollectorError("Choose a vCenter account credential.")
     version = credential.last_updated.timestamp() if credential.last_updated else ""
     cache_key = f"netbox_drift:vcenter-inventory:{credential.pk}:{version}:{host}:{port}:{bool(verify_ssl)}"
@@ -252,7 +252,7 @@ class VCenterCollector(Collector):
 
         params = self.source.parameters or {}
         credential = self.source.credential
-        if credential is None or credential.type not in (C.VCENTER, C.HTTP_BASIC):
+        if credential is None or credential.type not in C.FOR_SOURCE["vcenter"]:
             raise CollectorError("Assign a vCenter account credential to this data source.")
         context = None
         if not params.get("verify_ssl", True):

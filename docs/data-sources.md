@@ -47,7 +47,7 @@ Every source has:
 | **Schedule** | *Manual only*, *Every N minutes* (at least 5) or a *Cron expression*. Built-in types only. |
 | **Report what's missing** | Whether the source may report NetBox objects it no longer sees as *not seen*. See [below](#what-a-source-answers-for). |
 | **Priority** | Breaks ties when two sources report different values for the same field. Higher wins. |
-| **Credential** | vCenter, Meraki and Azure only (for Azure it can be empty). Network devices and iDRACs use [credential assignments](credentials.md). |
+| **Credential** | vCenter, Meraki and Azure only (for Azure it can be empty). Lists only the types the source can use. Network devices and iDRACs use [credential assignments](credentials.md). |
 
 Each type then adds its own section, described in its guide: devices to collect, vCenter and Azure filters, the iDRAC
 connection, Meraki organisation and roles, or the prefixes and DNS servers to check.

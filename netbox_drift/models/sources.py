@@ -155,6 +155,9 @@ class DataSource(JobsMixin, NetBoxModel):
             raise ValidationError({"schedule_type": "External sources push data and cannot be scheduled."})
         if self.type not in DataSourceTypeChoices.ACCOUNT_CREDENTIAL:
             self.credential = None  # network devices use credential assignments only; never a source-wide login
+        elif self.credential_id and self.credential.type not in (usable := CredentialTypeChoices.FOR_SOURCE[self.type]):
+            raise ValidationError({"credential": f"{self.get_type_display()} can't use this type of credential. Choose "
+                                                 f"one of type {CredentialTypeChoices.names(usable)}."})
         if self.type == DataSourceTypeChoices.VCENTER and not (self.parameters or {}).get("host"):
             raise ValidationError({"parameters": "vCenter sources need the vCenter address (host)."})
         if self.type == DataSourceTypeChoices.VCENTER and (error := vcenter_host_error(self.parameters["host"])):
@@ -404,6 +407,11 @@ class Credential(NetBoxModel):
         return CredentialTypeChoices.SECRET_FIELDS.get(self.type, ())
 
     @property
+    def for_devices(self):
+        """Whether it can be assigned to devices."""
+        return self.type in CredentialTypeChoices.FOR_DEVICES
+
+    @property
     def username_label(self):
         return CredentialTypeChoices.own_label(self.type, "username", "Username")
 
@@ -601,6 +609,9 @@ class CredentialAssignment(NetBoxModel):
 
     def clean(self):
         super().clean()
+        if self.credential_id and self.credential.type not in CredentialTypeChoices.FOR_DEVICES:
+            raise ValidationError({"credential": f"Drift doesn't log in to devices with this type of credential "
+                                                 f"({self.credential.get_type_display()})."})
         if self.is_filter:
             if not self.device_filter:
                 raise ValidationError({"device_filter": "Choose what this credential applies to: an object, or a "

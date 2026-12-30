@@ -9,6 +9,9 @@ No migrations.
   principal (new credential type) or NetBox's own Azure identity, and needs only the Reader role. Uses the existing
   `azure` extra. See `docs/azure.md`.
   The credential form uses Azure's own field names, and catches a Secret ID entered instead of the secret's Value.
+- **Changed:** credential pickers list only the types that can be used there: an Azure source offers Azure service
+  principals, a credential assignment offers SSH, SNMP and HTTP basic. Forms, imports and the REST API refuse the others,
+  which never worked. Saving a source or assignment that has one asks for another.
 - **Changed:** an IP address no longer raises *IP outside any documented prefix* when the same run already reports its
   subnet as an *Undocumented prefix*.
 - **Changed:** in *VM details differ*, the field *vCenter UUID (serial)* is now called *VM UUID (serial)*.

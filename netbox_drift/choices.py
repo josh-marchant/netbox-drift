@@ -106,8 +106,23 @@ class CredentialTypeChoices(ChoiceSet):
     NEEDS_USERNAME = (SSH_PASSWORD, SSH_KEY, SNMP_V3, VCENTER, HTTP_BASIC, AZURE)
     ALL_SECRET_FIELDS = ("password", "enable_secret", "private_key", "key_passphrase", "community", "auth_key",
                          "priv_key", "api_key")
+    # The types each data source type can use, devices can be given by assignment, and a mail server login can come from.
+    # Pickers offer only these (filtersets.CredentialFilterSet), and the models refuse any other.
+    FOR_SOURCE = {DataSourceTypeChoices.VCENTER: (VCENTER, HTTP_BASIC),
+                  DataSourceTypeChoices.MERAKI: (MERAKI, API_TOKEN),
+                  DataSourceTypeChoices.AZURE: (AZURE,),
+                  DataSourceTypeChoices.DEVICES: (SSH_PASSWORD, SSH_KEY, SNMP_V2C, SNMP_V3),
+                  DataSourceTypeChoices.IDRAC: (HTTP_BASIC, SNMP_V2C, SNMP_V3)}
+    FOR_DEVICES = (SSH_PASSWORD, SSH_KEY, SNMP_V2C, SNMP_V3, HTTP_BASIC)
+    FOR_EMAIL = (HTTP_BASIC, API_TOKEN)
     # What the service itself calls a field, where that isn't what NetBox calls it.
     OWN_LABELS = {AZURE: {"username": "Application (client) ID", "password": "Client secret value"}}
+
+    @classmethod
+    def names(cls, types):
+        """'vCenter account or HTTP basic', for a message."""
+        labels = dict(cls.CHOICES)
+        return " or ".join(str(labels[t]) for t in types)
 
     @classmethod
     def own_label(cls, credential_type, field, default):

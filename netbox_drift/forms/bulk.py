@@ -53,6 +53,8 @@ class DataSourceImportForm(NetBoxModelImportForm):
             if column not in self.fields:  # updating without this column
                 column, messages = NON_FIELD_ERRORS, [f"{column}: {m}" for e in messages for m in e.messages]
             errors.error_dict.setdefault(column, []).extend(messages)
+        if hasattr(errors, "error_dict") and "credential" in errors.error_dict:  # not a column: changed type
+            errors.error_dict.setdefault(NON_FIELD_ERRORS, []).extend(errors.error_dict.pop("credential"))
         super()._update_errors(errors)
 
 

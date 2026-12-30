@@ -107,10 +107,19 @@ class CredentialFilterSet(NetBoxModelFilterSet):
     type = django_filters.MultipleChoiceFilter(choices=CredentialTypeChoices)
     backend = django_filters.MultipleChoiceFilter(choices=SecretBackendChoices)
     rotation_due_before = django_filters.DateFilter(field_name="rotation_due", lookup_expr="lte")
+    # The credentials a data source can use, by its type or its ID (credential pickers follow the form's own field).
+    for_source_type = django_filters.ChoiceFilter(choices=DataSourceTypeChoices, method="usable_by_type")
+    for_source_id = django_filters.ModelChoiceFilter(queryset=DataSource.objects.all(), method="usable_by_source")
 
     class Meta:
         model = Credential
         fields = ("id", "name", "type", "backend", "username")
+
+    def usable_by_type(self, queryset, name, value):
+        return queryset.filter(type__in=CredentialTypeChoices.FOR_SOURCE.get(value, ())) if value else queryset
+
+    def usable_by_source(self, queryset, name, value):
+        return self.usable_by_type(queryset, name, value.type) if value else queryset
 
     def search(self, queryset, name, value):
         return queryset.filter(Q(name__icontains=value) | Q(description__icontains=value) |

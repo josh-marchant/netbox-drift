@@ -51,6 +51,16 @@ lives (the NetBox database, encrypted, or a vault). Secrets are write-only in th
 - **vCenter, Meraki and Azure:** the *Credential* field on the data source itself. These collectors ignore assignments.
   An [Azure](azure.md) source without a credential signs in as NetBox's own Azure identity, the one used for Key Vault.
 
+Each picker lists only the types that can be used there, and any other is refused:
+
+| Where | Types |
+| --- | --- |
+| vCenter source | vCenter account, HTTP basic |
+| Meraki source | Meraki API key, API token |
+| Azure source | Azure service principal |
+| Credential assignment, *Add by address* | SSH, SNMP, HTTP basic (iDRAC) |
+| Custom SMTP password | HTTP basic, API token |
+
 The **Assignments** tab on the Credentials list shows every assignment and what it covers.
 
 ![Credential assignments](images/credential-assignments.png)

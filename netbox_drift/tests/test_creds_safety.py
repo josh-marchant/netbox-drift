@@ -258,7 +258,7 @@ class RepointTests(CredentialTestCase):
     def setUp(self):
         super().setUp()
         self.fx = Fixtures()
-        self.credential = make_credential("vc")
+        self.credential = make_credential("vc", "http_basic")  # for vCenter, and for devices (iDRAC)
         self.vc = DataSource.objects.create(name="vc", type="vcenter", credential=self.credential,
                                             parameters={"host": "vc.example.com", "verify_ssl": True})
         for target in (LIST_INVENTORY, LIST_ORGANISATIONS):
@@ -361,7 +361,8 @@ class RepointTests(CredentialTestCase):
         edit = page("credentialassignment_edit", assignment.pk)
         self.assertSaved(self.client.post(edit, {**data, "priority": 5}))
         self.assertRefused(self.client.post(edit, {**data, "scope": self.fx.site_b.pk}))
-        self.assertRefused(self.client.post(edit, {**data, "credential": make_credential("other").pk}))
+        self.assertRefused(self.client.post(edit, {**data,
+                                                   "credential": make_credential("other", "http_basic").pk}))
         self.assertRefused(self.client.post(edit, {**data, "applies_to": "filter",
                                                    "filter_roles": [self.fx.role.pk]}))
         self.allow("change", name="vc")

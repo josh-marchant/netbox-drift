@@ -427,7 +427,8 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
     token_allowed_networks = LinesField(label="Allowed source networks", item_validator=network,
                                         help_text="Networks allowed to push data with this source's token, one per "
                                                   "line. Empty allows any address.")
-    credential = DynamicModelChoiceField(queryset=Credential.objects.all(), required=False)
+    credential = DynamicModelChoiceField(queryset=Credential.objects.all(), required=False,
+                                         query_params={"for_source_type": "$type"})
 
     # Meraki (the organisation becomes a dropdown once a Meraki API key credential is chosen)
     meraki_organization_id = forms.CharField(required=False, label="Organisation")
@@ -1251,8 +1252,7 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
             credentials = credentials.restrict(request.user, "view")
         credential = credentials.filter(pk=credential_id).first()
         base_url = current_value(self, "meraki_base_url") or None
-        if credential is None or credential.type not in (CredentialTypeChoices.MERAKI,
-                                                         CredentialTypeChoices.API_TOKEN):
+        if credential is None or credential.type not in CredentialTypeChoices.FOR_SOURCE[DataSourceTypeChoices.MERAKI]:
             return
         if meraki_url_error(base_url):
             return  # reported on its own field when saving
@@ -1294,8 +1294,6 @@ class DataSourceForm(RedrawnForm, NetBoxModelForm):
             from ..collectors.azure import tenant_error
 
             credential, tenant = data.get("credential"), data.get("azure_tenant_id")
-            if credential is not None and credential.type != CredentialTypeChoices.AZURE:
-                self.add_error("credential", "Choose an Azure service principal, or leave it empty.")
             if (credential is not None or tenant) and (error := tenant_error(tenant)):
                 self.add_error("azure_tenant_id", error)
             if not (data.get("azure_collect_vms") or data.get("azure_collect_vnets")):
@@ -1886,7 +1884,10 @@ class CredentialAssignmentForm(RedrawnForm, NetBoxModelForm):
     changes a single assignment.
     """
 
-    credential = DynamicModelChoiceField(queryset=Credential.objects.all())
+    credential = DynamicModelChoiceField(queryset=Credential.objects.all(),
+                                         query_params={"type": list(CredentialTypeChoices.FOR_DEVICES)},
+                                         help_text="An SSH, SNMP or HTTP basic (iDRAC Redfish) credential. vCenter, "
+                                                   "Meraki and Azure accounts are chosen on their data source.")
     applies_to = forms.ChoiceField(
         label="Applies to", initial=ASSIGN_OBJECTS, required=False,
         choices=((ASSIGN_OBJECTS, "Chosen objects"), (ASSIGN_FILTER, "Devices matching a filter")),
@@ -2566,8 +2567,10 @@ class AlertRecipientForm(NetBoxModelForm):
 
 
 class EmailSettingsForm(NetBoxModelForm):
-    password_credential = DynamicModelChoiceField(queryset=Credential.objects.all(), required=False,
-                                                  help_text="Credential holding the SMTP password (local or vault)")
+    password_credential = DynamicModelChoiceField(
+        queryset=Credential.objects.all(), required=False,
+        query_params={"type": list(CredentialTypeChoices.FOR_EMAIL)},
+        help_text="An HTTP basic or API token credential that holds the SMTP password (local or vault).")
 
     fieldsets = (
         FieldSet("mode", name="Delivery"),
