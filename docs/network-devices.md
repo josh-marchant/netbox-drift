@@ -30,7 +30,7 @@ addresses, VLANs, LLDP/CDP neighbours, ARP and the running configuration. Drift 
 NX-OS, IOS-XR, EOS and Junos have no default mapping: map your platforms to them in Drift settings. They are tested
 with simulated devices only. Each is reported as the platform `cisco_nxos`, `cisco_iosxr`, `arista_eos` or
 `juniper_junos`, which agrees with a NetBox platform named with or without the vendor (*Juniper Junos*, *junos*,
-*NX-OS 10.3*).
+*NX-OS 10.3*). The same goes for `cisco_ios` (*ios*, *IOS-XE*).
 
 Other platforms can be collected over SNMP, or pushed through the [ingestion API](ingestion-api.md).
 
@@ -89,7 +89,8 @@ facts (service tag, per-unit service tags on OS6 stacks, model, OS version), int
 speed, MTU and MAC where the CLI reports them, detached ports as not present), 802.1Q mode and untagged/tagged
 VLANs, LAG membership, IPv4 and IPv6 addresses, VLANs, LLDP (and CDP on Cisco) neighbours, ARP and inventory
 (OS10 PSUs and fan trays under the names `show inventory` uses). The platform is detected from sysDescr /
-sysObjectID, and only that vendor's MIBs are walked. Each address the device has is tried in turn (as for SSH),
+sysObjectID, and only that vendor's MIBs are walked. A Cisco device is reported as IOS, NX-OS or IOS-XR when its
+sysDescr says so, and otherwise with no platform. Each address the device has is tried in turn (as for SSH),
 and the snapshot warns that SNMP was used and why.
 - **Not available over SNMP:** the running configuration (so no config compliance), addresses in VRFs other than the
   global table, OS10 transceiver types, and OS10's `null0` interface.

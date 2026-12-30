@@ -316,6 +316,25 @@ class CiscoTests(SimpleTestCase):
                          ("cisco_ios", "sw-branch-01", "17.9.4a", "FOC0000AAAA"))
         self.assertEqual(facts["unit_serials"], {1: "FOC0000AAAA", 2: "FOC0000BBBB"})
 
+    def test_reported_platform_follows_sysdescr(self):
+        """Every Cisco device is read through the Cisco MIBs, but only IOS / IOS-XE is reported as cisco_ios."""
+        for descr, platform, version in (
+                (b"Cisco Internetwork Operating System Software IOS (tm) C2950 Software, Version 12.1(22)EA4, RELEASE",
+                 "cisco_ios", "12.1(22)EA4"),
+                (b"Cisco NX-OS(tm) n9000, Software (n9000-dk9), Version 9.3(8), RELEASE SOFTWARE", "cisco_nxos",
+                 "9.3(8)"),
+                (b"Cisco IOS XR Software (Cisco ASR9K Series),  Version 6.1.4[Default]", "cisco_iosxr", "6.1.4"),
+                (b"Cisco IOS XR Software (NCS-5500), Version 7.3.2", "cisco_iosxr", "7.3.2"),
+                (b"Cisco Adaptive Security Appliance Version 9.16(4)", "", "9.16(4)"),
+                (b"Cisco Controller", "", "")):
+            with self.subTest(descr=descr):
+                data = snmp.to_device_data({**cisco_raw(), "sysDescr": descr})
+                self.assertEqual((data["facts"]["platform"], data["facts"]["os_version"], data["facts"]["vendor"]),
+                                 (platform, version, "Cisco"))
+                # What is read, and how ports are named, doesn't depend on it.
+                self.assertEqual(data["interfaces"], self.ifs)
+                self.assertEqual(data["vlans"], self.data["vlans"])
+
     def test_interfaces(self):
         self.assertNotIn("Null0", self.ifs)
         self.assertNotIn("StackPort1", self.ifs)

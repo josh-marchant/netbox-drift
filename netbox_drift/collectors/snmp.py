@@ -168,6 +168,7 @@ _CISCO_HIDDEN = re.compile(r"^(Null\d|StackPort|StackSub|unrouted)", re.I)
 
 
 def detect_platform(sys_descr, sys_object_id=""):
+    """Which vendor's MIBs and port names apply; CISCO_PLATFORM for any Cisco device (see cisco_platform)."""
     text = str(sys_descr or "")
     oid = str(sys_object_id or "")
     if "OS10" in text:
@@ -176,6 +177,15 @@ def detect_platform(sys_descr, sys_object_id=""):
         return DELL_OS6_PLATFORM
     if oid.startswith("1.3.6.1.4.1.9.") or re.search(r"Cisco IOS", text):
         return CISCO_PLATFORM
+    return ""
+
+
+def cisco_platform(sys_descr):
+    """The platform a Cisco device is reported as; "" (no opinion) when it names none of these, e.g. an ASA."""
+    for pattern, platform in ((r"\bNX-OS\b", "cisco_nxos"), (r"\bIOS[ -]XR\b", "cisco_iosxr"),
+                              (r"\bIOS\b", CISCO_PLATFORM)):
+        if re.search(pattern, sys_descr):
+            return platform
     return ""
 
 
@@ -876,7 +886,7 @@ def _hardware(raw, platform, interfaces):
         return facts, inventory
 
     if platform == CISCO_PLATFORM:
-        facts.update(vendor="Cisco", platform=CISCO_PLATFORM, hostname=hostname.split(".")[0])
+        facts.update(vendor="Cisco", platform=cisco_platform(sys_descr), hostname=hostname.split(".")[0])
         units = {}
         for entity in chassis:
             match = re.search(r"(?:Switch|Unit)\s*(\d+)", entity.get("name", ""), re.I)

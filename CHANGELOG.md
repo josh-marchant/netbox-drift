@@ -13,6 +13,10 @@
   raised false platform mismatches whose fix could set the wrong platform. The platform and the config format now follow
   the driver, and match NetBox platforms named with or without the vendor ("Juniper Junos" or "junos"). Cisco IOS
   commands and config parsing are no longer used on platforms that don't have them.
+- Fixed: SNMP collection reported every Cisco device as platform `cisco_ios`. NX-OS and IOS-XR are now reported as
+  `cisco_nxos` and `cisco_iosxr`, as over SSH, and other Cisco devices (such as an ASA) report no platform.
+- Fixed: Cisco IOS devices whose NetBox platform is named without the vendor ("ios", "IOS-XE") were reported as a
+  platform mismatch.
 - **Removed:** the HashiCorp Vault and AWS Secrets Manager credential backends, their settings (`hashicorp_*`,
   `aws_region`) and the `aws` extra. Move any credential that uses them to another backend before upgrading.
 
