@@ -705,6 +705,29 @@ class VNetVrfTests(PipelineMixin, TestCase):
         self.client.post(bulk, {"pk": [mapping.pk], "_nullify": ["vrf"], "_apply": "1"})
         self.assertIsNone(VNetMapping.objects.get(pk=mapping.pk).vrf)
 
+    def test_subscription_and_network_are_separate_columns(self):
+        self.user.is_superuser = True
+        self.user.save()
+        self.client.force_login(self.user)
+        VNetMapping.objects.bulk_create(VNetMapping(data_source=self.source, external_id=f"/id/{i}", external_name=name)
+                                        for i, name in enumerate(("Prod/EU/vnet-a", "Lab/vnet-b", "")))
+        for tab in (reverse("plugins:netbox_drift:datasource_vnetmappings", args=[self.source.pk]),
+                    reverse("plugins:netbox_drift:vnetmapping_list")):
+            def rows(sort):
+                table = self.client.get(tab, {"sort": sort}).context["table"]
+                return [(row.get_cell_value("subscription") or "", row.record.network_name) for row in table.rows]
+
+            by_subscription = [("", "/id/2"), ("Lab", "vnet-b"), ("Prod/EU", "vnet-a")]
+            by_network = [("", "/id/2"), ("Prod/EU", "vnet-a"), ("Lab", "vnet-b")]
+            self.assertEqual(rows("subscription"), by_subscription)
+            self.assertEqual(rows("-subscription"), by_subscription[::-1])
+            self.assertEqual(rows("external_name"), by_network)
+            self.assertEqual(rows("-external_name"), by_network[::-1])
+            page = self.client.get(tab)
+            self.assertContains(page, ">vnet-a</a>")
+            self.assertContains(page, ">/id/2</a>")
+            self.assertNotContains(page, ">Prod/EU/vnet-a<")
+
 
 class AzureFormTests(AzureSourceMixin, TestCase):
     def setUp(self):

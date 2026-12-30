@@ -1,5 +1,5 @@
 import django_tables2 as tables
-from django.db.models import Count, OuterRef, Subquery
+from django.db.models import CharField, Count, Func, OuterRef, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.urls import reverse
 from django.template.loader import render_to_string
@@ -87,7 +87,8 @@ class SiteMappingTable(NetBoxTable):
 
 
 class VNetMappingTable(NetBoxTable):
-    external_name = tables.Column(linkify=True)
+    subscription = tables.Column(order_by=("external_name",))
+    external_name = tables.Column(linkify=True, empty_values=(), verbose_name="Virtual network")
     data_source = tables.Column(linkify=True)
     address_spaces = tables.Column(orderable=False, verbose_name="Address spaces")
     overlaps = tables.Column(empty_values=(), orderable=False, verbose_name="Overlaps, in the same VRF")
@@ -96,9 +97,17 @@ class VNetMappingTable(NetBoxTable):
 
     class Meta(NetBoxTable.Meta):
         model = VNetMapping
-        fields = ("pk", "id", "data_source", "external_name", "external_id", "address_spaces", "overlaps", "vrf",
-                  "tags", "created", "last_updated")
-        default_columns = ("external_name", "address_spaces", "overlaps", "vrf", "data_source")
+        fields = ("pk", "id", "data_source", "subscription", "external_name", "external_id", "address_spaces",
+                  "overlaps", "vrf", "tags", "created", "last_updated")
+        default_columns = ("subscription", "external_name", "address_spaces", "overlaps", "vrf", "data_source")
+
+    def render_external_name(self, record):
+        return record.network_name
+
+    def order_external_name(self, queryset, is_descending):
+        name = Func("external_name", Value("^.*/"), Value(""), function="regexp_replace", output_field=CharField())
+        queryset = queryset.annotate(network_only=name)
+        return queryset.order_by("-network_only" if is_descending else "network_only", "external_name"), True
 
     def value_address_spaces(self, value):
         return ", ".join(value or [])

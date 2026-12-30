@@ -289,6 +289,15 @@ class VNetMapping(NetBoxModel):
     def get_absolute_url(self):
         return reverse("plugins:netbox_drift:vnetmapping", args=[self.pk])
 
+    @property
+    def subscription(self):
+        """The subscription's name, from "Subscription/virtual network" (Azure allows no slash in the latter)."""
+        return self.external_name.rpartition("/")[0]
+
+    @property
+    def network_name(self):
+        return self.external_name.rpartition("/")[2] or self.external_id
+
     def clean(self):
         super().clean()
         self.external_id = str(self.external_id or "").strip().lower()  # Azure's replies differ in case
