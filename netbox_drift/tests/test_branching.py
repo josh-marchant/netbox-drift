@@ -62,6 +62,7 @@ class BranchingTests(TransactionTestCase):
             pass
         for alias in aliases:
             connections[alias].close()
+            connections[alias].close_pool()  # NetBox 4.7's docker image pools connections: close() only returns them
         super().tearDown()
 
     def test_plugin_models_are_exempt(self):
