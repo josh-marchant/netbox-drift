@@ -47,6 +47,7 @@ docker exec netbox-drift-dev-drift-netbox-1 sh -c "cd /opt/netbox/netbox && /opt
 | `test_api` | Ingestion auth/scope, idempotency, validation pointers, warnings, gzip, size limits, chunked flow, rate limit, IP restriction, HTTPS, real job enqueue; REST lists, write-only secrets, token rotation, actions, apply/bulk-apply, permissions, metrics, GraphQL |
 | `test_views` | Every list/detail/changelog page with data, object tabs, actions and bulk actions, diffs, token shown once, settings and test emails, credential forms, widgets |
 | `test_collectors` | Driver mapping, credential specificity, CLI collection with auth fallback, credential health deviation, what each NAPALM driver reports, SNMP fallback, failure recording, vCenter observations and units, Meraki collection and site mapping |
+| `test_azure` | Microsoft Azure against a fake Resource Manager: paging, retries, where the token may go, mapping, filters, unreadable lists, fixes for VMs and prefixes then a clean run, missing after grace, form and pick-list |
 | `test_idrac` | Dell iDRAC: Redfish and SNMP parsing from scrubbed captures (ports, partitions, LLDP hex port IDs, switch connection view, inventory, no firmware), Redfish client errors and paging, port names, addresses and credential fallback, hardware-port matching (MAC, names, cable via chassis MAC), MAC copy from vmnic records, OOB IP, ESXi keep/rename, sources of truth, form |
 | `test_dns` | DNS sources: prefix scope (filters, picks, excluded ranges and roles, size cap), lookups and zone transfers against a fake server, timeouts skipped, each DNS check, resolve after a fix, choosing between several names, form |
 | `test_scan` | Network scans (ping and TCP mocked): observations and scope, no ping permission, undocumented host with DNS lines and the editable create fix (cleared inputs stay empty, tag), not responding after N scans and resolving, form |
@@ -88,5 +89,5 @@ the run in-process, and removes everything it created.
 
 ## Real collectors
 
-Collector parsers are tested against captured command formats. Real device, vCenter and Meraki runs need read-only
+Collector parsers are tested against captured command formats. Real device, vCenter, Azure and Meraki runs need read-only
 credentials; keep any captured output out of the repository (`captures/` is git-ignored).

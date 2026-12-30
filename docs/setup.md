@@ -49,7 +49,7 @@ pip install "/path/to/netbox-drift[napalm,snmp,vcenter,meraki,dns,scan]"   # sou
 | `meraki` | Meraki SDK | [Cisco Meraki](meraki.md) |
 | `dns` | dnspython | [IP addresses](ip-addresses.md) sources: DNS records |
 | `scan` | icmplib, dnspython | [IP addresses](ip-addresses.md) sources: network sweep |
-| `azure` | azure-identity, Key Vault secrets and keys | [Azure Key Vault](credentials.md#backends) credentials or key-wrap |
+| `azure` | azure-identity, Key Vault secrets and keys | [Microsoft Azure](azure.md) sources; [Azure Key Vault](credentials.md#backends) credentials or key-wrap |
 | `onepassword` | onepassword-sdk | [1Password](credentials.md#1password) credentials |
 | `all` | all of the above | |
 
@@ -206,7 +206,7 @@ sidebar.
 
 ## 5. Run the collector worker
 
-Built-in collectors (network devices, vCenter, iDRAC, Meraki, IP addresses) run on their own RQ queue,
+Built-in collectors (network devices, vCenter, Azure, iDRAC, Meraki, IP addresses) run on their own RQ queue,
 `netbox_drift.collect`, so a slow switch never delays NetBox's own jobs. Run one worker for it. Skip this step if every
 source will push through the ingestion API.
 
@@ -261,7 +261,7 @@ account and its password, and save. The secret is encrypted when saved and never
 
 Credentials for switches and iDRACs are used only where they are **assigned**: on the **Assignments** tab, add an
 assignment to the site, region, role, platform, tag or devices it covers. A device with no assigned credential is
-never logged in to. vCenter and Meraki credentials are picked on the data source instead. See
+never logged in to. vCenter, Meraki and Azure credentials are picked on the data source instead. See
 [Credentials](credentials.md).
 
 Use read-only accounts everywhere; [Data sources](data-sources.md#least-privilege) lists what each kind needs.
@@ -276,6 +276,7 @@ Go to **Drift → Data Sources → Add** and choose a **type**. The form then sh
 |---|---|---|
 | Network devices | Switches, routers and firewalls over SSH or SNMP | [Network devices](network-devices.md) |
 | VMware vCenter | Clusters, ESXi hosts, VMs and host NICs | [VMware vCenter](vcenter.md) |
+| Microsoft Azure | VMs, virtual networks and subnets | [Microsoft Azure](azure.md) |
 | Dell iDRAC | PowerEdge hardware, NIC ports and cabling | [Dell iDRAC](idrac.md) |
 | Cisco Meraki | Meraki organisation devices, VLANs, SSIDs | [Cisco Meraki](meraki.md) |
 | IP addresses | DNS records and a network sweep of NetBox prefixes | [IP addresses](ip-addresses.md) |

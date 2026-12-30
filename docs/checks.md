@@ -97,7 +97,7 @@ Checks can't be added, renamed or deleted, in the UI or the API: the engine only
 | Documented IP not responding (`scan-not-responding`) *(off by default)* | IP addressing | missing | low | - | no (the swept addresses) | Set the status to deprecated or reserved |
 | Undocumented prefix (`prefix-undocumented`) | IP addressing | undocumented | low | - | no | Create the prefix (you confirm it) |
 | Prefix details differ (`prefix-fields`) | IP addressing | mismatch | low | VLAN, Site scope, Description | no | Update the prefix |
-| Prefix no longer seen (`prefix-missing`) | IP addressing | missing | low | - | no (Meraki prefixes it reported before) | Set the status to deprecated |
+| Prefix no longer seen (`prefix-missing`) | IP addressing | missing | low | - | no (Meraki or Azure prefixes the source reported before) | Set the status to deprecated |
 | SSID not in NetBox (`wlan-undocumented`) | Wireless | undocumented | medium | - | no | Create the Wireless LAN at the site, with its VLAN and security |
 | SSID settings differ (`wlan-fields`) | Wireless | mismatch | low | VLAN, Authentication, Cipher | no | Update the Wireless LAN |
 | SSID no longer broadcast (`wlan-missing`) | Wireless | missing | low | - | no (Wireless LANs it reported before) | Set the status to disabled |
@@ -107,7 +107,7 @@ Checks can't be added, renamed or deleted, in the UI or the API: the engine only
 | Undocumented cluster (`cluster-undocumented`) | Virtualisation | undocumented | medium | - | no | Create the cluster |
 | Undocumented virtual machine (`vm-undocumented`) | Virtualisation | undocumented | medium | - | no | Create the VM |
 | Documented VM not seen (`vm-missing`) | Virtualisation | missing | medium | - | VMs | Set the status to offline |
-| VM details differ (`vm-fields`) | Virtualisation | mismatch | low | vCPUs, Memory, Disk, Power state, Cluster, Name, vCenter UUID (serial), Site, Tenant, Role, Platform, Primary IP | VMs | Update the VM |
+| VM details differ (`vm-fields`) | Virtualisation | mismatch | low | vCPUs, Memory, Disk, Power state, Cluster, Name, VM UUID (serial), Site, Tenant, Role, Platform, Primary IP | VMs | Update the VM |
 | Undocumented VM interface (`vminterface-undocumented`) | Virtualisation | undocumented | low | - | VMs | Create the VM interface |
 | Documented VM interface not seen (`vminterface-missing`) | Virtualisation | missing | low | - | VMs | None |
 | VM interface details differ (`vminterface-fields`) | Virtualisation | mismatch | low | MAC address, Enabled, Untagged VLAN | VMs | Update the VM interface |
@@ -194,7 +194,7 @@ Top-level observations (devices, clusters, VMs) are matched in priority order, s
 
 1. Explicit link: the object's identity in Drift's own *Object identities* table (recorded only when an approved fix
    creates the object; see below).
-2. Serial number (for a VM, the vCenter instance UUID or BIOS UUID recorded as its serial).
+2. Serial number (for a VM, the vCenter instance UUID or BIOS UUID, or the Azure VM ID, recorded as its serial).
 3. The plugin's own match from this source's previous snapshot.
 4. Primary / management IP (any IP assigned to the device, primary IPv4/IPv6 or OOB IP).
 5. Name: the full name first, then normalised (without its domain), so `sw1.london` and `sw1.paris` are two devices.
@@ -248,8 +248,8 @@ truth.
 | Server hardware | serial, model, vendor, version, modules (PSUs, NIC cards, controllers) and inventory of physical servers | vCenter, Dell iDRAC |
 | Server network ports | physical NICs of servers and their MACs | vCenter |
 | Server cabling | LLDP/CDP seen by servers' NICs | vCenter |
-| Virtual machines | VMs, VM interfaces, disks, guest IPs | vCenter |
-| Clusters | virtualisation clusters | vCenter |
+| Virtual machines | VMs, VM interfaces, disks, guest IPs | vCenter, Azure |
+| Clusters | virtualisation clusters | vCenter, Azure |
 | Wireless LANs | SSIDs at each site and their VLAN and security settings | Meraki |
 
 External sources can provide any area. Their observations are placed by type (devices: network device hardware,
@@ -283,6 +283,7 @@ looks at:
 | --- | --- | --- |
 | Network devices, Dell iDRAC | The devices it tried to collect (*Devices to collect*) | — |
 | vCenter | ESXi hosts: NetBox devices assigned to a collected cluster | VMs in the collected clusters, less the source's VM filters. Hosts and VMs another vCenter source reported in the last `source_stale_days` (7) are left out |
+| Azure | None. Address spaces and subnets it reported before | VMs in the clusters of the regions it collects, less the source's filters. VMs another Azure source reported in the last `source_stale_days` (7) are left out |
 | Meraki | Devices of its Meraki manufacturers at the sites its networks are mapped to; also VLANs, prefixes and Wireless LANs it reported before | — |
 | External | Its **Coverage** (sites, regions, device tags, prefixes), narrowed by the sites, devices or manufacturers a snapshot declares. With neither a coverage nor declared sites or devices, nothing | VMs in the clusters a snapshot declares that are inside the **Coverage** (site, VM tags, primary IP). Without a Coverage, nothing, and the snapshot has a warning |
 

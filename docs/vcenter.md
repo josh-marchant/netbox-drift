@@ -40,7 +40,7 @@ credential on the data source itself. The data source page lists the same settin
 - Identity: VM instance UUID (Drift's object identity, recorded when a fix creates the VM), then name
   (within the cluster first), then the VM's serial (its instance UUID, or its BIOS UUID), then the MAC address of
   any of its adapters. The last two find a VM renamed in vCenter, which is then reported as a name change rather
-  than a new VM plus a missing one. A VM Drift creates gets its instance UUID as serial. *vCenter UUID (serial)* is
+  than a new VM plus a missing one. A VM Drift creates gets its instance UUID as serial. *VM UUID (serial)* is
   only compared on VMs whose NetBox serial is filled in, and either UUID counts as a match. Hosts and clusters carry
   the vCenter object ID.
 - Power state maps to status: powered on → active, powered off/suspended → offline. Tick statuses under

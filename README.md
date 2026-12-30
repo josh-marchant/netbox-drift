@@ -16,6 +16,7 @@ NetBox without a person approving it: every fix is previewed first and recorded 
 | [Data sources](docs/data-sources.md) | Define where Drift collects from, how often, and which source wins when two disagree. |
 | [Network devices](docs/network-devices.md) | Log in to switches and routers (Cisco IOS/IOS-XE, Dell OS6/OS10, SNMP fallback) and compare interfaces, VLANs, IPs, LAGs, neighbours, hardware and running config. |
 | [VMware vCenter](docs/vcenter.md) | Compare clusters, ESXi hosts, VMs, disks, interfaces and IPs with NetBox. |
+| [Microsoft Azure](docs/azure.md) | Compare Azure VMs, virtual networks and subnets with NetBox. |
 | [Dell iDRAC](docs/idrac.md) | Read server hardware over Redfish: serials, PSUs, NICs, RAID controllers, disks and firmware. |
 | [Cisco Meraki](docs/meraki.md) | Compare Meraki networks, devices, ports and VLANs through the Dashboard API. |
 | [IP addresses](docs/ip-addresses.md) | Check DNS names against NetBox and sweep prefixes for addresses that answer but aren't documented. |
@@ -89,6 +90,7 @@ run the first collection.
 * [Data sources](docs/data-sources.md)
   * [Network devices](docs/network-devices.md)
   * [VMware vCenter](docs/vcenter.md)
+  * [Microsoft Azure](docs/azure.md)
   * [Dell iDRAC](docs/idrac.md)
   * [Cisco Meraki](docs/meraki.md)
   * [IP addresses: DNS and network sweeps](docs/ip-addresses.md)

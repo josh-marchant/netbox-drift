@@ -20,7 +20,7 @@ lives (the NetBox database, encrypted, or a vault). Secrets are write-only in th
    vault access**) confirms it can be read.
 ![A credential](images/credential-detail.png)
 
-5. For switches and iDRACs, **assign** it (next section). For vCenter and Meraki, pick it on the data source.
+5. For switches and iDRACs, **assign** it (next section). For vCenter, Meraki and Azure, pick it on the data source.
 
 ![Credential form](images/credential-edit.png)
 
@@ -35,6 +35,7 @@ lives (the NetBox database, encrypted, or a vault). Secrets are write-only in th
 | SNMPv2c | community |
 | SNMPv3 auth/priv | auth key, privacy key; *Connection*: authentication protocol (MD5, SHA-1, SHA-256), privacy protocol (AES-128, AES-256, DES), port |
 | Meraki API key / API token | API key |
+| Azure service principal | password: the client secret (the username is the application's client ID) |
 | vCenter account / HTTP basic | password; HTTP basic *Connection*: port (for a Dell iDRAC's Redfish API, default 443) |
 
 ## Where each credential is used
@@ -47,7 +48,8 @@ lives (the NetBox database, encrypted, or a vault). Secrets are write-only in th
 - **Stacks:** a virtual chassis is logged in to once, through its master (or the first member with an address when
   the master has none), so assign the credential to the **virtual chassis**. A credential assigned only to another
   member is never used.
-- **vCenter and Meraki:** the *Credential* field on the data source itself. These collectors ignore assignments.
+- **vCenter, Meraki and Azure:** the *Credential* field on the data source itself. These collectors ignore assignments.
+  An [Azure](azure.md) source without a credential signs in as NetBox's own Azure identity, the one used for Key Vault.
 
 The **Assignments** tab on the Credentials list shows every assignment and what it covers.
 

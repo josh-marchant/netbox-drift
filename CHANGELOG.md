@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.1.0 (unreleased)
+
+No migrations.
+
+- **Microsoft Azure data source:** reports Azure VMs, virtual network address spaces and subnets that aren't in NetBox,
+  with fixes that add them, compares the ones that are, and reports those gone from Azure. It signs in with a service
+  principal (new credential type) or NetBox's own Azure identity, and needs only the Reader role. Uses the existing
+  `azure` extra. Tested against simulated Azure replies, not yet a live subscription: see `docs/azure.md`.
+- **Changed:** an IP address no longer raises *IP outside any documented prefix* when the same run already reports its
+  subnet as an *Undocumented prefix*.
+- **Changed:** in *VM details differ*, the field *vCenter UUID (serial)* is now called *VM UUID (serial)*.
+
 ## 2.0.0 (2026-12-30)
 
 A major version because it removes features and changes the permissions some actions need: read **Before upgrading**

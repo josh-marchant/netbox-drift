@@ -1,7 +1,7 @@
 # Data sources and snapshots
 
-A **data source** is one place Drift learns what the network looks like: a set of switches, a vCenter, the iDRACs, a
-Meraki organisation, a block of IP addresses, or an external tool that pushes data. Each run of a source produces a
+A **data source** is one place Drift learns what the network looks like: a set of switches, a vCenter, Azure, the iDRACs,
+a Meraki organisation, a block of IP addresses, or an external tool that pushes data. Each run of a source produces a
 **snapshot**: a list of **observations** (a device, a port, an IP address, a neighbour, a VM...) that Drift matches to
 NetBox objects and compares, raising a [deviation](deviations.md) for each difference.
 
@@ -21,12 +21,13 @@ NetBox objects and compares, raising a [deviation](deviations.md) for each diffe
 |---|---|---|
 | Network devices | Switches, routers and firewalls: Cisco IOS/IOS-XE, Dell OS6, Dell OS10 over SSH; any device over SNMP | [Network devices](network-devices.md) |
 | VMware vCenter | Clusters, ESXi hosts and their NICs, VMs, adapters, disks, guest IPs | [VMware vCenter](vcenter.md) |
+| Microsoft Azure | VMs with their adapters, disks and IPs; virtual networks and subnets | [Microsoft Azure](azure.md) |
 | Dell iDRAC | PowerEdge service tag, NIC ports, cabling, PSUs, NIC cards, controllers, inventory | [Dell iDRAC](idrac.md) |
 | Cisco Meraki | Organisation devices and status, switch ports, MX VLANs and subnets, SSIDs | [Cisco Meraki](meraki.md) |
 | IP addresses | DNS records for NetBox addresses; a sweep for hosts that answer but aren't documented | [IP addresses](ip-addresses.md) |
 | External API | Anything a script or tool sends | [Ingestion API](ingestion-api.md) |
 
-The first five are **built-in**: Drift runs them itself on the `netbox_drift.collect` queue. They produce the same
+The first six are **built-in**: Drift runs them itself on the `netbox_drift.collect` queue. They produce the same
 snapshot format an external tool would send, so everything after collection works the same way.
 
 ![Data sources list](images/datasource-list.png)
@@ -46,14 +47,14 @@ Every source has:
 | **Schedule** | *Manual only*, *Every N minutes* (at least 5) or a *Cron expression*. Built-in types only. |
 | **Report what's missing** | Whether the source may report NetBox objects it no longer sees as *not seen*. See [below](#what-a-source-answers-for). |
 | **Priority** | Breaks ties when two sources report different values for the same field. Higher wins. |
-| **Credential** | vCenter and Meraki only. Network devices and iDRACs use [credential assignments](credentials.md). |
+| **Credential** | vCenter, Meraki and Azure only (for Azure it can be empty). Network devices and iDRACs use [credential assignments](credentials.md). |
 
-Each type then adds its own section, described in its guide: devices to collect, vCenter filters, the iDRAC
+Each type then adds its own section, described in its guide: devices to collect, vCenter and Azure filters, the iDRAC
 connection, Meraki organisation and roles, or the prefixes and DNS servers to check.
 
 The source's page shows those settings in words, its health (last run, last success, consecutive failures, last
 error), what it answers for and its recent snapshots. Tabs add per-type settings: **Site mappings** (Meraki),
-**VM relation rules** (vCenter), **DNS domains** (IP addresses) and **Identities**.
+**VM relation rules** (vCenter, Azure), **DNS domains** (IP addresses) and **Identities**.
 
 ![Data source page](images/datasource-detail.png)
 
@@ -84,6 +85,7 @@ with a link to the list.
 |---|---|---|
 | Network devices, Dell iDRAC | The devices under *Devices to collect* | — |
 | vCenter | ESXi hosts in the collected clusters | VMs in the collected clusters, less the VM filters |
+| Azure | None. Address spaces and subnets it reported before | VMs in the clusters of the regions it collects, less its filters |
 | Meraki | Devices of its Meraki manufacturers at mapped sites; also VLANs, prefixes and Wireless LANs it reported before | — |
 | External | Its **Coverage** (sites, regions, device tags, prefixes), narrowed by what a snapshot declares | VMs in the clusters a snapshot declares that are inside the Coverage; without a Coverage, none |
 
@@ -133,6 +135,7 @@ Use read-only accounts everywhere:
 - SNMPv3 `authPriv` with a read-only view.
 - Meraki: a read-only organisation administrator API key.
 - vCenter: a read-only role at the vCenter root (propagated).
+- Azure: the Reader role on each subscription to collect.
 - Dell iDRAC: a local user with the *Read Only* role; SNMP read-only community or an SNMPv3 user.
 - DNS: no account. Zone transfers only need the DNS server to allow them to the NetBox worker's address.
 
